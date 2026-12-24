@@ -17,6 +17,7 @@ backend gradients).
 from __future__ import annotations
 
 import shlex
+from collections.abc import Callable
 from pathlib import Path
 from typing import ClassVar
 
@@ -25,7 +26,7 @@ from chemrefine.engines.api import NmsInputInfo, ParsedResult, RunBlock, registe
 from chemrefine.engines.orca import input as orca_input
 from chemrefine.engines.orca import inspect, output
 from chemrefine.ids import StepTemplate, require_template, step_relative
-from chemrefine.state import StepContext
+from chemrefine.state import StepContext, Structure
 
 
 @register("orca")
@@ -88,6 +89,34 @@ class OrcaEngine(JobEngine):
     the reason it quotes, read without importing a concrete engine."""
 
     # -- input -------------------------------------------------------------
+
+    def force_input_renderer(self, ctx: StepContext) -> Callable[[Path], str]:
+        """Restrict identity transfer to a single native fixed-geometry gradient."""
+        template = require_template(ctx.template, label=self.label)
+        if (
+            self.name != OrcaEngine.name
+            or ctx.operation != "sp"
+            or not inspect.is_single_gradient(template.text)
+        ):
+            raise ValueError("Identity tracking requires a single native ORCA EnGrad calculation")
+        return lambda xyz_path: orca_input.render_input(
+            xyz_path=xyz_path,
+            template=template,
+            charge=ctx.charge,
+            multiplicity=ctx.multiplicity,
+            max_pal=ctx.max_cores,
+        )
+
+    def verify_force_rows(
+        self, ctx: StepContext, rendered: str, output: str, seed: Structure, result: Structure
+    ) -> tuple[int, ...]:
+        """Check the effective input and transfer identities only on a proven row match."""
+        from chemrefine.engines.orca.output.identity import verify_engrad, verify_input_echo
+
+        verify_input_echo(output, rendered)
+        return verify_engrad(
+            output, seed.atoms, result, charge=ctx.charge, multiplicity=ctx.multiplicity
+        )
 
     def template_aux_files(self, template: Path) -> dict[str, Path]:
         """Satisfies :class:`~chemrefine.engines.api.AuxFileConsuming`.

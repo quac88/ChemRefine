@@ -171,6 +171,7 @@ nav:
               - Validation: api/validate.md
               - Scaffolding: api/scaffold.md
               - Runtime State: api/state.md
+              - Verified energy and forces: api/scientific.md
               - Errors: api/errors.md
               - Quantities: api/quantities.md
           - Pipeline:

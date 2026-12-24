@@ -17,6 +17,7 @@ Config → bootstrap → run_step (cache | engine lifecycle) → filtering → P
 - [Scaffolding](scaffold.md) — starter templates for the files a config names but the
   filesystem lacks
 - [Runtime State](state.md) — the frozen dataclasses threaded between stages
+- [Verified energy and forces](scientific.md) — opt-in atom identities across import, evaluation and reload
 - [Errors](errors.md) — the exception hierarchy and exit codes
 - [Quantities](quantities.md) — physical constants, conversions, Boltzmann weights
 

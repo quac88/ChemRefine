@@ -400,6 +400,11 @@ def test_register_refuses_a_template_engine_without_its_starter():
             "nms_input_info",
             "declares ['nms_input_info'] of NmsCapableEngine but not ['frequency_request']",
         ),
+        (
+            "verify_force_rows",
+            "declares ['verify_force_rows'] of FixedGeometryForces "
+            "but not ['force_input_renderer']",
+        ),
     ],
 )
 def test_register_refuses_a_claim_without_its_capability(member: str, refusal: str):
@@ -422,6 +427,7 @@ def test_the_capabilities_register_holds_whole_have_these_members():
         "PreflightChecking": {"check_step", "preflight_refuses"},
         "TemplateChecking": {"check_template", "preflight_refuses"},
         "NmsCapableEngine": {"frequency_request", "nms_input_info"},
+        "FixedGeometryForces": {"force_input_renderer", "verify_force_rows"},
     }
 
 

@@ -180,6 +180,29 @@ def _has_freq_block(decommented: str) -> bool:
     return any(_FREQ_SWITCH_RE.search(m.group(1)) for m in _FREQ_BLOCK_RE.finditer(decommented))
 
 
+def _keywords(decommented: str) -> set[str]:
+    """Read whole simple-input tokens from the comment-free template."""
+    return {
+        token
+        for line in decommented.lower().splitlines()
+        if line.lstrip().startswith("!")
+        for token in line.lstrip().lstrip("!").split()
+    }
+
+
+def is_single_gradient(template_text: str) -> bool:
+    """Recognize a plain analytic EnGrad request with one generated geometry."""
+    info = inspect_template(template_text)
+    text = _strip_orca_comments(template_text)
+    return (
+        info.operation == "sp"
+        and not info.has_freq
+        and not info.has_extopt
+        and "engrad" in _keywords(text)
+        and not re.search(r"(?im)^\s*(?:\$|\*|%coords\b|%compound\b)", text)
+    )
+
+
 def inspect_template(template_text: str) -> OrcaInputInfo:
     """Infer run type + PAL from an ORCA template's text.
 
@@ -207,12 +230,7 @@ def inspect_template(template_text: str) -> OrcaInputInfo:
     # would let any future ORCA keyword that merely *contains* "opt" or "freq" — or a
     # basis-set or functional name that does — silently pick the wrong parser, and via
     # the NMS frequency gate, reject or admit a step for the wrong reason.
-    keywords = {
-        token
-        for line in decommented.lower().splitlines()
-        if line.lstrip().startswith("!")
-        for token in line.lstrip().lstrip("!").split()
-    }
+    keywords = _keywords(decommented)
     ts_run = any(_TS_RUN_TOKEN_RE.fullmatch(token) for token in keywords)
     if any(_GOAT_TOKEN_RE.fullmatch(token) for token in keywords):
         operation = "goat"

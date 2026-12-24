@@ -72,7 +72,7 @@ from chemrefine.config import StepConfig, fold_engine_name
 from chemrefine.engines._options import EngineOptions
 from chemrefine.errors import ConfigError, EngineNotFoundError
 from chemrefine.ids import StepTemplate, require_template
-from chemrefine.state import JobBatch, StepContext, StepInputs, StepResults
+from chemrefine.state import JobBatch, StepContext, StepInputs, StepResults, Structure
 
 # Part of the contract this module publishes, not an implementation detail of it: an engine
 # returns one from `run_block`, so it reads the type from the same place it reads the
@@ -550,6 +550,25 @@ class StructureArtifacts(Protocol):
 
 
 @runtime_checkable
+class FixedGeometryForces(CalculationEngine, StructureArtifacts, Protocol):
+    """An adapter that can prove a one-to-one energy and force evaluation.
+
+    The optional scientific workflow binds the rendered input before submission.
+    On read, require evidence for both the nuclear rows and the derivative rows.
+    """
+
+    def force_input_renderer(self, ctx: StepContext) -> Callable[[Path], str]:
+        """Validate the route once and render each exact job input without writing it."""
+        ...
+
+    def verify_force_rows(
+        self, ctx: StepContext, rendered: str, output: str, seed: Structure, result: Structure
+    ) -> tuple[int, ...]:
+        """Return the source row for each evaluated atom, or raise ValueError."""
+        ...
+
+
+@runtime_checkable
 class NmsCapableEngine(CalculationEngine, StructureArtifacts, Protocol):
     """An engine that supports normal-mode sampling, via one input-introspection hook.
 
@@ -824,6 +843,7 @@ _CAPABILITIES: tuple[tuple[type, frozenset[str]], ...] = tuple(
         PreflightChecking,
         TemplateChecking,
         NmsCapableEngine,
+        FixedGeometryForces,
     )
 )
 """The capabilities an engine takes by declaring members, each with its own members — those

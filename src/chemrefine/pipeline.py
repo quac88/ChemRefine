@@ -773,6 +773,20 @@ def run(config: Config, plan: RunPlan | None = None) -> list[StepOutcome]:
     the same ``output_dir`` raises :class:`~chemrefine.errors.RunLockError` instead of
     archiving and resubmitting this one's in-flight work.
     """
+    return run_from_frames(config, None, plan)
+
+
+def run_from_frames(
+    config: Config, frames: Iterable[Atoms] | None, plan: RunPlan | None = None
+) -> list[StepOutcome]:
+    """Use the ordinary locked executor with prevalidated seeds or the configured import.
+
+    A scientific import can bind its frame and atom identities before the first job
+    writes an XYZ. Do not read a second, potentially different copy of the source.
+    """
+    initial = _state_from_frames(frames) if frames is not None else None
+    if initial is not None and not initial:
+        raise ConfigError("no seed frames supplied")
     plan = plan if plan is not None else RunPlan()
     with run_lock(config.output_dir):
         # Lock first, fence second: the lock answers for live *drivers*, the fence for a
@@ -816,7 +830,7 @@ def run(config: Config, plan: RunPlan | None = None) -> list[StepOutcome]:
             if (silent := undeclared_options(step_cfg)) is not None:
                 logger.warning("step %d: %s", step_cfg.step, silent)
         preflight_batches(config, submittable, local=slurm.dispatch_locally(config.dispatch))
-        state = bootstrap(config)
+        state = bootstrap(config) if initial is None else initial
         logger.info("bootstrapped pipeline with %d seed structure(s)", len(state.structures))
 
         outcomes: list[StepOutcome] = []

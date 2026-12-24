@@ -184,6 +184,28 @@ def build_input(
     :func:`clamp_pal` so the input never asks for more ranks than the SLURM
     allocation grants.
     """
+    text = render_input(
+        xyz_path=xyz_path,
+        template=template,
+        charge=charge,
+        multiplicity=multiplicity,
+        extra_blocks=extra_blocks,
+        max_pal=max_pal,
+    )
+    write_tree_file(output_path, text)
+    return output_path
+
+
+def render_input(
+    *,
+    xyz_path: Path,
+    template: StepTemplate,
+    charge: int,
+    multiplicity: int,
+    extra_blocks: str = "",
+    max_pal: int | None = None,
+) -> str:
+    """Render the exact job text for both the writer and the optional identity check."""
     require_whitespace_free(xyz_path, what="the ORCA geometry path", reason=WHITESPACE_PATH_REASON)
 
     cleaned = _XYZFILE_DIRECTIVE_RE.sub("", template.text).rstrip()
@@ -203,5 +225,4 @@ def build_input(
     lines.append(f"* xyzfile {charge} {multiplicity} {xyz_path}")
     lines.append("")
 
-    write_tree_file(output_path, "\n".join(lines))
-    return output_path
+    return "\n".join(lines)

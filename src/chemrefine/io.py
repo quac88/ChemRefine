@@ -755,6 +755,22 @@ def embed_smiles(smiles: str, *, max_attempts: int = 10, random_seed: int = 42) 
     ``random_seed`` seeds RDKit's conformer embedding (which is otherwise
     non-deterministic), so repeated calls regenerate identical 3D geometries.
     """
+    mol, _ = embed_smiles_molecule(smiles, max_attempts=max_attempts, random_seed=random_seed)
+    return _conformer_rows(mol)
+
+
+def embed_smiles_molecule(
+    smiles: str,
+    *,
+    max_attempts: int = 10,
+    random_seed: int = 42,
+    preserve_explicit_h: bool = False,
+) -> tuple[Any, int]:
+    """Return the embedded RDKit molecule and its atom count before adding hydrogens.
+
+    Scientific imports keep explicit H atoms so their authored labels survive.
+    The coordinate-only API retains RDKit's default parsing and output ordering.
+    """
     from rdkit import Chem
 
     # Imported from the modules that define them rather than from ``rdkit.Chem.AllChem``,
@@ -763,14 +779,20 @@ def embed_smiles(smiles: str, *, max_attempts: int = 10, random_seed: int = 42) 
     from rdkit.Chem.rdDistGeom import EmbedMolecule
     from rdkit.Chem.rdForceFieldHelpers import UFFOptimizeMolecule
 
-    mol = Chem.MolFromSmiles(smiles)
+    if preserve_explicit_h:
+        params: Any = Chem.SmilesParserParams()
+        params.removeHs = False
+        mol = Chem.MolFromSmiles(smiles, params)
+    else:
+        mol = Chem.MolFromSmiles(smiles)
     if mol is None:
         raise ValueError(f"invalid SMILES: {smiles}")
+    original_count = mol.GetNumAtoms()
     mol = Chem.AddHs(mol)
     if EmbedMolecule(mol, maxAttempts=max_attempts, randomSeed=random_seed) != 0:
         raise ValueError(f"failed 3D embedding for SMILES: {smiles}")
     UFFOptimizeMolecule(mol)
-    return _conformer_rows(mol)
+    return mol, original_count
 
 
 def smiles_to_xyz(
