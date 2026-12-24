@@ -41,7 +41,7 @@ from ase import Atoms
 from numpy.typing import NDArray
 from pydantic import ValidationError
 
-from chemrefine import attempts, cache, filtering, io, lifecycle
+from chemrefine import _decisions, _handoff, attempts, cache, filtering, io, lifecycle
 from chemrefine.config import NmsKnobs, StepConfig
 from chemrefine.engines.api import NmsCapableEngine
 from chemrefine.errors import CacheError, ConfigError
@@ -221,15 +221,23 @@ def select_displacements(
     n_modes = modes.shape[2]
     out: list[tuple[str, NDArray[np.float64]]] = []
     for idx in _selected_modes(imag_freqs, struct.frequencies or {}, opts, rng):
+        vector_shape = modes.shape[:2] + modes.shape[3:]
+        column = _handoff.Column(idx, n_modes, positions.shape, vector_shape)
+        expected = "ready"
         if idx >= n_modes:
+            expected = "outside"
+        elif vector_shape != positions.shape:
+            expected = "shape"
+        route = _decisions.resource_choice(column, expected, (idx, n_modes))
+        if route == "outside":
             logger.warning(
                 "NMS %s: mode %d outside the %d-mode tensor; skipping", struct.id, idx, n_modes
             )
             continue
-        mode = modes[:, :, idx]
-        if mode.shape != positions.shape:
+        if route == "shape":
             logger.warning("NMS %s: mode %d shape mismatch; skipping", struct.id, idx)
             continue
+        mode = modes[:, :, idx]
         pos, neg = displace_along_mode(positions, mode, displacement=opts.displacement_value)
         out.append((f"m{idx}_pos", pos))
         out.append((f"m{idx}_neg", neg))
@@ -775,10 +783,21 @@ def _children_for(structure: Structure, opts: NmsOptions) -> list[Structure]:
     normal-mode tensor, or no mode qualified for displacement under this target. Both
     coordinators ask this one question, so neither can decide it differently from the other.
     """
-    if structure.normal_modes is None:
+    evidence = _handoff.Modes(
+        opts.target == "random",
+        structure.normal_modes is not None,
+        structure.frequencies is not None,
+    )
+    expected = "ready"
+    if not evidence.tensor:
+        expected = "missing-tensor"
+    elif evidence.random and not evidence.frequencies:
+        expected = "missing-frequencies"
+    route = _decisions.choose(evidence, expected)
+    if route == "missing-tensor" or structure.normal_modes is None:
         logger.warning("NMS %s: no normal-mode tensor; cannot displace (unresolved)", structure.id)
         return []
-    if opts.target == "random" and structure.frequencies is None:
+    if route == "missing-frequencies":
         logger.warning(
             "NMS %s: no frequency table to draw a random mode from; cannot displace (unresolved)",
             structure.id,

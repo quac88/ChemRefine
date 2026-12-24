@@ -423,7 +423,7 @@ def retry_unconverged(
     above all, which :func:`chemrefine.engines._job.build_structures` reads back off
     ``prev_state``, so a structure that merely needed a second attempt would leave the step
     an orphan, permanently, into the cache. That is not cosmetic downstream:
-    :func:`chemrefine.filtering._filter_by_parent` groups on ``parent_id or id``, so an
+    :func:`chemrefine.filtering.apply` groups on ``parent_id or id`` with ``by_parent``, so an
     orphan is indistinguishable from a seed, forms its own singleton group, and survives a
     filter that should have discarded it. They are frozen and nothing here mutates them, so
     there is nothing to copy — their stale result fields are overwritten by the re-parse, and

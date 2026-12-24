@@ -23,7 +23,7 @@ compiler or first-run download is needed. The public release process stays separ
 
 ## Cache and recovery decisions
 
-Contract 6 adds scientific units, record layout, identity and provenance checks.
+Contract 7 checks compatibility between selected results and the next workflow step.
 
 | Input | Decision | Verification |
 | --- | --- | --- |
@@ -34,6 +34,7 @@ Contract 6 adds scientific units, record layout, identity and provenance checks.
 | [Job accounting](chemrefine-core/src/jobs.rs) | Claim retries per origin, account for child rounds, and select successful frames in stable order. | [Ledger checks](parity/job_cases.py), [queue comparisons](parity/job_queue_cases.py) and [result comparisons](parity/job_result_cases.py) |
 | [Resources](chemrefine-core/src/resources.rs) | Check task layouts, CPU and GPU admission, device assignment, completed charges and the next group of SLURM arrays. | [Arithmetic and faults](parity/resource_cases.py), [queues](parity/resource_queue_cases.py) and [arrays](parity/array_cases.py) |
 | [Scientific results](chemrefine-core/src/scientific.rs) | Check unit factors, energy meaning, atom and frame order, paired labels, and cache boundaries. | [Reference comparisons](parity/scientific_cases.py), [cache faults](parity/scientific_cache_cases.py) and [archived calculations](parity/scientific_recordings.py) |
+| [Workflow handoffs](chemrefine-core/src/handoff.rs) | Select eligible rows in group order, compare ordered parents, check training labels and split sizes, and check mode data. | [Decision comparisons](parity/handoff_cases.py) and [resumed workflows](parity/handoff_workflows.py) |
 
 The [Python guard](../src/chemrefine/_decisions.py) checks each native
 answer against the same observations the reference uses. A disagreement stops the run
@@ -140,6 +141,24 @@ for their existing training workflows and are classified internally as unverifie
 The planner cannot detect an exchange of same-shaped payloads if all independent
 evidence of their origin is absent.
 
+### From one step to the next
+
+An unfiltered step passes every geometry on, including energyless backfills. A
+filter needs an electronic energy and the requested ranking field. Groups
+follow the first eligible occurrence of each parent. Python keeps the original
+objects, numerical sorts and weights, training permutation and displacement
+math. Random mode selection distinguishes an absent frequency table from a
+reported empty table.
+
+For a cache hit, the saved parent IDs must agree with the ordered inputs.
+An artifact step passes its inputs through, so its saved result also supplies
+a copy of its training labels. Compare those inputs including force shape and
+float64 bytes before reusing a product or rebuilding a matching cache. The
+ordinary step key omits forces. This comparison stays in memory and leaves
+existing keys and files unchanged. A contradiction stops the action without
+retraining. If the original copy is unavailable, the manifest alone cannot
+establish which forces were used. Existing recovery rules still apply.
+
 ## Recorded workflows
 
 The [trial adapter](parity/_native.py) supplies a planner inside a scoped
@@ -201,6 +220,7 @@ python -m pytest -q rust/parity/compare_planner.py rust/parity/recorded_workflow
   rust/parity/resource_cases.py rust/parity/resource_queue_cases.py rust/parity/array_cases.py \
   rust/parity/scientific_cases.py rust/parity/scientific_cache_cases.py \
   rust/parity/scientific_recordings.py \
+  rust/parity/handoff_cases.py rust/parity/handoff_workflows.py \
   rust/packaging/test_release_artifacts.py
 ```
 

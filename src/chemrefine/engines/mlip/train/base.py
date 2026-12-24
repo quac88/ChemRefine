@@ -66,7 +66,7 @@ from typing import TYPE_CHECKING, Any, ClassVar, NamedTuple
 
 import numpy as np
 
-from chemrefine import _decisions, _scientific, ids
+from chemrefine import _decisions, _handoff, _scientific, ids
 from chemrefine.errors import ConfigError
 from chemrefine.io import tree_write, write_tree_file
 from chemrefine.quantities import HARTREE_TO_EV
@@ -655,23 +655,27 @@ def split_structures(
     # The existing Structure carries the values together, without independent
     # evaluation receipts. Preserve eligibility without claiming a verified join.
     present = _scientific.Label(None, (), ())
-    for struct in structures:
-        pairing = _scientific.pair(
+    pairs = (
+        _scientific.Pair(
             present if struct.energy_hartree is not None else None,
             present if struct.forces_ev_per_a is not None else None,
         )
+        for struct in structures
+    )
+    if refused := _handoff.training(pairs, require_verified=False):
+        i, pairing = refused
+        struct = structures[i]
         if pairing == "missing-energy":
             raise ConfigError(
                 f"structure {struct.id} has no energy, so it cannot be trained on. "
                 f"An MLIP is fitted to energies and forces — check that the step feeding "
                 f"this one computes both."
             )
-        if pairing == "missing-forces":
-            raise ConfigError(
-                f"structure {struct.id} has no forces, so it cannot be trained on. "
-                f"An MLIP is fitted to energies and forces — check that the step feeding "
-                f"this one computes gradients (a gradient or an optimisation job)."
-            )
+        raise ConfigError(
+            f"structure {struct.id} has no forces, so it cannot be trained on. "
+            f"An MLIP is fitted to energies and forces — check that the step feeding "
+            f"this one computes gradients (a gradient or an optimisation job)."
+        )
 
     n = len(structures)
     if n == 0:
@@ -681,22 +685,26 @@ def split_structures(
     # have to be ints, and truncation would round a negative fraction the wrong way.
     n_test = int(np.floor(test_fraction * n))
     n_valid = int(np.floor(valid_fraction * n))
+    request = _handoff.Partition(n, n_valid, n_test, valid_fraction > 0)
     if valid_fraction > 0:
         n_valid = max(1, n_valid)
     n_train = n - n_valid - n_test
-    if n_train < 1:
+    bounds = None if n_train < 1 else (n_train, n_train + n_valid)
+    bounds = _decisions.resource_choice(request, bounds, (n, n_valid, n_test))
+    if bounds is None:
         raise ConfigError(
             f"a {valid_fraction:g} validation / {test_fraction:g} test split of {n} "
             f"structure(s) leaves {n_train} to train on. Lower the fractions, or train on "
             f"more structures."
         )
 
+    valid_start, test_start = bounds
     order = np.random.default_rng(seed).permutation(n)
     pick = [structures[i] for i in order]
     return DatasetSplit(
-        train=tuple(pick[:n_train]),
-        valid=tuple(pick[n_train : n_train + n_valid]),
-        test=tuple(pick[n_train + n_valid :]),
+        train=tuple(pick[:valid_start]),
+        valid=tuple(pick[valid_start:test_start]),
+        test=tuple(pick[test_start:]),
     )
 
 

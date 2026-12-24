@@ -14,7 +14,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Literal, NamedTuple, TypeAlias, TypeVar
 
-from chemrefine import _scientific
+from chemrefine import _handoff, _scientific
 from chemrefine.errors import ChemRefineError
 
 if TYPE_CHECKING:
@@ -291,6 +291,12 @@ Observation: TypeAlias = (
     | _scientific.Pair
     | _scientific.Correspondence
     | _scientific.MolecularState
+    | _handoff.Parents
+    | _handoff.Selection
+    | _handoff.Training
+    | _handoff.Partition
+    | _handoff.Modes
+    | _handoff.Column
     | Commit
 )
 Recovery: TypeAlias = Callable[[Observation], object]
@@ -330,7 +336,7 @@ def choose(observation: Observation, expected: _T) -> _T:
 
 
 def resource_choice(
-    observation: Layout | ArrayWave | Admission | Release,
+    observation: Layout | ArrayWave | Admission | Release | _handoff.Column | _handoff.Partition,
     expected: _T,
     counts: Iterable[int | None],
 ) -> _T:

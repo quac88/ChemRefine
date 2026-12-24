@@ -7,13 +7,18 @@ from typing import assert_never
 from weakref import WeakKeyDictionary
 
 from chemrefine import _decisions as d
-from chemrefine import _scientific, _workflow, cache
+from chemrefine import _handoff, _scientific, _workflow, cache
 from chemrefine.config import Config, StepConfig
 from chemrefine.errors import ChemRefineError
 from chemrefine.step import RunPlan, StepMode, step_dir_for
 
 # A partial upgrade can leave an old adapter next to a new binary and loader.
-CONTRACT_VERSION = 6
+CONTRACT_VERSION = 7
+
+
+def _parents(rows):
+    """Preserve opaque membership keys, including historical escaped Unicode."""
+    return [(_identity(sid), _identity(ref) if ref and ref.strip() else None) for sid, ref in rows]
 
 
 def _encode(value: str) -> str:
@@ -157,6 +162,40 @@ class NativePlanner:
     def recovery(self, fact: d.Observation) -> object:
         """Pass only already-observed evidence across the native boundary."""
         match fact:
+            case _handoff.Selection():
+                self._record("decision", "selection")
+                members = [
+                    (_identity(sid), _identity(parent) if parent else None, flags)
+                    for sid, parent, flags in fact.members
+                ]
+                groups, missing = self.binding.selection_v7(members, fact.energy, fact.grouped)
+                if type(groups) is not list:
+                    raise ValueError("invalid selection groups")
+                return [_indices(group) for group in groups], _indices(missing)
+            case _handoff.Parents():
+                self._record("decision", "parents")
+                return self.binding.parents_v7(_parents(fact.selected), _parents(fact.required))
+            case _handoff.Training():
+                self._record("decision", "training")
+                refusal = self.binding.training_v7(*fact)
+                if refusal is not None and (
+                    type(refusal) is not tuple
+                    or len(refusal) != 2
+                    or type(refusal[0]) is not int
+                    or type(refusal[1]) is not str
+                ):
+                    raise ValueError("invalid training refusal")
+                return refusal
+            case _handoff.Partition():
+                self._record("decision", "partition")
+                bounds = self.binding.partition_v7(*fact)
+                return None if bounds is None else _pair(bounds)
+            case _handoff.Modes():
+                self._record("decision", "modes")
+                return self.binding.modes_v7(*fact)
+            case _handoff.Column():
+                self._record("decision", "column")
+                return self.binding.column_v7(*fact)
             case d.UnitScale():
                 self._record("decision", "units")
                 return self.binding.factor_v6(
@@ -373,6 +412,12 @@ _REQUIRED = (
     "compose_v6",
     "pair_v6",
     "molecular_v6",
+    "selection_v7",
+    "parents_v7",
+    "training_v7",
+    "partition_v7",
+    "modes_v7",
+    "column_v7",
 )
 
 
@@ -410,6 +455,15 @@ def attach(binding: ModuleType) -> NativePlanner:
     """Reject an incomplete binding before constructing a run-scoped planner."""
     if not all(isbuiltin(getattr(binding, name)) for name in _REQUIRED):
         raise ValueError("incomplete planner binding")
+    if (
+        binding.selection_v7([], None, False) != ([], [])
+        or binding.parents_v7([(b"a", None)], [(b"a", None)]) != "unverified"
+        or binding.training_v7(["missing-energy"], True) != (0, "missing-energy")
+        or _pair(binding.partition_v7(2, 0, 0, True)) != (1, 2)
+        or binding.modes_v7(True, True, False) != "missing-frequencies"
+        or binding.column_v7(0, 1, [2, 3], [2, 3]) != "ready"
+    ):
+        raise ValueError("incompatible scientific handoff contract")
     # Reject inconsistent representations before the first discard or job.
     if (
         binding.scientific_v6([(2, False), (1, True)]) != ([0, 2, 3], [0, 1])

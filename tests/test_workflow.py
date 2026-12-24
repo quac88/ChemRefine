@@ -166,7 +166,7 @@ def test_bad_candidate_cannot_turn_a_cache_hit_into_new_work(tmp_path, answer):
 
 def test_recovery_selection_is_restored_after_nested_runs(tmp_path):
     """A direct call inside a trial must still use the ordinary Python policy."""
-    from chemrefine import _decisions
+    from chemrefine import _decisions, _handoff
 
     config = _config(tmp_path)
     recovery.execute(config, Action.RUN)
@@ -180,6 +180,10 @@ def test_recovery_selection_is_restored_after_nested_runs(tmp_path):
             return fact.offsets()
         if isinstance(fact, _decisions.Measurements):
             return True
+        if isinstance(fact, _handoff.Parents):
+            return "unverified"
+        if isinstance(fact, _handoff.Selection):
+            return [list(range(len(fact.members)))], []
         if isinstance(fact, _decisions.Ranking):
             assert fact.kind == "electronic"
             return "energy_hartree"
@@ -254,9 +258,9 @@ def test_default_requires_a_compatible_bundled_planner(tmp_path, monkeypatch, fa
     find = Mock(return_value=None if fault == "no-spec" else spec)
     monkeypatch.setattr(_native, "find_spec", find)
     binding = Mock(PACKAGE_VERSION="old" if fault == "version" else __version__)
-    binding.CONTRACT_VERSION = {"older-contract": 5, "noninteger-contract": 6.0}.get(fault, 6)
+    binding.CONTRACT_VERSION = {"older-contract": 6, "noninteger-contract": 7.0}.get(fault, 7)
     binding.__file__ = "elsewhere" if fault == "wrong-file" else str(binary)
-    adapter = Mock(CONTRACT_VERSION=5 if fault == "older-adapter" else 6)
+    adapter = Mock(CONTRACT_VERSION=6 if fault == "older-adapter" else 7)
     if fault == "unversioned-adapter":
         del adapter.CONTRACT_VERSION
     if fault == "incompatible":

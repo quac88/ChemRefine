@@ -19,6 +19,7 @@ other run of a structure set goes through :func:`chemrefine.lifecycle.submit_and
 
 from __future__ import annotations
 
+import hashlib
 import logging
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field, replace
@@ -26,8 +27,11 @@ from enum import StrEnum
 from pathlib import Path
 from typing import assert_never
 
+import numpy as np
+
 from chemrefine import (
     _decisions,
+    _handoff,
     attempts,
     cache,
     filtering,
@@ -73,6 +77,7 @@ from chemrefine.state import (
     StepContext,
     StepInputs,
     StepResults,
+    Structure,
 )
 
 logger = logging.getLogger(__name__)
@@ -618,6 +623,51 @@ def _attempts_foreign(
     )
 
 
+def _label_revision(structure: Structure) -> str:
+    """Compare an artifact's pass-through labels without changing any persisted keys."""
+    # StepKey already covers geometry and energy. The force table is also
+    # training input, and two evaluations at the same coordinates can differ.
+    revision = cache.structure_digest(structure)
+    if structure.forces_ev_per_a is None:
+        return f"{revision}:no-forces"
+    forces = np.asarray(structure.forces_ev_per_a, dtype="<f8")
+    return f"{revision}:{forces.shape}:{hashlib.sha256(forces.tobytes()).hexdigest()}"
+
+
+def _check_handoff(ctx: StepContext, cached: cache.StepCache, *, artifact: bool) -> None:
+    """A matching cache may still contradict the ordered data a consumer received."""
+    selected = ctx.prev_state.structures
+    parents = _handoff.Parents(
+        tuple((s.id, None) for s in selected),
+        tuple((sid, None) for sid in cached.parent_ids),
+    )
+    if not all(isinstance(sid, str) for sid in cached.parent_ids) or parents.check() not in {
+        "match",
+        "unverified",
+    }:
+        raise CacheError(
+            f"step {ctx.step_cfg.step}: cached parents disagree with the selected input order; "
+            f"check the outputs before running `chemrefine rebuild-cache {ctx.step_cfg.step}`"
+        )
+    if artifact:
+        # ArtifactEngine passes the input ensemble through. A regular calculation
+        # produces different structures and therefore must never take this test.
+        saved = cached.results.structures
+        if (
+            tuple(s.id for s in saved) != cached.parent_ids
+            or _handoff.Parents(
+                tuple((s.id, _label_revision(s)) for s in selected),
+                tuple((s.id, _label_revision(s)) for s in saved),
+            ).check()
+            != "match"
+        ):
+            raise CacheError(
+                f"step {ctx.step_cfg.step}: selected labels differ from the inputs stored with "
+                f"the artifact; check the upstream results before running "
+                f"`chemrefine rerun {ctx.step_cfg.step}`"
+            )
+
+
 def _cached_outcome(
     ctx: StepContext,
     step_cfg: StepConfig,
@@ -649,6 +699,7 @@ def _cached_outcome(
         observation = _decisions.Cache(may_submit, False, None, step_cfg.on_failure, False)
         expected = "manifest" if may_submit else "refuse"
     else:
+        _check_handoff(ctx, cached, artifact=isinstance(engine, ArtifactEngine))
         failed = bool(cache.load_failure_records(ctx.step_dir))
         observation = _decisions.Cache(
             may_submit, True, cached.on_failure, step_cfg.on_failure, failed
@@ -1131,6 +1182,12 @@ def _finish_artifact_step(
             step_cfg.step,
             unfinished.why,
         )
+    # An explicit rebuild can adopt an unverified product, but must not erase
+    # contradictory evidence left in a readable, matching training cache.
+    if on_the_callers_word:
+        cached = cache.load_if_valid(key=key, step_dir=ctx.step_dir)
+        if cached is not None:
+            _check_handoff(ctx, cached, artifact=True)
     artifact = engine.artifact(ctx)
     logger.info("step %d: produced %s", step_cfg.step, artifact)
     try:

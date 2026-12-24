@@ -5,8 +5,7 @@ use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::PyInt;
 
-#[pyfunction]
-fn ranking_v6(kind: &str) -> PyResult<&'static str> {
+pub(super) fn energy_kind(kind: &str) -> PyResult<scientific::EnergyKind> {
     use scientific::EnergyKind;
     Ok(match kind {
         "electronic" => EnergyKind::Electronic,
@@ -14,8 +13,12 @@ fn ranking_v6(kind: &str) -> PyResult<&'static str> {
         "enthalpy" => EnergyKind::Enthalpy,
         "electronic_zero_point" => EnergyKind::ZeroPointCorrected,
         _ => return Err(PyValueError::new_err("invalid ranking energy")),
-    }
-    .field())
+    })
+}
+
+#[pyfunction]
+fn ranking_v6(kind: &str) -> PyResult<&'static str> {
+    Ok(energy_kind(kind)?.field())
 }
 
 fn unit(token: &str) -> Option<Unit> {
@@ -135,13 +138,17 @@ fn pair_v6(energy: Option<Property<'_>>, forces: Option<Property<'_>>) -> PyResu
         energy.map(label).transpose()?,
         forces.map(label).transpose()?,
     );
-    Ok(match verdict {
+    Ok(pair_name(verdict))
+}
+
+pub(super) fn pair_name(verdict: Pair) -> &'static str {
+    match verdict {
         Pair::MissingEnergy => "missing-energy",
         Pair::MissingForces => "missing-forces",
         Pair::Unverified => "unverified",
         Pair::Conflict => "conflict",
         Pair::Match => "match",
-    })
+    }
 }
 
 pub(super) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {

@@ -59,7 +59,7 @@ def main():
         raise RuntimeError("fault checks require assertions")
     # Avoid keeping a CliRunner capture stream after its invocation ends.
     logging.basicConfig(handlers=[logging.NullHandler()])
-    assert __version__ == binding.PACKAGE_VERSION and binding.CONTRACT_VERSION == 6
+    assert __version__ == binding.PACKAGE_VERSION and binding.CONTRACT_VERSION == 7
     with TemporaryDirectory() as tmp:
         case = replay.extract_case(replay.recording("conformers"), Path(tmp))
         replay.relocate(case)
@@ -76,7 +76,7 @@ def main():
         assert caches
         stamps = {p: (p.stat().st_ino, p.stat().st_mtime_ns) for p in caches}
 
-        for version in (None, 5, 6.0):
+        for version in (None, 6, 7.0):
             with pytest.MonkeyPatch.context() as patch:
                 if version is None:
                     patch.delattr(adapter, "CONTRACT_VERSION")
@@ -94,7 +94,20 @@ def main():
             ("CONTRACT_VERSION", 3),
             ("CONTRACT_VERSION", 4),
             ("CONTRACT_VERSION", 5),
-            ("CONTRACT_VERSION", 6.0),
+            ("CONTRACT_VERSION", 6),
+            ("CONTRACT_VERSION", 7.0),
+            ("selection_v7", None),
+            ("parents_v7", None),
+            ("training_v7", None),
+            ("partition_v7", None),
+            ("modes_v7", None),
+            ("column_v7", None),
+            ("selection_v7", len),
+            ("parents_v7", len),
+            ("training_v7", len),
+            ("partition_v7", len),
+            ("modes_v7", len),
+            ("column_v7", len),
             ("factor_v6", None),
             ("scientific_v6", None),
             ("finite_v6", None),
@@ -139,6 +152,8 @@ def main():
             "fingerprint_v2",
             "after_step_v1",
             "scientific_v6",
+            "parents_v7",
+            "selection_v7",
             "commit_v3",
             "jobs_v4",
             "parent_order_v4",

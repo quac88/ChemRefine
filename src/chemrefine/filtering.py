@@ -29,7 +29,7 @@ from typing import NamedTuple, assert_never, cast
 
 import numpy as np
 
-from chemrefine import _decisions
+from chemrefine import _decisions, _handoff
 from chemrefine.config import (
     BoltzmannSample,
     EnergyType,
@@ -109,87 +109,69 @@ def apply(results: StepResults, sample: SampleConfig | None) -> PipelineState:
     dropped (they cannot be sorted or weighted), then sorted and filtered on
     ``sample.energy_type``. A non-``electronic`` type needs a frequency calc to
     have populated that energy; structures missing it are dropped the same way,
-    and only a step where *nothing* has it raises :class:`ConfigError` (see
-    :func:`_with_energy`).
+    and only a step where *nothing* has it raises :class:`ConfigError`.
     """
+    rows = results.structures
+    # Select by occurrence. The same ID can be present more than once and
+    # NumPy arrays make equality of whole structures unreliable.
+    electronic = [i for i, row in enumerate(rows) if row.energy_hartree is not None]
+    attr = ranking_energy(sample).attr if sample is not None and electronic else "energy_hartree"
+    eligible = range(len(rows)) if sample is None else electronic
+    grouped = sample is not None and sample.by_parent
+    groups: dict[str, list[int]] = defaultdict(list)
+    missing: list[int] = []
+    for i in eligible:
+        row = rows[i]
+        if sample is not None and getattr(row, attr) is None:
+            missing.append(i)
+        else:
+            # A seed with no parent is its own group. Dict order is encounter order.
+            key = (row.parent_id or row.id) if grouped else ""
+            groups[key].append(i)
+    expected = list(groups.values()), missing
+    evidence = _handoff.Selection(
+        tuple(
+            _handoff.Member(
+                row.id,
+                row.parent_id,
+                (
+                    row.energy_hartree is not None,
+                    row.gibbs_hartree is not None,
+                    row.enthalpy_hartree is not None,
+                    row.energy_zpe_hartree is not None,
+                ),
+            )
+            for row in rows
+        ),
+        sample.energy_type if sample is not None else None,
+        grouped,
+    )
+    positions, excluded = _decisions.choose(evidence, expected)
     if sample is None:
-        return PipelineState(structures=tuple(results.structures))
-    structures = [s for s in results.structures if s.energy_hartree is not None]
-    if not structures:
-        return PipelineState(structures=())
-
-    energy_attr = ranking_energy(sample).attr
-    if energy_attr != "energy_hartree":
-        structures = _with_energy(structures, energy_attr, sample.energy_type)
-
-    if sample.by_parent:
-        survivors = _filter_by_parent(structures, sample, energy_attr)
-    else:
-        survivors = _dispatch(
-            sorted(structures, key=operator.attrgetter(energy_attr)), sample, energy_attr
-        )
-    return PipelineState(structures=tuple(survivors))
-
-
-def _with_energy(
-    structures: list[Structure], energy_attr: str, energy_type: EnergyType
-) -> list[Structure]:
-    """Keep the structures carrying a thermochemical energy; raise only if none do.
-
-    The distinction is what separates a config mistake from a partial failure, and
-    getting it wrong turns ``on_failure: best`` into something worse than ``stop``:
-
-    * **No structure has it** — no frequency calc ran at all. That is a genuine config
-      error (``energy_type: gibbs`` on a step that computes no thermochemistry), so it
-      raises and names the fix.
-    * **Some structures have it** — the ones that don't are ``on_failure: best``
-      backfills, which carry the best geometry obtained but no thermochemistry by
-      construction. Raising here would abort the whole run at the filter, defeating the
-      one policy whose entire purpose is to keep going. They are dropped from the
-      ranking instead — exactly what already happens to a structure with no electronic
-      energy — and stay in the cache and the failure ledger where they are visible.
-    """
-    usable = [s for s in structures if getattr(s, energy_attr) is not None]
-    if not usable:
+        return PipelineState(structures=tuple(rows))
+    if not positions and excluded:
         raise ConfigError(
-            f"sample energy_type={energy_type!r} needs thermochemistry "
+            f"sample energy_type={sample.energy_type!r} needs thermochemistry "
             f"(a frequency calc), but no such energy was computed for any structure; "
             f"run a freq step or use energy_type: electronic"
         )
-    dropped = [s.id for s in structures if getattr(s, energy_attr) is None]
-    if dropped:
+    if excluded:
         logger.warning(
             "%d structure(s) have no %s and are excluded from the filter "
             "(on_failure backfills carry no thermochemistry): %s",
-            len(dropped),
-            energy_type,
-            dropped,
+            len(excluded),
+            sample.energy_type,
+            [rows[i].id for i in excluded],
         )
-    return usable
-
-
-# ---------------------------------------------------------------------------
-# By-parent grouping
-# ---------------------------------------------------------------------------
-
-
-def _filter_by_parent(
-    structures: list[Structure], sample: SampleConfig, energy_attr: str
-) -> list[Structure]:
-    """Group by parent ID, filter each group, return concatenated survivors."""
-    groups: dict[str, list[Structure]] = defaultdict(list)
-    for struct in structures:
-        # Seed structures (parent_id=None) form their own singleton groups by falling
-        # back to their own id — one group per seed, which is the grouping a flat ID
-        # space gives.
-        groups[struct.parent_id or struct.id].append(struct)
-    sort_key = operator.attrgetter(energy_attr)
+    sort_key = operator.attrgetter(attr)
     survivors: list[Structure] = []
-    for parent, group in groups.items():
-        kept = _dispatch(sorted(group, key=sort_key), sample, energy_attr)
-        logger.debug("parent %s: %d structures -> %d survivors", parent, len(group), len(kept))
+    for parent, indices in zip(groups, positions, strict=True):
+        group = [rows[i] for i in indices]
+        kept = _dispatch(sorted(group, key=sort_key), sample, attr)
+        if grouped:
+            logger.debug("parent %s: %d structures -> %d survivors", parent, len(group), len(kept))
         survivors.extend(kept)
-    return survivors
+    return PipelineState(structures=tuple(survivors))
 
 
 # ---------------------------------------------------------------------------
