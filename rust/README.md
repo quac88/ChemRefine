@@ -20,6 +20,28 @@ stays outside the release build.
   external effects stubbed, then compare plans, permissions, reporting scope and
   transitions. An absent extension fails collection.
 
+## Cache and recovery decisions
+
+Contract 2 keeps the planning functions and adds three sets of decisions.
+
+| Input | Decision | Verification |
+| --- | --- | --- |
+| [Cache identities and ledger state](chemrefine-core/src/cache.rs) | Serve a hit, inspect the manifest, repair failed rows or refuse a cache-only request. A missing cache never causes a speculative ledger read. | [Cache tables](parity/cache_cases.py) and [interrupted runs](parity/recovery_cases.py) |
+| [Result provenance](chemrefine-core/src/provenance.rs) | Compare row keys by parent ID, distinguish changed displacement searches from changed selection criteria, and check a whole product against the stamp and completion evidence. | [Row and NMS recovery](parity/recovery_cases.py) and [whole-product cases](parity/artifact_cases.py) |
+| [Failures and retries](chemrefine-core/src/retry.rs) | Decide whether to resubmit, retry from a geometry, or keep a failure. Choose the source of a backfill without importing energies from a previous step. | [Retry cases](parity/retry_cases.py), including mixed fan-out under both schedulers |
+
+During a trial the [Python guard](../src/chemrefine/_decisions.py) checks each candidate
+answer against the same observations the reference uses. A disagreement stops the run
+before the corresponding action. A binding conversion error inside cache decoding
+must never become an ordinary miss. Production follows the Python answer alone.
+
+The pure crate has no external dependencies and forbids unsafe code. Python retains
+the cache format, file reads, digest computation, retry claims, geometry objects and
+all writes. The existing finalizer records failures before saving the cache and removes
+repaired rows only after a successful save. The tests interrupt recovery before and
+after stamping, between the two cache files and around ledger cleanup. They also check
+that a finished result with a permission error survives without resubmission.
+
 ## Recorded workflows
 
 The [trial adapter](parity/native_planner.py) supplies a planner inside a scoped
@@ -51,10 +73,6 @@ schema and rows after replacing generated UUIDs and times in a memory copy. For
 NPZ files, compare each named array with its full NPY header and bytes. Fingerprints,
 energies, failure records and coordinates must match exactly.
 
-The pure crate has no dependencies or unsafe code. No Rust code changes caches, starts
-jobs or calls scientific libraries. Per-row adoption, retries and artifact handling
-remain in Python.
-
 ## Run the checks
 
 From the repository root in a fresh Python 3.12 virtual environment, use the same
@@ -73,11 +91,13 @@ python -m pip install -e . 'pytest>=8' 'maturin==1.17.0'
   cargo test --release --locked -p chemrefine-core
 )
 
+wheelhouse="$(mktemp -d)"
 maturin build --release --locked --manifest-path rust/chemrefine-python/Cargo.toml \
-  --interpreter "$(command -v python)" --out rust/target/wheels
-python -m pip install --no-deps --no-index --force-reinstall rust/target/wheels/chemrefine_planner_test-*.whl
+  --interpreter "$(command -v python)" --out "$wheelhouse"
+python -m pip install --no-deps --no-index --force-reinstall "$wheelhouse"/chemrefine_planner_test-*.whl
 python -m pytest -q rust/parity/compare_planner.py rust/parity/recorded_workflows.py \
-  rust/parity/scoped_replay.py
+  rust/parity/scoped_replay.py rust/parity/cache_cases.py rust/parity/recovery_cases.py \
+  rust/parity/artifact_cases.py rust/parity/retry_cases.py
 ```
 
 When a decision changes, update the Python characterization and the Rust tests

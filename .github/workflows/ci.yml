@@ -103,7 +103,8 @@ jobs:
             --interpreter "$(command -v python)" --out "$RUNNER_TEMP/planner"
           python -m pip install --no-deps --no-index "$RUNNER_TEMP"/planner/chemrefine_planner_test-*.whl
           python -m pytest -q rust/parity/compare_planner.py rust/parity/recorded_workflows.py \
-            rust/parity/scoped_replay.py --junitxml=planner.xml
+            rust/parity/scoped_replay.py rust/parity/cache_cases.py rust/parity/recovery_cases.py \
+            rust/parity/artifact_cases.py rust/parity/retry_cases.py --junitxml=planner.xml
           python - <<'PY'
           from xml.etree import ElementTree
           skipped = ElementTree.parse("planner.xml").findall(".//skipped")
