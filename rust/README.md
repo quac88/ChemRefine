@@ -23,7 +23,7 @@ compiler or first-run download is needed. The public release process stays separ
 
 ## Cache and recovery decisions
 
-Contract 4 adds scoped job accounting to the planning, recovery and commit decisions.
+Contract 5 adds CPU and GPU budgeting to the existing planning, recovery and job decisions.
 
 | Input | Decision | Verification |
 | --- | --- | --- |
@@ -32,6 +32,7 @@ Contract 4 adds scoped job accounting to the planning, recovery and commit decis
 | [Failures and retries](chemrefine-core/src/retry.rs) | Decide whether to resubmit, retry from a geometry, or keep a failure. Choose the source of a backfill without importing energies from a previous step. | [Retry cases](parity/retry_cases.py), including mixed fan-out under both schedulers |
 | [Cache commit](chemrefine-core/src/commit.rs) | Check which write may happen next and whether the failure ledger can be cleared, replaced or left alone. | [Ordering](parity/commit_cases.py), [write failures](parity/commit_faults.py) and [driver exits](parity/commit_crashes.py) |
 | [Job accounting](chemrefine-core/src/jobs.rs) | Claim retries per origin, account for child rounds, and select successful frames in stable order. | [Ledger checks](parity/job_cases.py), [queue comparisons](parity/job_queue_cases.py) and [result comparisons](parity/job_result_cases.py) |
+| [Resources](chemrefine-core/src/resources.rs) | Check task layouts, CPU and GPU admission, device assignment, completed charges and the next group of SLURM arrays. | [Arithmetic and faults](parity/resource_cases.py), [queues](parity/resource_queue_cases.py) and [arrays](parity/array_cases.py) |
 
 The [Python guard](../src/chemrefine/_decisions.py) checks each native
 answer against the same observations the reference uses. A disagreement stops the run
@@ -89,6 +90,22 @@ number, preserving ties. Python normalizes decimal suffixes before crossing the
 binding so long frame numbers and Unicode digits retain their ordering.
 No job accounting state is stored in a workflow directory. Recovery uses the
 same manifests, outputs and failure records as before.
+
+### Scheduling within the budget
+
+The Python throttler owns the active job IDs, demand and device tokens. Rust
+checks a snapshot before submission and before Python releases any completed
+charges. It checks the first free token in the inherited order. Hardware probes,
+processes, scheduler calls, deadlines and cleanup stay with Python. Counts outside
+the native unsigned 64-bit range retain Python's exact arithmetic.
+
+Each array task costs its full MPI rank count times threads per rank. Divide
+the CPU limit by this cost, then apply the smaller GPU limit when one is set
+and tasks use GPUs. Each concurrent array needs at least one slot. The driver
+submits at most that many arrays, dividing the available slots evenly among
+them. It waits for the group's parent IDs to drain before starting another
+group. The same batch tag stays on disk throughout, including while waiting
+for a submission receipt. Follow-ups run after all groups finish.
 
 ## Recorded workflows
 
@@ -148,6 +165,7 @@ python -m pytest -q rust/parity/compare_planner.py rust/parity/recorded_workflow
   rust/parity/artifact_cases.py rust/parity/retry_cases.py \
   rust/parity/commit_cases.py rust/parity/commit_faults.py rust/parity/commit_crashes.py \
   rust/parity/job_cases.py rust/parity/job_queue_cases.py rust/parity/job_result_cases.py \
+  rust/parity/resource_cases.py rust/parity/resource_queue_cases.py rust/parity/array_cases.py \
   rust/packaging/test_release_artifacts.py
 ```
 

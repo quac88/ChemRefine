@@ -13,7 +13,14 @@ from chemrefine.errors import ChemRefineError
 from chemrefine.step import RunPlan, StepMode, step_dir_for
 
 # A partial upgrade can leave an old adapter next to a new binary and loader.
-CONTRACT_VERSION = 4
+CONTRACT_VERSION = 5
+
+
+def _pair(value):
+    """Validate nested integer types before comparison. True must never stand for one."""
+    if type(value) is not tuple or len(value) != 2 or any(type(n) is not int for n in value):
+        raise ValueError("invalid resource pair")
+    return value
 
 
 def _step(number: int) -> int:
@@ -126,6 +133,30 @@ class NativePlanner:
     def recovery(self, fact: d.Observation) -> object:
         """Pass only already-observed evidence across the native boundary."""
         match fact:
+            case d.Layout():
+                self._record("decision", "layout")
+                return self.binding.layout_v5(*fact)
+            case d.ArrayWave():
+                self._record("decision", "array-plan")
+                return _pair(self.binding.array_wave_v5(*fact))
+            case d.Admission():
+                self._record("decision", "admission")
+                return self.binding.admission_v5(*fact)
+            case d.Device():
+                self._record("decision", "device")
+                return self.binding.device_v5(
+                    [_identity(token) for token in fact.granted],
+                    [_identity(token) for token in fact.held],
+                )
+            case d.Release():
+                self._record("decision", "release")
+                freed = self.binding.release_v5(
+                    [(_identity(jid), charge) for jid, charge in fact.active],
+                    [_identity(jid) for jid in fact.finished],
+                )
+                if type(freed) is not list:
+                    raise ValueError("invalid release list")
+                return [_pair(charge) for charge in freed]
             case d.Identity():
                 self._record("decision", fact.source)
                 return self.binding.fingerprint_v2(_stored(fact.stored), fact.expected)
@@ -269,6 +300,11 @@ _REQUIRED = (
     "jobs_v4",
     "batch_retries_v4",
     "parent_order_v4",
+    "layout_v5",
+    "array_wave_v5",
+    "admission_v5",
+    "device_v5",
+    "release_v5",
 )
 
 
@@ -321,4 +357,14 @@ def attach(binding: ModuleType) -> NativePlanner:
         raise ValueError("incomplete job ledger")
     if probe.emit() != [] or probe.may_write(True) is not False:
         raise ValueError("invalid read-only job ledger")
+    # Detect a mixed installation before any discard or submission. The probe
+    # uses only values, so it never touches devices, processes or the scheduler.
+    if (
+        binding.layout_v5(2, 4, 1, 16, 2, False) != "accept"
+        or _pair(binding.array_wave_v5((8, 1), 16, 2, 3)) != (2, 1)
+        or binding.admission_v5((16, 1), [(8, 1)], (8, 1)) is not False
+        or binding.device_v5([b"first", b"second"], [b"first"]) != 1
+        or binding.release_v5([(b"job", (8, 1))], [b"job"]) != [(8, 1)]
+    ):
+        raise ValueError("invalid resource planner")
     return _InstalledPlanner(binding)

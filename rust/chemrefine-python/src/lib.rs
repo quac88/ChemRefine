@@ -3,6 +3,7 @@
 mod cache;
 mod jobs;
 mod provenance;
+mod resources;
 mod retry;
 
 use std::num::NonZeroUsize;
@@ -147,13 +148,14 @@ fn after_step_v1(
 
 #[pymodule]
 fn _chemrefine_planner_test(module: &Bound<'_, PyModule>) -> PyResult<()> {
-    module.add("CONTRACT_VERSION", 4)?;
+    module.add("CONTRACT_VERSION", 5)?;
     // Only the isolated wheel builder supplies a release identity. A separately
     // installed test binding cannot enable native planning in a normal install.
     module.add("PACKAGE_VERSION", option_env!("CHEMREFINE_WHEEL_VERSION"))?;
     cache::register(module)?;
     jobs::register(module)?;
     provenance::register(module)?;
+    resources::register(module)?;
     retry::register(module)?;
     module.add_function(wrap_pyfunction!(plan_v1, module)?)?;
     module.add_function(wrap_pyfunction!(mode_rules_v1, module)?)?;

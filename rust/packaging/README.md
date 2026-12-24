@@ -29,8 +29,8 @@ The supported test matrix is Linux x86-64, CPython 3.11–3.14. A resolver witho
 compatible platform wheel still has the universal wheel.
 
 The dispatcher checks the lock and outstanding jobs first. The executor,
-[adapter](../parity/_native.py) and extension must agree on contract 4. A
-read-only probe checks the job ledger interface and permissions before the
+[adapter](../parity/_native.py) and extension must agree on contract 5. A
+read-only probe checks the job ledger, scheduling rules and permissions before the
 first discard. Missing, unloadable or incompatible components select Python. That selection
 lasts for the entire action, including nested calls. Direct calls with an independent
 Python plan keep Python behavior.

@@ -7,6 +7,7 @@ pub mod commit;
 pub mod jobs;
 mod plan;
 pub mod provenance;
+pub mod resources;
 pub mod retry;
 mod transition;
 

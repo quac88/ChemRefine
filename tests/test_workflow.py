@@ -246,9 +246,9 @@ def test_default_requires_a_compatible_bundled_planner(tmp_path, monkeypatch, fa
     find = Mock(return_value=None if fault == "no-spec" else spec)
     monkeypatch.setattr(_native, "find_spec", find)
     binding = Mock(PACKAGE_VERSION="old" if fault == "version" else __version__)
-    binding.CONTRACT_VERSION = {"older-contract": 3, "noninteger-contract": 4.0}.get(fault, 4)
+    binding.CONTRACT_VERSION = {"older-contract": 4, "noninteger-contract": 5.0}.get(fault, 5)
     binding.__file__ = "elsewhere" if fault == "wrong-file" else str(binary)
-    adapter = Mock(CONTRACT_VERSION=3 if fault == "older-adapter" else 4)
+    adapter = Mock(CONTRACT_VERSION=4 if fault == "older-adapter" else 5)
     if fault == "unversioned-adapter":
         del adapter.CONTRACT_VERSION
     if fault == "incompatible":

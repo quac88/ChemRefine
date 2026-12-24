@@ -8,15 +8,17 @@ authorize an effect.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
-from typing import Literal, NamedTuple, TypeAlias, TypeVar
+from typing import TYPE_CHECKING, Literal, NamedTuple, TypeAlias, TypeVar
 
-from chemrefine.config import FailurePolicy
 from chemrefine.errors import ChemRefineError
-from chemrefine.state import FailureKind, StepResults
+
+if TYPE_CHECKING:
+    from chemrefine.config import FailurePolicy
+    from chemrefine.state import FailureKind, StepResults
 
 
 def pending_message(number: int) -> str:
@@ -163,6 +165,48 @@ class ParentOrder(NamedTuple):
     frames: tuple[tuple[str, str | None, int], ...]
 
 
+class Layout(NamedTuple):
+    """One engine's task layout, resource ceilings and placement mode."""
+
+    tasks: int
+    threads: int
+    gpus: int
+    cores_limit: int
+    gpu_limit: int | None
+    local: bool
+
+
+class ArrayWave(NamedTuple):
+    """One complete task's demand and the number of manifests still to schedule."""
+
+    job: tuple[int, int]
+    cores_limit: int
+    gpu_limit: int | None
+    remaining: int
+
+
+class Admission(NamedTuple):
+    """The active CPU/GPU charges at the instant a job asks for room."""
+
+    budget: tuple[int, int]
+    active: tuple[tuple[int, int], ...]
+    request: tuple[int, int]
+
+
+class Device(NamedTuple):
+    """Opaque CUDA tokens in the order granted to this process."""
+
+    granted: tuple[str, ...]
+    held: tuple[str, ...]
+
+
+class Release(NamedTuple):
+    """A single poll's completed IDs against the charges in the active queue."""
+
+    active: tuple[tuple[str, tuple[int, int]], ...]
+    finished: tuple[str, ...]
+
+
 class Commit(NamedTuple):
     """Counts and successfully completed operations for one step, never stored on disk."""
 
@@ -188,6 +232,11 @@ Observation: TypeAlias = (
     | ChildEligible
     | BatchRetry
     | ParentOrder
+    | Layout
+    | ArrayWave
+    | Admission
+    | Device
+    | Release
     | Commit
 )
 Recovery: TypeAlias = Callable[[Observation], object]
@@ -224,6 +273,17 @@ def choose(observation: Observation, expected: _T) -> _T:
     if type(answer) is not type(expected) or answer != expected:
         raise ChemRefineError(f"workflow planner disagrees on {type(observation).__name__}")
     return answer
+
+
+def resource_choice(
+    observation: Layout | ArrayWave | Admission | Release,
+    expected: _T,
+    counts: Iterable[int | None],
+) -> _T:
+    """Keep Python's integer range for counts the native ABI cannot represent."""
+    if any(n is not None and (type(n) is not int or not 0 <= n < 2**64) for n in counts):
+        return expected
+    return choose(observation, expected)
 
 
 class CommitSequence:

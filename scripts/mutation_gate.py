@@ -409,6 +409,22 @@ _BUNDLED: tuple[Mutation, ...] = (
         "each structure keeps its own energy and adopts a different structure's geometry",
     ),
     Mutation(
+        id="array-group-respects-slots",
+        path="src/chemrefine/engines/_execution.py",
+        old="    width = min(remaining, slots)\n",
+        new="    width = remaining\n    slots = max(remaining, slots)\n",
+        tests="tests/test_execution.py",
+        breaks="every array starts at least one task even when the group exceeds max_cores",
+    ),
+    Mutation(
+        id="array-respects-explicit-gpu-limit",
+        path="src/chemrefine/engines/_execution.py",
+        old="        slots = min(slots, ctx.max_gpus // gpus)\n",
+        new="        pass\n",
+        tests="tests/test_execution.py",
+        breaks="the array task count ignores a narrower explicit GPU budget",
+    ),
+    Mutation(
         id="array-task-id-matching",
         path="src/chemrefine/slurm/dispatch.py",
         old='mine = {line for line in running if line == jid or line.startswith(f"{jid}_")}',

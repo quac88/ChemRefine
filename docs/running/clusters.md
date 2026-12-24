@@ -106,6 +106,15 @@ structure — one queue entry for a step with 200 conformers rather than 200. It
 when running locally. The throttle, the cache and the failure ledger behave identically
 either way.
 
+ChemRefine splits a large step into arrays of at most 1,000 tasks. Concurrent arrays
+share the core budget and any explicit `max_gpus` budget. One task uses its full
+layout of MPI ranks times threads per rank. If there are more arrays than available
+job slots, ChemRefine waits for the current group to finish before submitting more.
+
+For example, 2,001 structures need three arrays. With `max_cores: 16` and eight
+cores per task, the first two arrays can each run one task at a time. The last
+array starts after both finish. SLURM still chooses the GPU devices.
+
 ## Q-Chem on a cluster
 
 A threaded Q-Chem job cannot span nodes, so carry `#SBATCH --nodes=1` in the header your

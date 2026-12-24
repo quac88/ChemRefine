@@ -706,21 +706,17 @@ class Config(BaseModel):
     multiplicity: int = Field(1, ge=1)
     max_cores: int = Field(4, ge=1)
     max_gpus: int | None = Field(None, ge=0)
-    """GPU budget for concurrent local jobs. ``None`` (default) auto-resolves:
+    """GPU budget for concurrent jobs. ``None`` (default) auto-resolves:
     unlimited under SLURM (the scheduler places GPUs via ``--gres``) and the
     detected device count locally (``nvidia-smi -L``), so a single-GPU desktop
     serialises CUDA jobs while CPU jobs still parallelise under ``max_cores``."""
     slurm_template: Annotated[str, USER_PATH] = "cpu.slurm.header"
     slurm_array: bool = False
     """Submit each step as SLURM job array(s) (``sbatch --array``) instead of
-    one job per structure. The scheduler then enforces the ``max_cores``
-    budget natively via the array's ``%limit``, and a 10⁴-structure step is
-    one submission instead of 10⁴. Steps beyond the per-array task cap are
-    split into chunks, and each chunk gets a *share* of the budget
-    (``max_cores // PAL // chunks``) rather than all of it — they are all
-    queued at once, so anything else would multiply the budget by the number
-    of chunks. The tail of a multi-chunk step therefore runs below
-    ``max_cores`` once its siblings drain. Per-structure outputs, runlogs,
+    one job per structure. Concurrent arrays share ``max_cores`` and any
+    explicit ``max_gpus`` via their SLURM task limits. If the budget cannot
+    accommodate one task from every array, ChemRefine waits for one group
+    to finish before submitting the next. Per-structure outputs, runlogs,
     and the failure ledger are identical to the per-job path. Ignored when
     running locally (no ``sbatch`` on PATH)."""
     job_timeout_seconds: float | None = Field(None, gt=0, allow_inf_nan=False)

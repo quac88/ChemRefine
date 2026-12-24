@@ -59,7 +59,7 @@ def main():
         raise RuntimeError("fault checks require assertions")
     # Avoid keeping a CliRunner capture stream after its invocation ends.
     logging.basicConfig(handlers=[logging.NullHandler()])
-    assert __version__ == binding.PACKAGE_VERSION and binding.CONTRACT_VERSION == 4
+    assert __version__ == binding.PACKAGE_VERSION and binding.CONTRACT_VERSION == 5
     with TemporaryDirectory() as tmp:
         case = replay.extract_case(replay.recording("conformers"), Path(tmp))
         replay.relocate(case)
@@ -76,7 +76,7 @@ def main():
         assert caches
         stamps = {p: (p.stat().st_ino, p.stat().st_mtime_ns) for p in caches}
 
-        for version in (None, 3, 4.0):
+        for version in (None, 4, 5.0):
             with pytest.MonkeyPatch.context() as patch:
                 if version is None:
                     patch.delattr(adapter, "CONTRACT_VERSION")
@@ -92,7 +92,14 @@ def main():
             ("CONTRACT_VERSION", 999),
             ("CONTRACT_VERSION", 2),  # A pre-sequencing wheel of the same package version.
             ("CONTRACT_VERSION", 3),
-            ("CONTRACT_VERSION", 4.0),
+            ("CONTRACT_VERSION", 4),
+            ("CONTRACT_VERSION", 5.0),
+            ("layout_v5", None),
+            ("array_wave_v5", None),
+            ("array_wave_v5", len),
+            ("admission_v5", None),
+            ("device_v5", None),
+            ("release_v5", None),
             ("jobs_v4", None),
             ("jobs_v4", len),
             ("batch_retries_v4", None),

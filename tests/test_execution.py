@@ -207,6 +207,14 @@ def test_a_degenerate_layout_is_an_engine_bug(tmp_path: Path):
         _execution.check_batch(engine, ctx, local=True, gpu_budget=None)
 
 
+def test_negative_gpu_demand_is_refused_before_launch(tmp_path: Path):
+    engine = _FakeJobEngine()
+    engine.gpu_count = -1
+    with patch.object(slurm, "submit") as submit, pytest.raises(ValueError, match="gpus must be"):
+        _execution.run_batch(engine, StepInputs(()), _ctx(tmp_path, dispatch="local"))
+    submit.assert_not_called()
+
+
 @patch.object(slurm, "finished_jobs", side_effect=lambda ids, **_: set(ids))
 @patch.object(slurm, "submit", return_value="1001")
 def test_declared_memory_reaches_the_generated_script(_submit, _finished, tmp_path: Path):
@@ -981,6 +989,63 @@ def test_multi_chunk_arrays_share_one_core_budget(_submit, _finished, tmp_path: 
     # inequality while a 2500-structure step silently runs at a fraction of max_cores.
     assert limits == [4, 4, 4]
     assert sum(limits) * engine.pal(ctx) <= ctx.max_cores  # and the shares fit the budget
+
+
+@pytest.mark.parametrize(
+    ("count", "cores", "gpus", "limit", "waves"),
+    [
+        (0, 16, 0, None, []),
+        (2000, 16, 0, None, [[1, 1]]),
+        (2001, 16, 0, None, [[1, 1], [2]]),
+        (5000, 16, 0, None, [[1, 1], [1, 1], [2]]),
+        (2001, 64, 2, 4, [[1, 1], [2]]),
+        (2001, 64, 1, None, [[2, 2, 2]]),
+        (1000, 64, 1, 2, [[2]]),
+    ],
+)
+def test_arrays_never_multiply_the_resource_budget(tmp_path, count, cores, gpus, limit, waves):
+    """Each array can fill its own limit until that specific group has drained."""
+    engine = _FakeJobEngine()
+    engine.gpu_count = gpus
+    ctx = replace(
+        _ctx(tmp_path, slurm_array=True, dispatch="slurm", max_gpus=limit), max_cores=cores
+    )
+    ctx.step_dir.mkdir(parents=True)
+    inputs = StepInputs(
+        tuple((ctx.step_dir / f"{i}.inp", ctx.step_dir / f"{i}.out", str(i)) for i in range(count))
+    )
+    active: dict[str, int] = {}
+    observed: list[list[int]] = []
+    receipts: list[str] = []
+
+    def submit(*args, max_concurrent, **kwargs):
+        job = str(100 + len(receipts))
+        receipts.append(job)
+        active[job] = max_concurrent
+        assert max_concurrent >= 1
+        assert sum(active.values()) * 8 <= cores
+        if limit is not None:
+            assert sum(active.values()) * gpus <= limit
+        return job
+
+    def wait(ids, **kwargs):
+        assert ids == set(active)
+        observed.append(list(active.values()))
+        active.clear()
+
+    with (
+        patch.object(engine, "slurm_layout", return_value=(2, 4)),
+        patch.object(dispatch, "sbatch_available", return_value=True),
+        patch.object(slurm, "submit_array", side_effect=submit),
+        patch.object(slurm, "wait_for_jobs", side_effect=wait),
+    ):
+        batch = _execution.run_batch(engine, inputs, ctx)
+
+    assert observed == waves
+    assert not active
+    assert len(batch.jobs) == count
+    assert set(batch.jobs.values()) == set(receipts)
+    assert not slurm.lease_path(ctx.step_dir).exists()
 
 
 def test_an_array_batch_is_leased_before_the_wait_and_released_after(tmp_path: Path):

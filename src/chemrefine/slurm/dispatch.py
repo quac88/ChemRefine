@@ -957,10 +957,8 @@ def submit_array(
     sbatch splits that on commas, so a comma in the output path would truncate the
     variable and every task would read a manifest that does not exist; the argument
     channel reserves no character. ``%max_concurrent`` is the scheduler-enforced concurrency cap
-    (the caller computes this chunk's *share* of ``max_cores // PAL``, so all
-    of a step's arrays together respect the same core budget the per-job
-    throttler enforces — a per-array limit alone would grant it once per
-    chunk). The log a task writes to before it has redirected itself is named on the
+    (the caller divides available CPU and GPU slots among the arrays in
+    the current group). The log a task writes to before it has redirected itself is named on the
     command line, as a job's two logs are (:func:`_logged`). Raises
     :class:`~chemrefine.errors.JobSubmissionError` like :func:`submit`.
     There is no local fallback — the engine only takes this path under SLURM.

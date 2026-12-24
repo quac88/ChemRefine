@@ -306,6 +306,41 @@ def test_has_room_polls_nothing():
     assert t.has_room(0) is True
 
 
+def test_planner_sees_one_snapshot_per_admission_and_one_release_per_nonempty_poll():
+    from chemrefine import _decisions as d
+
+    t = Throttler(max_cores=8, gpus=GpuBudget(1, ("MIG-3",)), poll_interval=0)
+    t.register("a", 3, gpus=1, device="MIG-3")
+    t.register("b", 2)
+    seen = []
+
+    def decide(fact):
+        seen.append(fact)
+        return [(3, 1)] if isinstance(fact, d.Release) else True
+
+    with d.using(decide):
+        assert t.has_room(3)
+        assert not t._reap(_never_finished)
+        assert t.wait_for_completion(finished=_finishes("a")) == ("a",)
+    assert seen == [
+        d.Admission((8, 1), ((3, 1), (2, 0)), (3, 0)),
+        d.Release((("a", (3, 1)), ("b", (2, 0))), ("a",)),
+    ]
+    assert t.cores_in_use == 2 and t.gpus_in_use == 0
+    assert t.assign_device() == "MIG-3"
+
+
+def test_python_counts_beyond_the_native_range_stay_exact():
+    from chemrefine import _decisions as d
+
+    t = Throttler(max_cores=2**80)
+    t.register("big", 2**80)
+    with d.using(lambda _: pytest.fail("count cannot be represented without loss")):
+        assert not t.has_room(1)
+        assert t.has_room(0)
+        assert t.wait_for_completion(finished=_finishes("big")) == ("big",)
+
+
 def test_wait_for_completion_returns_the_first_completion():
     t = Throttler(max_cores=8, poll_interval=0)
     t.register("a", 4)
