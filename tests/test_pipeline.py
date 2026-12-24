@@ -12,8 +12,8 @@ import pytest
 from ase import Atoms
 
 from chemrefine import io, pipeline
-from chemrefine.config import Config, StepConfig
-from chemrefine.errors import ChemRefineError, ConfigError, OutputTreeError
+from chemrefine.config import Config, FailurePolicy, StepConfig
+from chemrefine.errors import CacheError, ChemRefineError, ConfigError, OutputTreeError
 from chemrefine.quantities import DEFAULT_TEMPERATURE_K
 from chemrefine.step import RunPlan, StepMode
 
@@ -339,6 +339,90 @@ def test_run_executes_each_step_in_order(tmp_path: Path):
     outcomes = pipeline.run(cfg)
     assert len(outcomes) == 2
     assert all(o.cache_hit is False for o in outcomes)
+
+
+def capture_transition(
+    tmp_path: Path,
+    mode: StepMode,
+    policy: FailurePolicy,
+    has_survivors: bool,
+    pending: bool | CacheError,
+) -> tuple[bool, str]:
+    """Observe the ledger read and next action of the real pipeline after step 1.
+
+    Step 2 makes continuing observable. It cannot halt or read a ledger, so every
+    ledger read belongs to the decision under test. A CacheError in place of
+    the pending flag simulates an unreadable ledger.
+    """
+    from chemrefine import cache
+    from chemrefine.state import FailureKind, FailureRecord, PipelineState, Structure
+    from chemrefine.step import StepOutcome
+
+    cfg = _config(
+        tmp_path,
+        steps=[
+            StepConfig(step=1, engine="fake", operation="opt_sp", on_failure=policy),
+            StepConfig(step=2, engine="fake", operation="opt_sp"),
+        ],
+    )
+    plan = RunPlan(default=StepMode.CACHE_ONLY, overrides={1: mode})
+    seed = PipelineState((Structure(id="0", atoms=_h2()),))
+    reports: list[int] = []
+    read_ledger = False
+
+    def finish(config, step, state, *, mode=StepMode.REBUILD):
+        assert mode is plan.for_step(step.step)
+        if step.step == 2:
+            assert reports == [1]
+        return StepOutcome(state if has_survivors else PipelineState(), cache_hit=False)
+
+    def read_failures(path: Path) -> list[FailureRecord]:
+        nonlocal read_ledger
+        assert policy == "stop" and mode is not StepMode.CACHE_ONLY
+        assert path == cfg.step_dir(cfg.steps[0]).resolve()
+        assert reports == [1] and not read_ledger
+        read_ledger = True
+        if isinstance(pending, CacheError):
+            raise pending
+        return [FailureRecord("1", FailureKind.FAILED, "failed")] if pending else []
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(pipeline, "bootstrap", lambda config: seed)
+        patch.setattr(pipeline, "run_step", finish)
+        patch.setattr(pipeline, "rebuild_cache_step", finish)
+        patch.setattr(io, "save_step_csv", lambda **kw: reports.append(kw["step_number"]))
+        patch.setattr(cache, "load_failure_records", read_failures)
+        try:
+            outcomes = pipeline.run(cfg, plan)
+        except ChemRefineError as exc:
+            if not str(exc).startswith("step 1 halted (on_failure=stop)"):
+                raise
+            assert reports == [1]
+            return read_ledger, "halt"
+    assert reports in ([1], [1, 2])
+    assert len(reports) == len(outcomes)
+    return read_ledger, "continue" if len(outcomes) == 2 else "stop-empty"
+
+
+@pytest.mark.parametrize("mode", list(StepMode))
+@pytest.mark.parametrize("policy", ["stop", "skip", "best"])
+@pytest.mark.parametrize("has_survivors", [True, False])
+@pytest.mark.parametrize("pending", [True, False])
+def test_pipeline_transition_after_summary(tmp_path, mode, policy, has_survivors, pending):
+    """A pending stop takes precedence even when the step returned no survivors."""
+    must_read = policy == "stop" and mode is not StepMode.CACHE_ONLY
+    expected = "continue" if has_survivors else "stop-empty"
+    if must_read and pending:
+        expected = "halt"
+    actual = capture_transition(tmp_path, mode, policy, has_survivors, pending)
+    assert actual == (must_read, expected)
+
+
+def test_ledger_error_survives_an_empty_step(tmp_path: Path):
+    error = CacheError("unreadable ledger")
+    with pytest.raises(CacheError) as exc:
+        capture_transition(tmp_path, StepMode.REBUILD, "stop", False, error)
+    assert exc.value is error
 
 
 def test_run_writes_steps_csv(tmp_path: Path):
