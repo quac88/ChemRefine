@@ -28,10 +28,11 @@ from chemrefine.engines.api import (
 )
 from chemrefine.scientific.assembly import Fragment, Inventory, Placement, place, prepare_fragment
 from chemrefine.scientific.inputs import Frame, check_electrons, read_frames, source_digests
-from chemrefine.scientific.jobs import Job, Submission
+from chemrefine.scientific.jobs import Job, Submission, check_result
 from chemrefine.scientific.jobs import digest as _digest
+from chemrefine.scientific.paths import Image, PathPoint, check_inputs, endpoint, read_path
 from chemrefine.scientific.sampling import Sampling, displacement_jobs, verify_samples
-from chemrefine.state import PipelineState, StepContext, Structure
+from chemrefine.state import PathReader, PipelineState, StepContext, Structure
 
 _FILENAME = "scientific.json"
 _Vector = tuple[float, float, float]
@@ -77,6 +78,7 @@ class Evaluation(_Record):
     inventory: Inventory | None = Field(default=None, exclude_if=lambda value: value is None)
 
     sampling: Sampling | None = Field(default=None, exclude_if=lambda value: value is None)
+    path_point: PathPoint | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class _Manifest(_Record):
@@ -99,6 +101,16 @@ class _Manifest(_Record):
 
 
 @dataclass(frozen=True)
+class ReactionPath:
+    """One complete path in native order and any refined saddle, independent of filtering."""
+
+    input_id: str
+    points: tuple[Evaluation, ...]
+    saddle: Evaluation | None
+    sidecars: tuple[tuple[str, str], ...]
+
+
+@dataclass(frozen=True)
 class Stage:
     """Verified results before and after one step's selection, in the respective orders."""
 
@@ -110,20 +122,28 @@ class Stage:
     evaluations: tuple[Evaluation, ...]
     selected: tuple[Evaluation, ...]
     cache_hit: bool = field(compare=False)
+    paths: tuple[ReactionPath, ...] = ()
 
 
 def _state(
-    frames: dict[str, Frame], selected: tuple[Evaluation, ...], charge: int, number: int
+    frames: dict[str, Frame],
+    selected: tuple[Evaluation, ...],
+    charge: int,
+    number: int,
+    *,
+    path_history: bool,
 ) -> PipelineState:
     """Project original atom metadata into evaluated order without mutating any seed."""
     structures = []
     for result in selected:
         inventory = result.inventory
         sample = result.sampling
+        point = result.path_point
+        spectrum = sample or point
         if inventory is None or not inventory.additions:
             frame = frames[inventory.root_id if inventory else result.structure_id]
             atoms = frame.as_atoms()[list(result.source_rows)]
-            if frame.formal_charges is not None and frame.charge != charge:
+            if frame.formal_charges is not None and (path_history or frame.charge != charge):
                 atoms.arrays["source_formal_charge"] = atoms.arrays.pop("formal_charge")
         else:
             atoms = inventory.as_atoms(
@@ -138,22 +158,30 @@ def _state(
                 energy_hartree=result.energy_hartree,
                 forces_ev_per_a=None if forces is None else np.asarray(forces),
                 parent_id=inventory.parent_id if inventory else None,
-                converged=None
-                if (
-                    (inventory and inventory.additions and inventory.additions[-1].step == number)
-                    or (sample and sample.conformer_index is not None)
-                )
-                else True,
+                converged=point.converged
+                if point
+                else (
+                    None
+                    if (
+                        (
+                            inventory
+                            and inventory.additions
+                            and inventory.additions[-1].step == number
+                        )
+                        or (sample and sample.conformer_index is not None)
+                    )
+                    else True
+                ),
                 resolved_from=sample.resolved_from if sample else None,
-                frequencies=dict(sample.frequencies)
-                if sample and sample.frequencies is not None
+                frequencies=dict(spectrum.frequencies)
+                if spectrum and spectrum.frequencies is not None
                 else None,
-                imaginary_freqs=dict(sample.imaginary_freqs)
-                if sample and sample.imaginary_freqs is not None
+                imaginary_freqs=dict(spectrum.imaginary_freqs)
+                if spectrum and spectrum.imaginary_freqs is not None
                 else None,
-                gibbs_hartree=sample.gibbs_hartree if sample else None,
-                enthalpy_hartree=sample.enthalpy_hartree if sample else None,
-                energy_zpe_hartree=sample.energy_zpe_hartree if sample else None,
+                gibbs_hartree=spectrum.gibbs_hartree if spectrum else None,
+                enthalpy_hartree=spectrum.enthalpy_hartree if spectrum else None,
+                energy_zpe_hartree=spectrum.energy_zpe_hartree if spectrum else None,
                 terminated_normally=True,
             )
         )
@@ -179,6 +207,7 @@ class Run:
             self.selected,
             self.charge,
             len(self.steps),
+            path_history=any(stage.paths for stage in self.steps),
         )
 
 
@@ -204,7 +233,12 @@ class _Receipt(_Record):
     evaluations: tuple[Evaluation, ...] | None
 
 
-_Version = Literal["chemrefine.scientific/2", "chemrefine.scientific/3", "chemrefine.scientific/4"]
+_Version = Literal[
+    "chemrefine.scientific/2",
+    "chemrefine.scientific/3",
+    "chemrefine.scientific/4",
+    "chemrefine.scientific/5",
+]
 
 
 class _History(_Record):
@@ -255,7 +289,7 @@ def _read(config: Config) -> _Manifest | _History:
 
 
 def _route(
-    config: Config, cfg: StepConfig, state: PipelineState
+    config: Config, cfg: StepConfig, state: PipelineState, reader: PathReader
 ) -> tuple[StepContext, GeometryTracking | FixedGeometryForces, ScientificRoute]:
     """Resolve the actual scientific task without importing a particular engine."""
     engine = get_engine(cfg.engine)
@@ -268,6 +302,8 @@ def _route(
         route = engine.scientific_route(ctx)
         if cfg.nms != (route.vibrations is not None):
             raise ValueError("Expected verified normal-mode sampling or a fixed-geometry step")
+        if route.path and route.path.separate_reader:
+            ctx = replace(ctx, path_reader=reader)
         return ctx, engine, route
     if not cfg.nms and isinstance(engine, FixedGeometryForces):
         return (
@@ -377,10 +413,32 @@ def _verify_job(
     parent: Evaluation | None,
     fragments: dict[int, Fragment],
     scope: str,
+    paths: list[ReactionPath],
 ) -> tuple[Evaluation, ...]:
     """Bind one job's full native result set to its exact input occurrence."""
     number = ctx.step_cfg.step
     job = Job(ctx, engine, route, seed, proof.rendered_sha256[index])
+    if route.path:
+        trace = read_path(job)
+        for image in trace.results:
+            check_result(next(cached, None), image.structure)
+
+        def project(image: Image) -> Evaluation:
+            return _evaluation(
+                job,
+                trace.submission,
+                image.structure,
+                image.inputs,
+                frame,
+                parent,
+                proof.request_id,
+                point=image.point,
+            )
+
+        points = tuple(map(project, trace.points))
+        saddle = project(trace.saddle) if trace.saddle else None
+        paths.append(ReactionPath(seed.id, points, saddle, trace.sidecars))
+        return (saddle,) if saddle else points
     if route.conformers or route.vibrations:
         labels = {label: i for i, label in enumerate(seed.atoms.arrays["atom_id"])}
         return tuple(
@@ -440,6 +498,7 @@ def _evaluation(
     parent: Evaluation | None,
     request_id: str,
     sampling: Sampling | None = None,
+    point: PathPoint | None = None,
 ) -> Evaluation:
     """Compose evaluated rows through all upstream permutations and retained additions."""
     labels = parent.atom_ids if parent else frame.atom_ids
@@ -448,7 +507,9 @@ def _evaluation(
     evidence = submission.attempts + submission.output_sha256
     if sampling:
         evidence += sampling.evidence_sha256
-    if inventory or sampling:
+    if point:
+        evidence += point.evidence_sha256
+    if inventory or sampling or point:
         inventory = Inventory(
             root_id=frame.structure_id,
             parent_id=result.parent_id,
@@ -474,6 +535,7 @@ def _evaluation(
         output_sha256=submission.output_sha256,
         inventory=inventory,
         sampling=sampling,
+        path_point=point,
     )
 
 
@@ -521,12 +583,15 @@ class _Workflow:
         self.guest_symbols: tuple[str, ...] = ()
         self.assembly_state: tuple[int, int] | None = None
         self.jobs: dict[str, Job] = {}
+        self.has_paths = False
         self.plan = tuple(self._intent(cfg) for cfg in config.steps)
         self.schema: _Version = (
             "chemrefine.scientific/3" if self.fragments else "chemrefine.scientific/2"
         )
         if any(item.kind in {"goat", "frequencies"} for item in self.plan):
             self.schema = "chemrefine.scientific/4"
+        if self.has_paths:
+            self.schema = "chemrefine.scientific/5"
         self.legacy = len(self.plan) == 1 and self.plan[0].kind == "engrad"
         if isinstance(saved, _Manifest) and not self.legacy:
             raise ValueError("Scientific settings changed. Use a fresh output directory.")
@@ -537,7 +602,7 @@ class _Workflow:
 
     def _intent(self, cfg: StepConfig) -> _Intent:
         """Pin the template and settings against a constant seed before any step runs."""
-        ctx, engine, route = _route(self.config, cfg, self.state)
+        ctx, engine, route = _route(self.config, cfg, self.state, self._path_results)
         if self.assembly_state:
             charge, multiplicity = self.assembly_state
             if (cfg.charge is None and charge != ctx.charge) or (
@@ -555,6 +620,12 @@ class _Workflow:
                 # Guests can change parity. Neutral singlet solvent copies cannot.
                 # Recheck the full, actual inventory at the step boundary.
                 check_electrons(frame.symbols + self.guest_symbols, ctx.charge, ctx.multiplicity)
+        if route.path:
+            self.has_paths = True
+            if cfg.step == 1:
+                check_inputs(route.path, ctx)
+            else:
+                endpoint(route.path, ctx)
         if route.assembly:
             fragment = prepare_fragment(route.assembly, ctx.charge, ctx.multiplicity)
             self.fragments[cfg.step] = fragment
@@ -627,7 +698,10 @@ class _Workflow:
         self, cfg: StepConfig, state: PipelineState
     ) -> tuple[StepContext, GeometryTracking | FixedGeometryForces, ScientificRoute, _Receipt]:
         """Bind the exact parent evaluations, ordered after filtering, to the next request."""
-        ctx, engine, route = _route(self.config, cfg, state)
+        ctx, engine, route = _route(self.config, cfg, state, self._path_results)
+        if route.path:
+            previous = self.stages[-1].selected if self.stages else ()
+            check_inputs(route.path, ctx, {v.structure_id: v.source_rows for v in previous})
         if self.fragments:
             for seed in state.structures:
                 check_electrons(
@@ -671,7 +745,11 @@ class _Workflow:
             )
         return ctx, engine, route, proof
 
-    def before_step(self, cfg: StepConfig, state: PipelineState) -> None:
+    def _path_results(self, sid: str) -> tuple[Structure, ...]:
+        """Read the actual band or directed path for an opt-in cache entry."""
+        return tuple(image.structure for image in read_path(self.jobs[sid]).results)
+
+    def before_step(self, cfg: StepConfig, state: PipelineState) -> PathReader | None:
         """Persist a new input boundary, or validate it before resuming an interrupted run."""
         self.state = state
         ctx, engine, route, proof = self._bind(cfg, state)
@@ -684,6 +762,8 @@ class _Workflow:
             self._save()
         elif proof.evaluations is None and _rendered_digests(ctx, route) != proof.rendered_sha256:
             raise ValueError("Pending job rendering changed. Use a fresh output directory.")
+
+        return ctx.path_reader
 
     def verify_displacements(
         self, parent: Structure, children: tuple[Structure, ...], attempt: Path
@@ -723,6 +803,7 @@ class _Workflow:
         previous = {r.structure_id: r for r in self.stages[-1].selected} if self.stages else {}
         cached = iter(stored.results.structures)
         verified: list[Evaluation] = []
+        paths: list[ReactionPath] = []
         for i, seed in enumerate(self.state.structures):
             parent = previous.get(seed.id)
             root = parent.inventory.root_id if parent and parent.inventory else seed.id
@@ -739,6 +820,7 @@ class _Workflow:
                     parent,
                     self.fragments,
                     self.source_id,
+                    paths,
                 )
             )
         if next(cached, None) is not None:
@@ -760,9 +842,16 @@ class _Workflow:
                 results,
                 selected,
                 cache_hit,
+                tuple(paths),
             )
         )
-        self.state = _state(self.by_id, selected, output.charge, cfg.step)
+        self.state = _state(
+            self.by_id,
+            selected,
+            output.charge,
+            cfg.step,
+            path_history=any(stage.paths for stage in self.stages),
+        )
 
     def execute(self, *, read_only: bool) -> Run:
         """Replay completed steps without any writes, or resume through the locked executor."""

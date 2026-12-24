@@ -166,6 +166,9 @@ class PipelineState:
         return {s.id: s for s in self.structures}
 
 
+PathReader = Callable[[str], tuple[Structure, ...]]
+
+
 @dataclass(frozen=True)
 class StepContext:
     """Per-step input bundle handed to ``engine.prepare`` / ``engine.parse``.
@@ -234,6 +237,8 @@ class StepContext:
         Callable[[Structure, tuple[Structure, ...], Path], tuple[Structure, ...]] | None
     ) = field(default=None, repr=False, compare=False, kw_only=True)
     """Optional verification and atom labeling before preparing displaced children."""
+    path_reader: PathReader | None = field(default=None, repr=False, compare=False, kw_only=True)
+    """Opt-in complete path reader for one prepared structure, keyed separately."""
 
 
 JobTriple = tuple[Path, Path, str]

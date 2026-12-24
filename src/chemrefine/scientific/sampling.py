@@ -7,14 +7,13 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Literal, cast
 
-import numpy as np
 from ase import Atoms
 from pydantic import BaseModel, ConfigDict
 
 from chemrefine import ids, io, nms
 from chemrefine.correspondence import conformer_rows
-from chemrefine.engines.api import ConformerReader, NmsCapableEngine, ParsedResult, VibrationReader
-from chemrefine.scientific.jobs import Job, Submission, digest
+from chemrefine.engines.api import ConformerReader, NmsCapableEngine, VibrationReader
+from chemrefine.scientific.jobs import Job, Submission, annotate_result, check_result, digest
 from chemrefine.state import Structure
 
 
@@ -55,63 +54,6 @@ class Sample:
     sampling: Sampling
 
 
-def _annotate(
-    seed: Structure, submitted: Submission, value: ParsedResult, order: tuple[int, ...]
-) -> Structure:
-    """Carry the input atom arrays into the native geometry and normal-mode row order."""
-    if sorted(order) != list(range(len(seed.atoms))):
-        raise ValueError(f"Incomplete atom correspondence for sample {seed.id}")
-    atoms = seed.atoms[[submitted.rows[i] for i in order]]
-    if tuple(atoms.get_chemical_symbols()) != value.symbols:
-        raise ValueError(f"Changed elements in atom correspondence for sample {seed.id}")
-    atoms.positions[:] = value.positions
-    return Structure(
-        id=seed.id,
-        parent_id=seed.parent_id,
-        atoms=atoms,
-        energy_hartree=value.energy_hartree,
-        forces_ev_per_a=value.forces_ev_per_a,
-        terminated_normally=value.terminated_normally,
-        converged=value.converged,
-        gibbs_hartree=value.gibbs_hartree,
-        enthalpy_hartree=value.enthalpy_hartree,
-        energy_zpe_hartree=value.energy_zpe_hartree,
-        frequencies=value.frequencies,
-        imaginary_freqs=value.imaginary_freqs,
-        normal_modes=value.normal_modes,
-    )
-
-
-def _check(actual: Structure | None, expected: Structure, *, modes: bool = False) -> None:
-    """Validate every retained result field and the transient tensor before displacement."""
-    if (
-        actual is None
-        or actual.id != expected.id
-        or actual.parent_id != expected.parent_id
-        or actual.resolved_from != expected.resolved_from
-        or actual.terminated_normally != expected.terminated_normally
-        or actual.converged != expected.converged
-        or actual.energy_hartree != expected.energy_hartree
-        or actual.gibbs_hartree != expected.gibbs_hartree
-        or actual.enthalpy_hartree != expected.enthalpy_hartree
-        or actual.energy_zpe_hartree != expected.energy_zpe_hartree
-        or actual.frequencies != expected.frequencies
-        or actual.imaginary_freqs != expected.imaginary_freqs
-        or not np.array_equal(actual.atoms.numbers, expected.atoms.numbers)
-        or not np.array_equal(actual.atoms.positions, expected.atoms.positions)
-        or not np.array_equal(
-            np.asarray(actual.forces_ev_per_a), np.asarray(expected.forces_ev_per_a)
-        )
-        or (
-            modes
-            and not np.array_equal(
-                np.asarray(actual.normal_modes), np.asarray(expected.normal_modes)
-            )
-        )
-    ):
-        raise ValueError(f"Sampling result {expected.id} disagrees with native evidence")
-
-
 def _conformers(job: Job, reader: ConformerReader) -> Iterator[Sample]:
     """Prove every native ensemble row independently, even on rejected conformers."""
     submitted = job.read()
@@ -122,7 +64,7 @@ def _conformers(job: Job, reader: ConformerReader) -> Iterator[Sample]:
     parent = seed.id if len(frames) > 1 else seed.parent_id
     for index, (sid, value) in enumerate(zip(children, frames, strict=True)):
         rows = conformer_rows(native.reference, Atoms(value.symbols, positions=value.positions))
-        structure = _annotate(replace(seed, id=sid, parent_id=parent), submitted, value, rows)
+        structure = annotate_result(replace(seed, id=sid, parent_id=parent), submitted, value, rows)
         evidence = Sampling(
             input_id=seed.id, evidence_sha256=native.sidecar_sha256, conformer_index=index
         )
@@ -133,7 +75,7 @@ def _frequency(job: Job, submitted: Submission) -> Structure:
     """Compose the final tensor row map with every verified restart segment."""
     reader = cast(VibrationReader, job.route.vibrations)
     value, order = reader(submitted.rendered, submitted.native, submitted.seed.atoms)
-    return _annotate(job.seed, submitted, value, order)
+    return annotate_result(job.seed, submitted, value, order)
 
 
 def _options(job: Job) -> nms.NmsOptions:
@@ -162,10 +104,10 @@ def displacement_jobs(
     """Verify the frequency parent and both signs before any child job is prepared."""
     submitted = job.read()
     verified = _frequency(job, submitted)
-    _check(parent, verified, modes=True)
+    check_result(parent, verified, modes=True)
     planned = nms.planned_children(verified, _options(job))
     for actual, expected in zip(children, planned, strict=True):
-        _check(actual, expected)
+        check_result(actual, expected)
     return tuple(_child_job(job, submitted, seed, attempt) for seed in planned)
 
 
@@ -244,5 +186,5 @@ def verify_samples(job: Job, cached: Iterator[Structure]) -> Iterator[Sample]:
     """Compare the full native result sequence with the ordinary unfiltered cache."""
     samples = _conformers(job, job.route.conformers) if job.route.conformers else _vibrations(job)
     for sample in samples:
-        _check(next(cached, None), sample.structure)
+        check_result(next(cached, None), sample.structure)
         yield sample

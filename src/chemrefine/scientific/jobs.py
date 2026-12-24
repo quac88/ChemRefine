@@ -9,7 +9,7 @@ from pathlib import Path
 import numpy as np
 
 from chemrefine import ids, io
-from chemrefine.engines.api import ScientificRoute, StructureArtifacts
+from chemrefine.engines.api import ParsedResult, ScientificRoute, StructureArtifacts
 from chemrefine.state import StepContext, Structure
 
 
@@ -130,3 +130,60 @@ class Job:
         atoms = self.seed.atoms[list(rows)]
         atoms.positions[:] = last.atoms.positions
         return replace(best, atoms=atoms)
+
+
+def annotate_result(
+    seed: Structure, submitted: Submission, value: ParsedResult, order: tuple[int, ...]
+) -> Structure:
+    """Carry the input atom arrays into the native geometry and normal-mode row order."""
+    if sorted(order) != list(range(len(seed.atoms))):
+        raise ValueError(f"Incomplete atom correspondence for sample {seed.id}")
+    atoms = seed.atoms[[submitted.rows[i] for i in order]]
+    if tuple(atoms.get_chemical_symbols()) != value.symbols:
+        raise ValueError(f"Changed elements in atom correspondence for sample {seed.id}")
+    atoms.positions[:] = value.positions
+    return Structure(
+        id=seed.id,
+        parent_id=seed.parent_id,
+        atoms=atoms,
+        energy_hartree=value.energy_hartree,
+        forces_ev_per_a=value.forces_ev_per_a,
+        terminated_normally=value.terminated_normally,
+        converged=value.converged,
+        gibbs_hartree=value.gibbs_hartree,
+        enthalpy_hartree=value.enthalpy_hartree,
+        energy_zpe_hartree=value.energy_zpe_hartree,
+        frequencies=value.frequencies,
+        imaginary_freqs=value.imaginary_freqs,
+        normal_modes=value.normal_modes,
+    )
+
+
+def check_result(actual: Structure | None, expected: Structure, *, modes: bool = False) -> None:
+    """Validate every retained result field and the transient tensor before displacement."""
+    if (
+        actual is None
+        or actual.id != expected.id
+        or actual.parent_id != expected.parent_id
+        or actual.resolved_from != expected.resolved_from
+        or actual.terminated_normally != expected.terminated_normally
+        or actual.converged != expected.converged
+        or actual.energy_hartree != expected.energy_hartree
+        or actual.gibbs_hartree != expected.gibbs_hartree
+        or actual.enthalpy_hartree != expected.enthalpy_hartree
+        or actual.energy_zpe_hartree != expected.energy_zpe_hartree
+        or actual.frequencies != expected.frequencies
+        or actual.imaginary_freqs != expected.imaginary_freqs
+        or not np.array_equal(actual.atoms.numbers, expected.atoms.numbers)
+        or not np.array_equal(actual.atoms.positions, expected.atoms.positions)
+        or not np.array_equal(
+            np.asarray(actual.forces_ev_per_a), np.asarray(expected.forces_ev_per_a)
+        )
+        or (
+            modes
+            and not np.array_equal(
+                np.asarray(actual.normal_modes), np.asarray(expected.normal_modes)
+            )
+        )
+    ):
+        raise ValueError(f"Cached or transient result {expected.id} disagrees with native evidence")

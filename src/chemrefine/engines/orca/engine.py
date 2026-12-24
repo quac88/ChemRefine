@@ -119,7 +119,8 @@ class OrcaEngine(JobEngine):
         )
         if ctx.step_cfg.nms != (sampling == "frequencies"):
             raise ValueError("Expected an ORCA Freq job for NMS, or a fixed-geometry or Opt step")
-        kind = growth.kind if growth else sampling or inspect.scientific_kind(template.text)
+        path = None if growth or sampling else inspect.path_kind(template.text)
+        kind = growth.kind if growth else sampling or path or inspect.scientific_kind(template.text)
         expected = inspect.inspect_template(template.text).operation
         if self.name != OrcaEngine.name or ctx.operation != expected:
             raise ValueError("Unsupported engine or parser for native ORCA EnGrad or geometry work")
@@ -134,6 +135,16 @@ class OrcaEngine(JobEngine):
             )
 
         def restart(rendered: str, text: str, submitted: Atoms) -> tuple[Atoms, tuple[int, ...]]:
+            if kind == "optts":
+                from chemrefine.engines.orca.output.saddle import saddle_restart
+
+                return saddle_restart(
+                    rendered=rendered,
+                    text=text,
+                    submitted=submitted,
+                    charge=ctx.charge,
+                    multiplicity=ctx.multiplicity,
+                )
             if kind == "frequencies":
                 from chemrefine.engines.orca.output.vibrations import verify_frequency_restart
 
@@ -213,14 +224,20 @@ class OrcaEngine(JobEngine):
                 multiplicity=growth.multiplicity,
                 read=read_assembly,
             )
+        trajectory = None
+        if path:
+            from chemrefine.engines.orca.paths import path_route
+
+            trajectory = path_route(kind, template, ctx, render)
         return ScientificRoute(
             kind,
             render,
             self.verify_force_rows if kind == "engrad" else self._verify_geometry,
-            restart if expected == "opt_sp" else None,
+            restart if kind in {"opt", "optts", "frequencies"} and expected == "opt_sp" else None,
             assembly,
             conformers if kind == "goat" else None,
             vibrations if kind == "frequencies" else None,
+            trajectory,
         )
 
     def _verify_geometry(

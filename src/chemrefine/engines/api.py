@@ -591,6 +591,44 @@ VibrationReader = Callable[[str, str, Atoms], tuple[ParsedResult, tuple[int, ...
 
 
 @dataclass(frozen=True)
+class NativePoint:
+    """One path evaluation, in native row order, with a map to the submitted atoms."""
+
+    value: ParsedResult
+    rows: tuple[int, ...]
+    ordinal: int
+    branch: str = "scan"
+    coordinate: float | None = None
+    target: float | None = None
+    unit: str | None = None
+    atoms: tuple[int, ...] = ()
+    marker: str | None = None
+
+
+@dataclass(frozen=True)
+class NativePath:
+    """Ordered native points and, for a compound search, a separate saddle candidate."""
+
+    points: tuple[NativePoint, ...]
+    sidecars: tuple[tuple[str, str], ...] = ()
+    saddle: NativePoint | None = None
+    mode_index: int | None = None
+    metric: str | None = None
+
+
+@dataclass(frozen=True)
+class PathRoute:
+    """A complete scan, band, saddle or directed path from one native job."""
+
+    read: Callable[[str, str, Path, Atoms, Atoms | None], NativePath]
+    indices: tuple[int, ...] = ()
+    product: Path | None = None
+    # The ordinary reader may expose just a final frame, or no matched
+    # geometry for the final energy. Use a separate cache key in that case.
+    separate_reader: bool = False
+
+
+@dataclass(frozen=True)
 class ScientificRoute:
     """One validated job type and the input and evidence readers that belong to it."""
 
@@ -601,6 +639,7 @@ class ScientificRoute:
     assembly: AssemblyRoute | None = None
     conformers: ConformerReader | None = None
     vibrations: VibrationReader | None = None
+    path: PathRoute | None = None
 
 
 @runtime_checkable

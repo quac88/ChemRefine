@@ -135,7 +135,7 @@ def _xtb_atoms(block: str, symbols: tuple[str, ...]) -> None:
         raise ValueError("Incomplete xTB atom table")
 
 
-def _xtb(
+def xtb_evaluation(
     text: str, charge: int, multiplicity: int, *, gradient: bool, hessian: bool
 ) -> tuple[Atoms, ParsedResult]:
     """Verify the separate xTB gradient and Hessian calls made on a common ORCA frame."""
@@ -146,6 +146,20 @@ def _xtb(
     except (OutputParseError, KeyError) as exc:
         raise ValueError(f"Unusable ORCA xTB output: {exc}") from exc
     identity.check_rows(text, atoms)
+    check_xtb_state(text, parsed, charge, multiplicity, gradient=gradient, hessian=hessian)
+    return atoms, parsed
+
+
+def check_xtb_state(
+    text: str,
+    parsed: ParsedResult,
+    charge: int,
+    multiplicity: int,
+    *,
+    gradient: bool,
+    hessian: bool,
+) -> None:
+    """Check the electronic state and labels, including jobs with a separate trajectory."""
     if (
         text.count(_GRADIENT) != int(gradient)
         or (parsed.forces_ev_per_a is not None) != gradient
@@ -158,7 +172,7 @@ def _xtb(
     expected = ("grad", "hess") if hessian else ("grad",)
     if (
         len(sections) != len(expected) + 1
-        or _COORD not in sections[0]
+        or (_COORD in text and _COORD not in sections[0])
         or text.count(_ENERGY) != len(expected)
     ):
         raise ValueError("Incomplete xTB evaluation sequence")
@@ -177,7 +191,10 @@ def _xtb(
         if request == "grad" and gradient:
             identity.require_order(part, _ENERGY, _GRADIENT)
         if request == "hess":
-            identity.require_order(part, _ENERGY, _FREQ)
+            if _FREQ in part:
+                identity.require_order(part, _ENERGY, _FREQ)
+            else:
+                identity.require_order(part, "projected vibrational frequencies", _ENERGY)
         q = re.findall(r"(?m)^ +: +net charge +(-?\d+) +:", part)
         unpaired = re.findall(r"(?m)^ +: +unpaired electrons +(\d+) +:", part)
         arguments = re.findall(
@@ -200,7 +217,6 @@ def _xtb(
             or float(energies[0]) != parsed.energy_hartree
         ):
             raise ValueError("Inconsistent xTB energy for gradient and Hessian")
-    return atoms, parsed
 
 
 def _verify(
@@ -227,7 +243,36 @@ def _verify(
         identity.require_order(output, "Single Point Calculation", _COORD, _FREQ, _EXIT)
         starts = [0]
 
-    frames: list[Atoms] = []
+    return evaluate_cycles(
+        output,
+        starts,
+        submitted,
+        charge,
+        multiplicity,
+        xtb=xtb,
+        saddle=info.is_ts,
+        optimized=optimized,
+        frequencies=True,
+        restart=restart,
+    )
+
+
+def evaluate_cycles(
+    output: str,
+    starts: list[int],
+    submitted: Atoms,
+    charge: int,
+    multiplicity: int,
+    *,
+    xtb: bool,
+    saddle: bool,
+    optimized: bool,
+    frequencies: bool,
+    restart: bool = False,
+    constrained: bool = False,
+) -> tuple[Atoms, ParsedResult, tuple[int, ...]]:
+    """Check a numbered optimization or frequency run without mixing Hessians or gradients."""
+    frames: list[Atoms] = [submitted] if constrained else []
     for i, start in enumerate(starts):
         last = i == len(starts) - 1
         part = output[start : starts[i + 1] if not last else None]
@@ -239,17 +284,19 @@ def _verify(
             elif i == len(starts) - 2:
                 conclusion = _CONVERGED
         if xtb:
-            hessian = terminal or (info.is_ts and _FREQ in part)
-            atoms, parsed = _xtb(
+            hessian = (terminal and frequencies) or (saddle and "--hess" in part)
+            atoms, parsed = xtb_evaluation(
                 part,
                 charge,
                 multiplicity,
                 gradient=not terminal or _GRADIENT in part,
                 hessian=hessian,
             )
-            if terminal:
+            if terminal and frequencies:
                 before = _GRADIENT if _GRADIENT in part else "--grad"
                 identity.require_order(part, before, _DONE, "--hess", _FREQ, _EXIT)
+            elif terminal:
+                identity.require_order(part, "--grad", _ENERGY, _DONE)
             elif conclusion:
                 identity.require_order(part, "--grad", _GRADIENT, conclusion)
         else:
@@ -261,12 +308,12 @@ def _verify(
                 gradient=not terminal or _GRADIENT in part,
                 conclusion=conclusion,
             )
-            if terminal:
+            if terminal and frequencies:
                 identity.require_order(
                     part, conclusion or (_GRADIENT if _GRADIENT in part else _ENERGY), _FREQ
                 )
         frames.append(atoms)
-    if not restart:
+    if frequencies and not restart:
         _spectrum(part, parsed)
     return atoms, parsed, track_rows(submitted, frames)
 

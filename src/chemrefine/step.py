@@ -58,6 +58,7 @@ from chemrefine.errors import (
 )
 from chemrefine.state import (
     JobTriple,
+    PathReader,
     PipelineState,
     StepContext,
     StepInputs,
@@ -154,7 +155,9 @@ def check_step_dir(engine: CalculationEngine, ctx: StepContext) -> None:
         )
 
 
-def preflight_batches(config: Config, steps: Iterable[StepConfig], *, local: bool) -> None:
+def preflight_batches(
+    config: Config, steps: Iterable[StepConfig], *, local: bool, report_operations: bool = True
+) -> None:
     """Everything that would stop each step's jobs before they run, checked before any step.
 
     For every step in ``steps``, on the context the step will run with, less the structures
@@ -179,7 +182,10 @@ def preflight_batches(config: Config, steps: Iterable[StepConfig], *, local: boo
             template = ids.require_template(ctx.template, label=engine.label)
             if isinstance(engine, TemplateChecking):
                 engine.check_template(ctx, template)
-            if (notice := operation_notice(engine, step_cfg, template)) is not None:
+            if (
+                report_operations
+                and (notice := operation_notice(engine, step_cfg, template)) is not None
+            ):
                 logger.warning("%s", notice)
         if step_cfg.nms and isinstance(engine, NmsCapableEngine):
             nms.read_options(step_cfg)
@@ -438,7 +444,7 @@ def derive_step_key(
         step_cfg,
         ctx.prev_state.structures,
         ctx.template,
-        operation=ctx.operation,
+        operation=ctx.operation if ctx.path_reader is None else f"verified-path/{ctx.operation}",
         charge=ctx.charge,
         multiplicity=ctx.multiplicity,
         engine_options=engine_options,
@@ -455,6 +461,7 @@ def run_step(
     engine: CalculationEngine | None = None,
     mode: StepMode = StepMode.RESUME,
     verify_retry: Callable[[Structure], Structure] | None = None,
+    path_reader: PathReader | None = None,
     verify_displacements: Callable[[Structure, tuple[Structure, ...], Path], tuple[Structure, ...]]
     | None = None,
 ) -> StepOutcome:
@@ -479,8 +486,13 @@ def run_step(
     """
     engine = engine if engine is not None else get_engine(step_cfg.engine)
     ctx = build_context(config, step_cfg, prev_state, engine)
-    if verify_retry is not None or verify_displacements is not None:
-        ctx = replace(ctx, verify_retry=verify_retry, verify_displacements=verify_displacements)
+    if verify_retry is not None or verify_displacements is not None or path_reader is not None:
+        ctx = replace(
+            ctx,
+            verify_retry=verify_retry,
+            verify_displacements=verify_displacements,
+            path_reader=path_reader,
+        )
     # Derived once, here, and passed down as a value: every route below needs the same
     # answer to "would this configuration have written the cache on disk". See
     # `cache.StepKey`.

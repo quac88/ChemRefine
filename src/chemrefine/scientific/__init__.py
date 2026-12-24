@@ -2,8 +2,9 @@
 
 from chemrefine.scientific.assembly import Addition, Inventory
 from chemrefine.scientific.inputs import Frame, read_frames
+from chemrefine.scientific.paths import PathPoint
 from chemrefine.scientific.sampling import Displacement, Sampling
-from chemrefine.scientific.workflow import Evaluation, Run, Stage, load, run
+from chemrefine.scientific.workflow import Evaluation, ReactionPath, Run, Stage, load, run
 
 __all__ = [
     "Addition",
@@ -11,6 +12,8 @@ __all__ = [
     "Evaluation",
     "Frame",
     "Inventory",
+    "PathPoint",
+    "ReactionPath",
     "Run",
     "Sampling",
     "Stage",

@@ -239,12 +239,13 @@ _ASSEMBLY_KEYWORDS = {
 }
 
 
-def _flat_fields(
+def flat_fields(
     text: str, allowed_keywords: dict[str, str], allowed_blocks: dict[str, dict[str, str]]
 ) -> tuple[dict[str, str], dict[str, dict[str, str]]]:
     """Consume the entire flat request, keeping quoted paths and detecting duplicates."""
     keywords: dict[str, str] = {}
     blocks: dict[str, dict[str, str]] = {}
+    text = _strip_orca_comments(text)
     tokens = iter(re.findall(r'(?m)^[ \t]*![^\n]*|"[^"\n]*"(?=\s|$)|\S+', text))
     for token in tokens:
         name = token.strip().lower()
@@ -291,7 +292,7 @@ def assembly_settings(template_text: str) -> AssemblySettings | None:
         or _keywords(directives).intersection({"docker", "solvator"})
     ):
         return None
-    keywords, blocks = _flat_fields(text, _ASSEMBLY_KEYWORDS, _ASSEMBLY_BLOCKS)
+    keywords, blocks = flat_fields(text, _ASSEMBLY_KEYWORDS, _ASSEMBLY_BLOCKS)
     kind = "solvator" if "%solvator" in blocks else "docker"
     if "method" not in keywords or keywords.get("operation", kind) != kind:
         raise ValueError("Expected a single ORCA xTB DOCKER or SOLVATOR request")
@@ -322,6 +323,71 @@ def assembly_settings(template_text: str) -> AssemblySettings | None:
     return AssemblySettings(kind, file, None, None, int(solvate["nsolv"]), solvent)
 
 
+@dataclass(frozen=True)
+class BandSettings:
+    """One double-ended request with an explicit product geometry."""
+
+    kind: str
+    file: str
+    nimages: int | None
+
+
+def band_settings(template_text: str) -> BandSettings:
+    """Read a fixed-end GFN2-xTB NEB, climbing image or saddle refinement request."""
+    words, blocks = flat_fields(
+        _strip_orca_comments(template_text),
+        {
+            "method": _ASSEMBLY_KEYWORDS["method"],
+            "operation": "neb|neb-ci|neb-ts",
+            "parallel": _ASSEMBLY_KEYWORDS["parallel"],
+        },
+        {
+            "%neb": {"neb_end_xyzfile": _FILE, "nimages": _POSITIVE},
+            "%pal": _ASSEMBLY_BLOCKS["%pal"],
+            "%output": {"jsonpropfile": "true"},
+        },
+    )
+    band = blocks.get("%neb", {})
+    product = band.get("neb_end_xyzfile", "")[1:-1]
+    if (
+        not product.strip()
+        or not {"method", "operation"} <= words.keys()
+        or ("parallel" in words and "%pal" in blocks)
+    ):
+        raise ValueError("Expected one GFN2-xTB band with a quoted NEB_End_XYZFile")
+    return BandSettings(
+        words["operation"], product, int(band["nimages"]) if "nimages" in band else None
+    )
+
+
+def path_kind(template_text: str) -> str | None:
+    """Distinguish native path products from a single-point fallback or an NMS job."""
+    info = inspect_template(template_text)
+    text = _strip_orca_comments(template_text)
+    words = _keywords(text)
+    if info.operation in {"pes", "irc"}:
+        return info.operation
+    if info.operation == "neb" or "neb-ts" in words:
+        return band_settings(template_text).kind
+    if "scants" in words:
+        return "scants"
+    if "optts" not in words:
+        return None
+    if (
+        info.operation != "opt_sp"
+        or info.has_extopt
+        or words & {"numfreq", "anfreq", "numgrad", "bohrs", "engrad", "sp", "opt", "nms"}
+        or (any("xtb" in w for w in words) and not uses_xtb(text))
+        or re.search(
+            r"(?im)^\s*(?:\$|\*|%(?!geom\b|pal\b|maxcore\b|output\b))"
+            r"|\b(?:inhess|hessname|constraints|modify_internal|hybrid_hess|scan)\b",
+            text,
+        )
+    ):
+        raise ValueError("Expected one native OptTS with no external Hessian")
+    return "optts"
+
+
 def uses_xtb(template_text: str) -> bool:
     """Identify a supported native GFN2-xTB method in simple input."""
     return bool(_keywords(_strip_orca_comments(template_text)) & {"xtb", "xtb2", "gfn2-xtb"})
@@ -336,7 +402,7 @@ def sampling_kind(template_text: str) -> str | None:
     text = _strip_orca_comments(template_text)
     info = inspect_template(template_text)
     if info.operation == "goat":
-        fields, blocks = _flat_fields(
+        fields, blocks = flat_fields(
             text,
             {
                 "method": _ASSEMBLY_KEYWORDS["method"],

@@ -2,7 +2,8 @@
 
 Use `chemrefine.scientific` to follow atom IDs through ORCA geometry optimizations,
 analytic gradients, single points, host–guest docking, explicit solvation,
-GOAT conformer searches and normal-mode sampling. Each inserted atom gets
+GOAT conformer searches, normal-mode sampling, relaxed scans, NEB, transition-state
+searches and IRC paths. Each inserted atom gets
 a new identity. Conformers and displaced copies keep their atoms' IDs. The regular
 Python pipeline and CLI keep their existing behavior, file formats and cache rules.
 
@@ -134,9 +135,8 @@ print(forces_by_id["H-left"])
 assert scientific.load(config).steps == run.steps
 ```
 
-Each stage reports its number, name, kind (`opt`, `engrad`, `sp`, `docker`,
-`solvator`, `goat` or `frequencies`), resulting charge and multiplicity, cache status, all evaluations
-and selected evaluations.
+Each stage reports its number, name, calculation kind, resulting charge and
+multiplicity, cache status, all evaluations and selected evaluations.
 The step number is one-based. Python tuple indices and atom row indices start
 at zero. A single optimization uses the same API with just the first step.
 
@@ -404,6 +404,146 @@ prevents verification even if a different candidate won.
   thermal ranking when the corresponding energy is present. The frequency
   table is retained on reload. The full mode tensor remains in the native output.
 
+## Follow a scan through a saddle and an IRC
+
+This example follows one labeled hydrogen as the H–C–N angle changes.
+Use a fresh directory, the one-core shell header from the water example,
+ORCA 6.1.1 and a working xTB installation. Save the input as `hcn.xyz`.
+
+```text
+3
+Properties=species:S:1:pos:R:3:atom_id:S:1
+H 0 0 -1.064 H-moving
+C 0 0  0.000 C
+N 0 0  1.156 N
+```
+
+Create `templates/step1.inp` for a relaxed scan. The three indices refer
+to the zero-based rows submitted to this step. The two angles are in degrees.
+
+```text
+! Opt XTB2
+%geom Scan A 0 1 2 = 170, 30, 8 end end
+```
+
+For `templates/step2.inp`, refine the highest-energy point and evaluate
+the frequencies at the resulting stationary geometry.
+
+```text
+! OptTS Freq XTB2
+%geom Calc_Hess true end
+```
+
+For `templates/step3.inp`, follow the intrinsic reaction coordinate in both
+directions. Both branches must converge.
+
+```text
+! IRC XTB2
+%irc MaxIter 100 end
+```
+
+Save this as `path.yaml`, using your ORCA executable.
+
+```yaml
+input: ./hcn.xyz
+template_dir: ./templates
+output_dir: ./path-results
+dispatch: local
+max_cores: 1
+executables: {orca: /path/to/orca}
+charge: 0
+multiplicity: 1
+steps:
+  - step: 1
+    name: scan
+    engine: orca
+    sample: {method: max, count: 1}
+  - {step: 2, name: saddle, engine: orca}
+  - {step: 3, name: follow, engine: orca}
+```
+
+`stage.paths` contains one trace per submitted structure. It preserves the
+native order even when an energy filter keeps one result or changes its rank.
+Use `stage.selected` to see which geometries went to the next step.
+
+```python
+from chemrefine import scientific
+from chemrefine.config import load_config
+
+config = load_config("path.yaml")
+run = scientific.run(config)
+scan, search, follow = run.steps
+for image in scan.paths[0].points:
+    point = image.path_point
+    print(point.ordinal, point.coordinate_atom_ids, point.target, point.coordinate)
+
+candidate = search.paths[0].saddle
+print(candidate.path_point.imaginary_freqs)
+for image in follow.paths[0].points:
+    row = image.atom_ids.index("H-moving")
+    print(image.path_point.branch, image.positions_angstrom[row], image.energy_hartree)
+assert scientific.load(config).steps == run.steps
+```
+
+### Reading the evidence
+
+- **Relaxed scans** support one explicit, evenly spaced bond (`B`), angle
+  (`A`) or dihedral (`D`) grid. Ordinals start at one. `target` is the requested
+  value. `coordinate` is measured from the actual geometry in Å or degrees
+  and stored to eight decimal places after the full-precision check.
+  Near linearity, the optimizer can impose two bend constraints, so the
+  reported angle can differ from the target. A missing interior point or
+  an ambiguous jump stops verification.
+- **OptTS** returns a saddle candidate. With `Freq`, the final spectrum
+  must contain one imaginary mode. The initial Hessian alone cannot
+  establish that. `ScanTS` retains the scanned prefix, including a native
+  early stop after the maximum, and checks refinement of that maximum.
+  Only the refined result goes to the next step. Existing `nms: true`
+  workflows keep their normal-mode sampling and promotion rules.
+- **IRC** supports a supplied saddle and combined `OptTS Freq IRC` jobs.
+  The reader checks the native Hessian, lowest mode, first displacements,
+  convergence, trajectories and summary. A two-sided trace runs from the
+  backward endpoint through the origin to the forward endpoint. A single
+  direction starts at the origin. Ordinals follow the one-based summary.
+  The branch names describe mode direction. Identifying the intended
+  reactant and product requires a separate check of the endpoints.
+
+### Run a double-ended band
+
+For fixed-end GFN2-xTB bands, use a reactant as the workflow input and
+place `product.xyz` beside the template. Use `NEB`, `NEB-CI` or `NEB-TS`
+on the keyword line. Let ChemRefine infer the operation.
+
+```text
+! XTB2 NEB-CI
+%neb
+  NEB_End_XYZFile "product.xyz"
+  NImages 6
+end
+```
+
+The two endpoints must have the same charge, multiplicity and element
+sequence. **Product row i declares the partner of reactant row i.** Use
+matching `atom_id` labels or atom maps to check that assignment explicitly.
+Plain XYZ cannot distinguish a user-supplied swap of equivalent atoms.
+After an earlier step has reordered or added atoms of the same element,
+the verifier requires matching product IDs or complete atom maps in the
+actual submitted order. Along a path and in its descendants, imported
+formal charges are exposed as `source_formal_charge`. The reaction can
+change their distribution even if the net charge stays the same.
+The verifier checks both ends, native alignment and the row map between
+adjacent images. Use more images when the displacement between them is
+too large to establish a unique match.
+
+Six interior images give eight points numbered 0 through 7. The path
+coordinate is cumulative Cartesian distance in Å. The native `HEI` or
+`CI` designation is available as `image.path_point.marker`. Band energies
+come from the final summary at its printed precision. A trajectory header
+can contain a previous iteration's energy. A tie at the printed precision
+can make `sample: {method: max, count: 1}` select another image. For
+`NEB-TS`, inspect `stage.paths[0].points` for the band and
+`stage.paths[0].saddle` for the separate refined geometry.
+
 ## Import rules
 
 - Read one XYZ or Extended XYZ file, a directory of naturally ordered
@@ -437,7 +577,10 @@ version 1 record. Version 2 stores the imported frames once, the planned steps,
 and the parent evaluations and results at each boundary. Version 3 adds
 fragment occurrences and native ensemble evidence for assembly workflows.
 Version 4 records sampling, displacement and promotion evidence on workflows
-that use GOAT or normal-mode sampling.
+that use GOAT or normal-mode sampling. Version 5 adds reaction paths.
+Keep the native trajectories, Hessians, endpoint files and property JSON
+with the run. The opt-in NEB and IRC readers use distinct cache keys so an
+ordinary final-frame result cannot be mistaken for a complete trajectory.
 The recorded ChemRefine
 version identifies the original import. Status changes from `prepared` to
 `verified` after all results pass the checks. The ordinary files still exist.
@@ -466,8 +609,9 @@ that handoff. An incomplete or failed attempt cannot supply final force labels.
   identity. Existing projects remain readable through the
   [ordinary result and cache APIs](cache.md).
 - Keep the default `on_failure: stop`. Use one supported calculation per template.
-  Frequency and transition-state requests require a supported NMS step.
-  Reactive GOAT, standalone xTB and external optimizers remain outside this profile.
+  Standalone frequencies require a supported NMS step. Reactive GOAT, standalone
+  xTB, external optimizers, imported Hessians, IDPP-only interpolation and
+  multidimensional scans remain outside this profile.
   Other workflows do not automatically inherit these IDs.
 
 ## Python reference
@@ -493,3 +637,7 @@ that handoff. An incomplete or failed attempt cannot supply final force labels.
 ::: chemrefine.scientific.sampling.Sampling
 
 ::: chemrefine.scientific.sampling.Displacement
+
+::: chemrefine.scientific.workflow.ReactionPath
+
+::: chemrefine.scientific.paths.PathPoint

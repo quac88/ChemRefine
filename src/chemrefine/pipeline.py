@@ -40,7 +40,7 @@ from chemrefine.config import Config, StepConfig
 from chemrefine.engines import preflight_backends, preflight_steps
 from chemrefine.errors import ConfigError, NoUsableCacheError, OutputTreeError, RunLockError
 from chemrefine.quantities import DEFAULT_TEMPERATURE_K
-from chemrefine.state import PipelineState, Structure
+from chemrefine.state import PathReader, PipelineState, Structure
 
 # Importing :mod:`chemrefine.step` pulls in :mod:`chemrefine.engines.api`,
 # which runs :mod:`chemrefine.engines`'s ``__init__`` and self-registers every
@@ -779,8 +779,8 @@ def run(config: Config, plan: RunPlan | None = None) -> list[StepOutcome]:
 class StepObserver(Protocol):
     """Optional evidence checks at the boundaries of the locked step loop."""
 
-    def before_step(self, cfg: StepConfig, state: PipelineState) -> None:
-        """Bind actual selected inputs before any job can be prepared."""
+    def before_step(self, cfg: StepConfig, state: PipelineState) -> PathReader | None:
+        """Bind inputs before preparation and optionally supply a complete path reader."""
         ...
 
     def verify_retry(self, best: Structure) -> Structure:
@@ -855,7 +855,14 @@ def run_from_frames(
         for step_cfg in submittable:
             if (silent := undeclared_options(step_cfg)) is not None:
                 logger.warning("step %d: %s", step_cfg.step, silent)
-        preflight_batches(config, submittable, local=slurm.dispatch_locally(config.dispatch))
+        # An observer has already checked the precise reader for each template.
+        # The ordinary fallback notice would misdescribe a complete path reader.
+        preflight_batches(
+            config,
+            submittable,
+            local=slurm.dispatch_locally(config.dispatch),
+            report_operations=observer is None,
+        )
         state = bootstrap(config) if initial is None else initial
         logger.info("bootstrapped pipeline with %d seed structure(s)", len(state.structures))
 
@@ -868,8 +875,7 @@ def run_from_frames(
                 step_cfg.engine,
             )
             mode = plan.for_step(step_cfg.step)
-            if observer is not None:
-                observer.before_step(step_cfg, state)
+            reader = observer.before_step(step_cfg, state) if observer is not None else None
             if plan.best_effort(step_cfg.step):
                 # Past a scoped rebuild's target the walk is reporting, not computing:
                 # serve what the current configuration can vouch for — a cache *load*,
@@ -889,6 +895,7 @@ def run_from_frames(
                         step_cfg,
                         state,
                         mode=mode,
+                        path_reader=reader,
                         verify_retry=observer.verify_retry if observer is not None else None,
                         verify_displacements=observer.verify_displacements
                         if observer is not None and step_cfg.nms

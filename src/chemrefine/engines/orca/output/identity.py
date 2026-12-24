@@ -161,9 +161,9 @@ def check_rows(text: str, atoms: Atoms) -> None:
         raise ValueError("Extra ORCA gradient row")
 
 
-def _cycle_starts(text: str) -> list[int]:
+def _cycle_starts(text: str, opening: str = _OPT, closing: str = _EXIT) -> list[int]:
     """Require a single optimization, with every cycle numbered consecutively."""
-    require_order(text, _OPT, _EXIT)
+    require_order(text, opening, closing)
     cycles = list(
         re.finditer(r"(?m)^[ \t]*\* +GEOMETRY OPTIMIZATION CYCLE +(\d+) +\*[ \t]*$", text)
     )
@@ -174,18 +174,18 @@ def _cycle_starts(text: str) -> list[int]:
         or any(int(cycle[1]) != n for n, cycle in enumerate(cycles, 1))
     ):
         raise ValueError("Missing or out-of-order ORCA optimization cycle")
-    if not text.index(_OPT) < cycles[0].start() < text.find(_COORDINATES):
+    if not text.index(opening) < cycles[0].start() < text.find(_COORDINATES):
         raise ValueError("ORCA optimization does not start with cycle one")
     return [0, *(cycle.start() for cycle in cycles[1:])]
 
 
-def cycle_boundaries(text: str) -> list[int]:
+def cycle_boundaries(text: str, *, opening: str = _OPT, closing: str = _EXIT) -> list[int]:
     """Locate the numbered cycles and the separate final stationary-point evaluation."""
-    require_order(text, _OPT, _CONVERGED, _FINAL, _DONE, _EXIT)
+    require_order(text, opening, _CONVERGED, _FINAL, _DONE, closing)
     for marker in (_CONVERGED, _FINAL, _DONE):
         if not re.search(rf"(?m)^[ \t]*\*{{3}} +{marker} +\*{{3}}[ \t]*$", text):
             raise ValueError(f"Incomplete ORCA {marker} banner")
-    starts = _cycle_starts(text)
+    starts = _cycle_starts(text, opening, closing)
     final = text.index(_FINAL)
     if not re.search(rf"\(AFTER +{len(starts)} CYCLES?\)", text[final:]):
         raise ValueError("ORCA optimization cycle count disagrees with final evaluation")

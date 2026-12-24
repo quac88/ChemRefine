@@ -115,7 +115,10 @@ def _parse_job(
     if io.absent(out):
         return [], Failure(sid, FailureKind.MISSING_OUTPUT, None)
     try:
-        parsed = list(engine.parse(StepInputs(files=(triple,)), ctx).structures)
+        if ctx.path_reader is None:
+            parsed = list(engine.parse(StepInputs(files=(triple,)), ctx).structures)
+        else:
+            parsed = list(ctx.path_reader(sid))
     except OutputTerminationError as e:
         return [], Failure(sid, FailureKind.NOT_TERMINATED_NORMALLY, None, detail=str(e))
     except OutputParseError as e:
