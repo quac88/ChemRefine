@@ -9,7 +9,7 @@ from unittest.mock import Mock, call
 import pytest
 from ase import Atoms
 
-from chemrefine import _workflow, cache, io, pipeline, recovery
+from chemrefine import _integrity, _ownership, _workflow, cache, io, pipeline, recovery
 from chemrefine.config import Config, StepConfig
 from chemrefine.errors import CacheError, ChemRefineError
 from chemrefine.recovery import Action
@@ -137,6 +137,29 @@ def test_concurrent_bindings_are_local_even_for_the_same_plan():
             future.result()
 
 
+def _known_hit(fact):
+    """Supply the independent observations expected on this two-step fake cache hit."""
+    if isinstance(fact, _ownership.LockMatch):
+        return True
+    if isinstance(fact, _integrity.Dependencies):
+        if fact.scope == "row":
+            return (
+                "format",
+                "engine",
+                "operation",
+                "template_digest",
+                "charge",
+                "multiplicity",
+                "engine_options",
+                "parent_digest",
+            )
+        assert fact.scope == "step"
+        return ("format", "step", "rows", "resolution")
+    if isinstance(fact, _integrity.Component):
+        return True
+    raise AssertionError(fact)
+
+
 @pytest.mark.parametrize(
     "answer", [1, False, "repair", ValueError("test failure"), CacheError("bad")]
 )
@@ -150,7 +173,8 @@ def test_bad_candidate_cannot_turn_a_cache_hit_into_new_work(tmp_path, answer):
     before = {p: p.read_bytes() for p in files}
 
     def disagree(observation):
-        assert isinstance(observation, _decisions.Identity)
+        if not isinstance(observation, _decisions.Identity):
+            return _known_hit(observation)
         assert observation.source == "sidecar"
         if isinstance(answer, Exception):
             raise answer
@@ -187,8 +211,9 @@ def test_recovery_selection_is_restored_after_nested_runs(tmp_path):
         if isinstance(fact, _decisions.Ranking):
             assert fact.kind == "electronic"
             return "energy_hartree"
-        assert isinstance(fact, _decisions.Cache)
-        return "serve"
+        if isinstance(fact, _decisions.Cache):
+            return "serve"
+        return _known_hit(fact)
 
     with _decisions.using(serve):
         assert all(result.cache_hit for result in pipeline.run(config))
@@ -258,9 +283,9 @@ def test_default_requires_a_compatible_bundled_planner(tmp_path, monkeypatch, fa
     find = Mock(return_value=None if fault == "no-spec" else spec)
     monkeypatch.setattr(_native, "find_spec", find)
     binding = Mock(PACKAGE_VERSION="old" if fault == "version" else __version__)
-    binding.CONTRACT_VERSION = {"older-contract": 6, "noninteger-contract": 7.0}.get(fault, 7)
+    binding.CONTRACT_VERSION = {"older-contract": 7, "noninteger-contract": 8.0}.get(fault, 8)
     binding.__file__ = "elsewhere" if fault == "wrong-file" else str(binary)
-    adapter = Mock(CONTRACT_VERSION=6 if fault == "older-adapter" else 7)
+    adapter = Mock(CONTRACT_VERSION=7 if fault == "older-adapter" else 8)
     if fault == "unversioned-adapter":
         del adapter.CONTRACT_VERSION
     if fault == "incompatible":

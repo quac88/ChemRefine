@@ -75,7 +75,7 @@ import numpy as np
 from ase import Atoms
 from numpy.typing import NDArray
 
-from chemrefine import _decisions, ids
+from chemrefine import _decisions, _integrity, ids
 from chemrefine.config import STEP_OPTION_PATHS, StepConfig
 from chemrefine.errors import CacheError
 from chemrefine.io import remove_tree_file, write_tree_file
@@ -284,13 +284,16 @@ def aux_file_digests(references: Mapping[str, Path]) -> dict[str, str]:
     return digests
 
 
-def _hash_payload(payload: dict[str, Any]) -> str:
+def _hash_payload(payload: dict[str, Any], dependencies: _integrity.Dependencies) -> str:
     """A 16-char SHA-1 over a compact, key-sorted JSON encoding of ``payload``.
 
     The one encoder behind every key in this module, so two keys can never disagree
     about how a value is spelled into bytes.
     """
-    encoded = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()
+    fields = _decisions.choose(dependencies, tuple(payload))
+    encoded = json.dumps(
+        {name: payload[name] for name in fields}, sort_keys=True, separators=(",", ":")
+    ).encode()
     return hashlib.sha1(encoded, usedforsecurity=False).hexdigest()[:16]
 
 
@@ -340,7 +343,9 @@ def row_key(
         payload["option_digests"] = dict(option_digests)
     if aux_digests:
         payload["aux_digests"] = dict(aux_digests)
-    return _hash_payload(payload)
+    return _hash_payload(
+        payload, _integrity.Dependencies("row", bool(option_digests), bool(aux_digests))
+    )
 
 
 @dataclass(frozen=True)
@@ -386,10 +391,13 @@ def resolution_keys(resolution: ResolutionSpec | None) -> tuple[str, str, str]:
     """
     if resolution is None:
         return "", "", ""
-    criterion = _hash_payload({"criterion": dict(resolution.criterion)})
-    search = _hash_payload({"search": dict(resolution.search)})
+    criterion = _hash_payload(
+        {"criterion": dict(resolution.criterion)}, _integrity.Dependencies("criterion")
+    )
+    search = _hash_payload({"search": dict(resolution.search)}, _integrity.Dependencies("search"))
     full = _hash_payload(
-        {"criterion": dict(resolution.criterion), "search": dict(resolution.search)}
+        {"criterion": dict(resolution.criterion), "search": dict(resolution.search)},
+        _integrity.Dependencies("resolution"),
     )
     return full, criterion, search
 
@@ -1011,7 +1019,8 @@ class StepKey:
                 "step": step_cfg.step,
                 "rows": list(rows),
                 "resolution": res_key,
-            }
+            },
+            _integrity.Dependencies("step"),
         )
         return cls(
             parent_ids=parent_ids,
@@ -1051,6 +1060,8 @@ def load(step_dir: Path) -> StepCache | None:
         # json.loads accepts NaN and Infinity even though the writer forbids
         # them. Never let one reach filtering or a downstream fingerprint.
         for structure in structures:
+            if not isinstance(structure.id, str) or not _integrity.safe_component(structure.id):
+                raise CacheError(f"invalid structure ID in cache at {path}")
             energies = (
                 structure.energy_hartree,
                 structure.gibbs_hartree,
@@ -1293,6 +1304,9 @@ def _read_manifest(step_dir: Path) -> _Manifest | None:
         )
     except (KeyError, TypeError) as e:
         raise CacheError(f"corrupt manifest at {path}: {e}") from e
+    for record in records:
+        if not _integrity.safe_component(record.id):
+            raise CacheError(f"corrupt manifest at {path}: invalid job ID")
     return _Manifest(
         fingerprint=str(data.get("fingerprint", "")),
         search_key=str(data.get("search_key", "")),
@@ -1342,7 +1356,25 @@ def load_manifest(step_dir: Path) -> StepInputs | None:
 def _anchor(text: str, step_dir: Path) -> Path:
     """A manifest entry as a path: relative ones live under ``step_dir``."""
     path = Path(text)
-    return path if path.is_absolute() else step_dir / path
+    absolute = path.is_absolute()
+    target = path if absolute else step_dir / path
+    # Explicit absolute references are supported for hand-adopted outputs. A
+    # relative entry must remain inside the step when a tree is moved.
+    contained = False
+    if not absolute and "\0" not in text:
+        try:
+            # Python 3.13+ suppresses symlink loops on a non-strict resolve.
+            # Missing outputs still go to the existing recovery classifier.
+            try:
+                resolved = target.resolve(strict=True)
+            except (FileNotFoundError, PermissionError):
+                resolved = target.resolve()
+            contained = resolved.is_relative_to(step_dir.resolve())
+        except (OSError, RuntimeError) as exc:
+            raise CacheError(f"cannot resolve manifest entry under {step_dir}: {path}") from exc
+    if not _integrity.ManifestPath(absolute, path.parts, contained).allowed():
+        raise CacheError(f"unsafe manifest entry under {step_dir}: {path}")
+    return target
 
 
 # ---------------------------------------------------------------------------

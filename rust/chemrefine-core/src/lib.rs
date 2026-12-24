@@ -4,10 +4,14 @@
 
 pub mod cache;
 pub mod commit;
+pub mod evidence;
 pub mod handoff;
+pub mod integrity;
 pub mod jobs;
+pub mod ownership;
 mod plan;
 pub mod provenance;
+pub mod resolution;
 pub mod resources;
 pub mod retry;
 pub mod scientific;

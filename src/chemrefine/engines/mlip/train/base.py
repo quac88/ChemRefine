@@ -66,7 +66,7 @@ from typing import TYPE_CHECKING, Any, ClassVar, NamedTuple
 
 import numpy as np
 
-from chemrefine import _decisions, _handoff, _scientific, ids
+from chemrefine import _decisions, _evidence, _handoff, _scientific, ids
 from chemrefine.errors import ConfigError
 from chemrefine.io import tree_write, write_tree_file
 from chemrefine.quantities import HARTREE_TO_EV
@@ -662,7 +662,11 @@ def split_structures(
         )
         for struct in structures
     )
-    if refused := _handoff.training(pairs, require_verified=False):
+    receipt = _evidence.current()
+    if refused := _handoff.training(
+        pairs if receipt is None else receipt.labels(structures),
+        require_verified=receipt is not None,
+    ):
         i, pairing = refused
         struct = structures[i]
         if pairing == "missing-energy":

@@ -1,7 +1,7 @@
 """Evidence for the optional recovery planner, captured at the existing read sites.
 
-The executor passes keys and observations, never geometries or paths. Keep these types
-below cache, lifecycle and step so those modules can share a check without importing
+The executor passes keys, path components and observations. It owns all files and arrays.
+Keep these types below cache, lifecycle and step so they can share a check without importing
 one another. The candidate must agree with the Python decision before its answer can
 authorize an effect.
 """
@@ -14,7 +14,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Literal, NamedTuple, TypeAlias, TypeVar
 
-from chemrefine import _handoff, _scientific
+from chemrefine import _evidence, _handoff, _integrity, _ownership, _resolution, _scientific
 from chemrefine.errors import ChemRefineError
 
 if TYPE_CHECKING:
@@ -297,6 +297,28 @@ Observation: TypeAlias = (
     | _handoff.Partition
     | _handoff.Modes
     | _handoff.Column
+    | _integrity.Component
+    | _integrity.ManifestPath
+    | _integrity.Replacement
+    | _integrity.Dependencies
+    | _integrity.InputProof
+    | _integrity.Diagnostic
+    | _integrity.ExitEvidence
+    | _resolution.Stationary
+    | _resolution.NmsChoice
+    | _resolution.NmsRecord
+    | _resolution.Reattempt
+    | _resolution.Promotion
+    | _resolution.Completion
+    | _ownership.Lock
+    | _ownership.LockMatch
+    | _ownership.LocalLease
+    | _ownership.QueueFence
+    | _ownership.LeaseUpdate
+    | _ownership.QueueRows
+    | _ownership.WaitState
+    | _evidence.Inventory
+    | _evidence.Binding
     | Commit
 )
 Recovery: TypeAlias = Callable[[Observation], object]

@@ -13,7 +13,7 @@ from chemrefine import __version__
 if TYPE_CHECKING:
     from chemrefine._workflow import Planner
 
-CONTRACT_VERSION = 7
+CONTRACT_VERSION = 8
 
 
 def load() -> Planner | None:

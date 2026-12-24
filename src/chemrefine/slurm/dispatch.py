@@ -32,7 +32,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TextIO
 
-from chemrefine import ids, io, job_log
+from chemrefine import _decisions, _ownership, ids, io, job_log
 from chemrefine.errors import CacheError, ConfigError, JobSubmissionError
 from chemrefine.slurm.script import array_fallback_log, sbatch_literal
 from chemrefine.throttle import GpuBudget, StallDeadline
@@ -564,7 +564,10 @@ def _write_leases(path: Path, leases: list[JobLease]) -> None:
         | ({} if j.namespace is None else {"pidns": j.namespace})
         for j in leases
     ]
-    io.write_tree_file(path, json.dumps(rows), atomic=True)
+    # A submission may already be live. Persist the receipt and run cleanup
+    # even if the optional planner failed. Python still checks the staged file.
+    with _decisions.using(None):
+        io.write_tree_file(path, json.dumps(rows), atomic=True)
 
 
 def lease_batch(step_dir: Path) -> str:
@@ -871,16 +874,29 @@ def poll_jobs(
     # A row is the job's id and, when names were asked for, the rest of the line.
     queued = [row.split(maxsplit=1) for row in map(str.strip, result.stdout.splitlines()) if row]
     running = [row[0] for row in queued]
+    active: set[str] = set()
     for jid in scheduled:
         if jid in batches:
             mine = {row[0] for row in queued if row[-1].endswith(_name_tail(jid))}
         else:
             mine = {line for line in running if line == jid or line.startswith(f"{jid}_")}
         if mine:
-            rows |= mine
+            active |= mine
         else:
             done.add(jid)
-    return QueueState(frozenset(done), frozenset(rows))
+    if _decisions.current() is not None:
+        # Keep duplicate queue rows and opaque tags by occurrence. Names never
+        # leave the query unless a tag is requested.
+        keys = tuple(sorted(scheduled))
+        evidence = _ownership.QueueRows(keys, tuple((row[0], row[-1]) for row in queued))
+        _decisions.choose(
+            evidence,
+            (
+                [i for i, jid in enumerate(keys) if jid in done],
+                [i for i, jid in enumerate(running) if jid in active],
+            ),
+        )
+    return QueueState(frozenset(done), frozenset(rows | active))
 
 
 def finished_jobs(job_ids: Collection[str], *, squeue_cmd: str = "squeue") -> set[str]:
@@ -928,12 +944,21 @@ def wait_for_jobs(
     while pending:
         state = poll(pending)
         remaining = pending - state.finished
-        if not remaining:
-            return
-        # A poll that never reached the scheduler carries the last known rows forward, so it
-        # compares equal and cannot be mistaken for the queue moving.
+        # A failed poll carries the last known rows forward and cannot
+        # count as progress merely because the scheduler stopped answering.
         seen = rows if state.rows is None else state.rows
-        if remaining != pending or seen != rows:
+        observation = _ownership.WaitState(
+            bool(remaining), remaining != pending, state.rows is not None, state.rows != rows
+        )
+        expected = "waiting"
+        if not remaining:
+            expected = "finished"
+        elif remaining != pending or seen != rows:
+            expected = "progress"
+        route = _decisions.choose(observation, expected)
+        if route == "finished":
+            return
+        if route == "progress":
             deadline.progress()
         pending, rows = remaining, seen
         deadline.check(f"{len(pending)} job(s) to finish: {sorted(pending)}")

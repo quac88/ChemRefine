@@ -72,6 +72,23 @@ jobs:
       - name: Run the hooks
         run: pre-commit run --show-diff-on-failure --color=always --all-files
 
+  # The pure rules are portable. This job neither builds nor distributes wheels.
+  core-portability:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Test the pure Rust core without Python
+        working-directory: rust
+        run: |
+          rustup toolchain install 1.87.0 --profile minimal
+          cargo +1.87.0 test --locked --release -p chemrefine-core
+
   # Experimental recovery planner. Keep its wheel outside the release artifacts,
   # and require a successful native import for every comparison.
   rust-planner:
@@ -111,6 +128,8 @@ jobs:
             rust/parity/scientific_cases.py rust/parity/scientific_cache_cases.py \
             rust/parity/scientific_recordings.py \
             rust/parity/handoff_cases.py rust/parity/handoff_workflows.py \
+            rust/parity/resolution_cases.py rust/parity/ownership_cases.py \
+            rust/parity/evidence_cases.py rust/parity/integrity_cases.py \
             rust/packaging/test_release_artifacts.py --junitxml=planner.xml
           python - <<'PY'
           from xml.etree import ElementTree
@@ -715,6 +734,7 @@ jobs:
     if: always()
     needs:
       - pre-commit
+      - core-portability
       - rust-planner
       - planner-packaging
       - fork-installed

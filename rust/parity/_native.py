@@ -7,13 +7,22 @@ from typing import assert_never
 from weakref import WeakKeyDictionary
 
 from chemrefine import _decisions as d
-from chemrefine import _handoff, _scientific, _workflow, cache
+from chemrefine import (
+    _evidence,
+    _handoff,
+    _integrity,
+    _ownership,
+    _resolution,
+    _scientific,
+    _workflow,
+    cache,
+)
 from chemrefine.config import Config, StepConfig
 from chemrefine.errors import ChemRefineError
 from chemrefine.step import RunPlan, StepMode, step_dir_for
 
 # A partial upgrade can leave an old adapter next to a new binary and loader.
-CONTRACT_VERSION = 7
+CONTRACT_VERSION = 8
 
 
 def _parents(rows):
@@ -111,6 +120,119 @@ def _rows(binding: ModuleType, fact: d.Rows) -> tuple[list[str], list[str], list
     return decode(changed), decode(foreign), decode(missing)
 
 
+def decide_resolution(binding, fact):
+    """Translate only evidence already observed by the Python executor."""
+    match fact:
+        case _resolution.Stationary():
+            return binding.stationary_v8(*fact)
+        case _resolution.NmsChoice():
+            route, index = binding.nms_choice_v8(*fact)
+            if type(route) is not str or (index is not None and type(index) is not int):
+                raise ValueError("invalid NMS choice")
+            return route, index
+        case _resolution.NmsRecord():
+            stored = _identity(fact.stored) if fact.stored is not None else None
+            return binding.nms_record_v8(stored, _identity(fact.requested))
+        case _resolution.Promotion():
+            return binding.promotion_v8(fact.completed)
+        case _resolution.Reattempt():
+            jobs, rows = binding.reattempt_v8(
+                [_identity(sid) for sid in fact.failed],
+                [_identity(sid) for sid in fact.jobs],
+                [
+                    (_identity(sid), None if parent is None else _identity(parent))
+                    for sid, parent in fact.rows
+                ],
+            )
+            return _indices(jobs), _indices(rows)
+        case _resolution.Completion():
+            status, index = binding.completion_v8(*fact)
+            if type(status) is not str or (index is not None and type(index) is not int):
+                raise ValueError("invalid artifact evidence")
+            return status, index
+        case _:
+            raise ValueError("unknown resolution decision")
+
+
+def probe_resolution(binding):
+    """Check the recovery rules before any mutable operation."""
+    if (
+        binding.stationary_v8(True, False, None, 0) is not False
+        or binding.nms_choice_v8(False, True, [None, -1.0]) != ("promote", 1)
+        or binding.nms_record_v8(None, b"current") is not False
+        or binding.promotion_v8(["record", "seal"]) != "promote"
+        or binding.reattempt_v8([b"a"], [b"a"], [(b"x", b"a")]) != ([0], [])
+        or binding.completion_v8(True, [None, (False, False)]) != ("failed", 1)
+    ):
+        raise ValueError("incompatible resolution contract")
+
+
+def decide_ownership(binding, fact):
+    """Pass opaque IDs and queue rows, never host names or process IDs."""
+    match fact:
+        case _ownership.Lock():
+            return binding.lock_v8(*fact)
+        case _ownership.LockMatch():
+            return binding.lock_match_v8(*fact)
+        case _ownership.LeaseUpdate():
+            return _indices(binding.lease_update_v8([_identity(j) for j in fact.ids]))
+        case _ownership.LocalLease():
+            return binding.local_lease_v8(*fact)
+        case _ownership.QueueFence():
+            return binding.queue_fence_v8(*fact)
+        case _ownership.QueueRows():
+            finished, live = binding.queue_rows_v8(
+                [_identity(j) for j in fact.requested],
+                [(_identity(j), _identity(name)) for j, name in fact.rows],
+            )
+            return _indices(finished), _indices(live)
+        case _ownership.WaitState():
+            return binding.wait_state_v8(*fact)
+    raise ValueError("unknown ownership observation")
+
+
+def probe_ownership(binding):
+    """Require definite proof of termination and distinguish lost receipts."""
+    if (
+        binding.lock_v8(True, False, None) is not False
+        or binding.lock_match_v8(True, False, True) is not False
+        or _indices(binding.lease_update_v8([b"local-2", b"cr1"])) != [0]
+        or binding.local_lease_v8(False, None) != "foreign"
+        or binding.queue_fence_v8(True, False, False) != "unknown"
+        or binding.queue_rows_v8([b"cr1", b"2"], [(b"11", b"run.cr1")]) != ([1], [0])
+        or binding.wait_state_v8(True, False, False, True) != "waiting"
+    ):
+        raise ValueError("incompatible ownership contract")
+
+
+def decide_evidence(binding, fact):
+    """Return indices only after checking nested integer types."""
+    if isinstance(fact, _evidence.Inventory):
+        answer = binding.inventory_v8(
+            [_identity(x) for x in fact.source],
+            [_identity(x) for x in fact.additions],
+            [_identity(x) for x in fact.evaluated],
+            fact.rows,
+        )
+    else:
+        answer = binding.binding_v8(
+            _identity(fact.expected),
+            _identity(fact.observed),
+            [(_identity(sid), _identity(rev)) for sid, rev in fact.available],
+            [(_identity(sid), _identity(rev)) for sid, rev in fact.selected],
+        )
+    return None if answer is None else _indices(answer)
+
+
+def probe_evidence(binding):
+    """Check both producer selection and explicit inventory additions."""
+    rows = [(b"a", b"revision")]
+    if _indices(binding.binding_v8(b"k", b"k", rows, rows)) != [0] or _indices(
+        binding.inventory_v8([b"a"], [b"b"], [b"b", b"a"], [None, 0])
+    ) != [1, 0]:
+        raise ValueError("invalid scientific evidence contract")
+
+
 class NativePlanner:
     """Validate native decisions and hand the decoded plan to the normal executor."""
 
@@ -162,6 +284,53 @@ class NativePlanner:
     def recovery(self, fact: d.Observation) -> object:
         """Pass only already-observed evidence across the native boundary."""
         match fact:
+            case _integrity.Component():
+                self._record("decision", "component")
+                return self.binding.component_v8(_identity(fact.name))
+            case _integrity.ManifestPath():
+                self._record("decision", "manifest-path")
+                return self.binding.manifest_path_v8(
+                    fact.absolute, [_identity(n) for n in fact.parts], fact.contained
+                )
+            case _integrity.Replacement():
+                self._record("decision", "replacement")
+                return self.binding.replacement_v8(*fact)
+            case _integrity.Dependencies():
+                self._record("decision", "dependencies")
+                return tuple(self.binding.dependencies_v8(*fact))
+            case _integrity.InputProof():
+                self._record("decision", "input-proof")
+                return self.binding.input_conflict_v8(fact.rows)
+            case _integrity.Diagnostic():
+                self._record("decision", "diagnostic")
+                return self.binding.diagnostic_v8(*fact)
+            case _integrity.ExitEvidence():
+                self._record("decision", "exit-evidence")
+                return self.binding.abnormal_v8(*fact)
+            case (
+                _resolution.Stationary()
+                | _resolution.NmsChoice()
+                | _resolution.NmsRecord()
+                | _resolution.Reattempt()
+                | _resolution.Promotion()
+                | _resolution.Completion()
+            ):
+                self._record("decision", "resolution")
+                return decide_resolution(self.binding, fact)
+            case (
+                _ownership.Lock()
+                | _ownership.LockMatch()
+                | _ownership.LocalLease()
+                | _ownership.QueueFence()
+                | _ownership.LeaseUpdate()
+                | _ownership.QueueRows()
+                | _ownership.WaitState()
+            ):
+                self._record("decision", "ownership")
+                return decide_ownership(self.binding, fact)
+            case _evidence.Inventory() | _evidence.Binding():
+                self._record("decision", "evidence")
+                return decide_evidence(self.binding, fact)
             case _handoff.Selection():
                 self._record("decision", "selection")
                 members = [
@@ -382,6 +551,28 @@ class NativePlanner:
 
 
 _REQUIRED = (
+    "component_v8",
+    "manifest_path_v8",
+    "replacement_v8",
+    "dependencies_v8",
+    "input_conflict_v8",
+    "diagnostic_v8",
+    "abnormal_v8",
+    "stationary_v8",
+    "nms_choice_v8",
+    "nms_record_v8",
+    "promotion_v8",
+    "reattempt_v8",
+    "completion_v8",
+    "lock_v8",
+    "lock_match_v8",
+    "lease_update_v8",
+    "local_lease_v8",
+    "queue_fence_v8",
+    "queue_rows_v8",
+    "wait_state_v8",
+    "binding_v8",
+    "inventory_v8",
     "plan_v1",
     "mode_rules_v1",
     "report_scope_v1",
@@ -455,6 +646,19 @@ def attach(binding: ModuleType) -> NativePlanner:
     """Reject an incomplete binding before constructing a run-scoped planner."""
     if not all(isbuiltin(getattr(binding, name)) for name in _REQUIRED):
         raise ValueError("incomplete planner binding")
+    if (
+        binding.component_v8(b"..") is not False
+        or binding.manifest_path_v8(False, [b"..", b"file"], True) is not False
+        or binding.replacement_v8(True, False, True) is not False
+        or binding.dependencies_v8("resolution", False, False) != ["criterion", "search"]
+        or binding.input_conflict_v8([(True, True, False)]) is not True
+        or binding.diagnostic_v8("frame", False, False) != "NOT_TERMINATED_NORMALLY"
+        or binding.abnormal_v8(None, True) is not True
+    ):
+        raise ValueError("invalid integrity decisions")
+    probe_resolution(binding)
+    probe_ownership(binding)
+    probe_evidence(binding)
     if (
         binding.selection_v7([], None, False) != ([], [])
         or binding.parents_v7([(b"a", None)], [(b"a", None)]) != "unverified"

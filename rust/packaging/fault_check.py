@@ -59,7 +59,7 @@ def main():
         raise RuntimeError("fault checks require assertions")
     # Avoid keeping a CliRunner capture stream after its invocation ends.
     logging.basicConfig(handlers=[logging.NullHandler()])
-    assert __version__ == binding.PACKAGE_VERSION and binding.CONTRACT_VERSION == 7
+    assert __version__ == binding.PACKAGE_VERSION and binding.CONTRACT_VERSION == 8
     with TemporaryDirectory() as tmp:
         case = replay.extract_case(replay.recording("conformers"), Path(tmp))
         replay.relocate(case)
@@ -76,7 +76,7 @@ def main():
         assert caches
         stamps = {p: (p.stat().st_ino, p.stat().st_mtime_ns) for p in caches}
 
-        for version in (None, 6, 7.0):
+        for version in (None, 7, 8.0):
             with pytest.MonkeyPatch.context() as patch:
                 if version is None:
                     patch.delattr(adapter, "CONTRACT_VERSION")
@@ -95,7 +95,52 @@ def main():
             ("CONTRACT_VERSION", 4),
             ("CONTRACT_VERSION", 5),
             ("CONTRACT_VERSION", 6),
-            ("CONTRACT_VERSION", 7.0),
+            ("CONTRACT_VERSION", 7),
+            ("CONTRACT_VERSION", 8.0),
+            ("component_v8", None),
+            ("component_v8", len),
+            ("manifest_path_v8", None),
+            ("manifest_path_v8", len),
+            ("replacement_v8", None),
+            ("replacement_v8", len),
+            ("dependencies_v8", None),
+            ("dependencies_v8", len),
+            ("input_conflict_v8", None),
+            ("input_conflict_v8", len),
+            ("diagnostic_v8", None),
+            ("diagnostic_v8", len),
+            ("abnormal_v8", None),
+            ("abnormal_v8", len),
+            ("stationary_v8", None),
+            ("stationary_v8", len),
+            ("nms_choice_v8", None),
+            ("nms_choice_v8", len),
+            ("nms_record_v8", None),
+            ("nms_record_v8", len),
+            ("promotion_v8", None),
+            ("promotion_v8", len),
+            ("reattempt_v8", None),
+            ("reattempt_v8", len),
+            ("completion_v8", None),
+            ("completion_v8", len),
+            ("lock_v8", None),
+            ("lock_v8", len),
+            ("lock_match_v8", None),
+            ("lock_match_v8", len),
+            ("lease_update_v8", None),
+            ("lease_update_v8", len),
+            ("local_lease_v8", None),
+            ("local_lease_v8", len),
+            ("queue_fence_v8", None),
+            ("queue_fence_v8", len),
+            ("queue_rows_v8", None),
+            ("queue_rows_v8", len),
+            ("wait_state_v8", None),
+            ("wait_state_v8", len),
+            ("binding_v8", None),
+            ("binding_v8", len),
+            ("inventory_v8", None),
+            ("inventory_v8", len),
             ("selection_v7", None),
             ("parents_v7", None),
             ("training_v7", None),
@@ -148,6 +193,8 @@ def main():
         _resume(case, "rust")
 
         for method in (
+            "dependencies_v8",
+            "component_v8",
             "report_scope_v1",
             "fingerprint_v2",
             "after_step_v1",

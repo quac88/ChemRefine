@@ -36,7 +36,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Protocol
 
-from chemrefine import __version__, _decisions, attempts, cache, ids, io, job_log
+from chemrefine import __version__, _decisions, _integrity, attempts, cache, ids, io, job_log
 from chemrefine.config import StepConfig
 from chemrefine.engines.api import CalculationEngine, StreamingSubmit, sweep
 from chemrefine.errors import (
@@ -79,10 +79,22 @@ def failure_kind(s: Structure) -> FailureKind:
     otherwise :attr:`FailureKind.FAILED` (a flag the engine set with no name of its own here).
     """
     if s.terminated_normally is False:
-        return FailureKind.NOT_TERMINATED_NORMALLY
-    if s.converged is False:
-        return FailureKind.NOT_CONVERGED
-    return FailureKind.FAILED
+        kind = FailureKind.NOT_TERMINATED_NORMALLY
+    elif s.converged is False:
+        kind = FailureKind.NOT_CONVERGED
+    else:
+        kind = FailureKind.FAILED
+    # Preserve the executor's exact "is False" rule even for engine scalar types.
+    evidence = _integrity.Diagnostic(
+        "frame", s.terminated_normally is not False, s.converged is not False
+    )
+    return FailureKind[_decisions.choose(evidence, kind.name)]
+
+
+def _parse_failure(sid: str, source: str, kind: FailureKind, detail: str = "") -> Failure:
+    """Record the same stable kind and preserve the engine's original diagnostics."""
+    checked = _decisions.choose(_integrity.Diagnostic(source), kind.name)
+    return Failure(sid, FailureKind[checked], None, detail=detail)
 
 
 def _parse_job(
@@ -113,23 +125,25 @@ def _parse_job(
     """
     _inp, out, sid = triple
     if io.absent(out):
-        return [], Failure(sid, FailureKind.MISSING_OUTPUT, None)
+        return [], _parse_failure(sid, "missing", FailureKind.MISSING_OUTPUT)
     try:
         parsed = list(engine.parse(StepInputs(files=(triple,)), ctx).structures)
     except OutputTerminationError as e:
-        return [], Failure(sid, FailureKind.NOT_TERMINATED_NORMALLY, None, detail=str(e))
+        return [], _parse_failure(
+            sid, "stopped", FailureKind.NOT_TERMINATED_NORMALLY, detail=str(e)
+        )
     except OutputParseError as e:
-        return [], Failure(sid, FailureKind.UNPARSEABLE, None, detail=str(e))
+        return [], _parse_failure(sid, "invalid", FailureKind.UNPARSEABLE, detail=str(e))
     except FileNotFoundError:
         # Gone since the question above, or a file the parse reads beside the output.
-        return [], Failure(sid, FailureKind.MISSING_OUTPUT, None)
+        return [], _parse_failure(sid, "missing", FailureKind.MISSING_OUTPUT)
     except OSError as e:
         if e.errno is None:
             # No refusal of the filesystem's: a decoder's own error, which is the engine's
             # to raise as OutputParseError and no reason to leave the job unrun.
             raise
         detail = _refused_file(e, out, ctx.step_dir)
-        return [], Failure(sid, FailureKind.UNREADABLE, None, detail=detail)
+        return [], _parse_failure(sid, "denied", FailureKind.UNREADABLE, detail=detail)
     parsed, died = _held_to_exit_status(parsed, triple, ctx)
     bad = [s for s in parsed if not succeeded(s)]
     if not bad:
@@ -192,14 +206,16 @@ def _held_to_exit_status(
     inp, out, _sid = triple
     runlog = job_log.runlog_path(out.parent, inp.stem)
     footer = job_log.read_footer(runlog)
-    if footer is None:
-        if not job_log.cut_short(runlog):
-            return parsed, ""
-        shows = "records a run that left no footer"
-    elif footer.exit_code == 0:
+    cut_short = footer is None and job_log.cut_short(runlog)
+    footer_ok = None if footer is None else footer.exit_code == 0
+    evidence = _integrity.ExitEvidence(footer_ok, cut_short)
+    if not _decisions.choose(evidence, cut_short or footer_ok is False):
         return parsed, ""
-    else:
-        shows = f"ends with exit_code={footer.exit_code}"
+    shows = (
+        "records a run that left no footer"
+        if footer is None
+        else f"ends with exit_code={footer.exit_code}"
+    )
     held = [replace(s, terminated_normally=False) if in_question(s) else s for s in parsed]
     return held, f"{ids.step_relative(runlog, ctx.step_dir)} {shows}"
 

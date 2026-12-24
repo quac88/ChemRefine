@@ -41,7 +41,17 @@ from ase import Atoms
 from numpy.typing import NDArray
 from pydantic import ValidationError
 
-from chemrefine import _decisions, _handoff, attempts, cache, filtering, io, lifecycle
+from chemrefine import (
+    _decisions,
+    _handoff,
+    _integrity,
+    _resolution,
+    attempts,
+    cache,
+    filtering,
+    io,
+    lifecycle,
+)
 from chemrefine.config import NmsKnobs, StepConfig
 from chemrefine.engines.api import NmsCapableEngine
 from chemrefine.errors import CacheError, ConfigError
@@ -357,6 +367,13 @@ def _is_resolved(child: Structure, target: int | None) -> bool:
     frequencies were parsed onto the child in the same pass as its geometry, so this is a
     field read — no second parse of the ``.out``.
     """
+    count = None if child.imaginary_freqs is None else len(child.imaginary_freqs)
+    fact = _resolution.Stationary(True, child.terminated_normally is False, count, target)
+    return _decisions.choose(fact, _child_matches(child, target))
+
+
+def _child_matches(child: Structure, target: int | None) -> bool:
+    """The reference child rule, including the termination check for random sampling."""
     if child.terminated_normally is False:
         return False
     if target is None:
@@ -630,8 +647,15 @@ def _read_resolution(structure_dir: Path, criterion_key: str) -> tuple[Path, str
             f"corrupt NMS resolution at {path}: no 'resolved_from' — "
             f"delete the file to re-resolve this attempt"
         ) from e
+    claim = _resolution.NmsRecord(
+        resolved_under if isinstance(resolved_under, str) else None, criterion_key
+    )
     if resolved_under != criterion_key:
+        _decisions.choose(claim, False)
         return None
+    _decisions.choose(claim, True)
+    if not _integrity.safe_component(named):
+        raise CacheError(f"corrupt NMS resolution at {path}: invalid child ID")
     return attempt, named
 
 
@@ -658,17 +682,24 @@ def _select_survivors(
     something a reader has to verify rather than read.
     """
     energy_attr = _energy_attr(step_cfg)
-    if target is None:  # random: the children are the (fan-out) results
-        if resolved:
-            return resolved, []
-        return [], [
-            Failure(parent.id, FailureKind.UNRESOLVED_NMS, _best(round2, parent, energy_attr))
-        ]
-    if not resolved:
-        return [], [
-            Failure(parent.id, FailureKind.UNRESOLVED_NMS, _best(round2, parent, energy_attr))
-        ]
-    winner = _best(resolved, parent, energy_attr)
+    candidates = resolved or round2
+    choice = _resolution.NmsChoice(
+        target is None, bool(resolved), tuple(getattr(s, energy_attr) for s in candidates)
+    )
+    expected: tuple[str, int | None]
+    if target is None and resolved:
+        expected = "fanout", None
+    else:
+        best = _best(candidates, parent, energy_attr)
+        # Occurrences have identity even when the same structure ID appears twice.
+        index = next((i for i, candidate in enumerate(candidates) if candidate is best), None)
+        expected = ("promote" if resolved else "unresolved"), index
+    route, index = _decisions.choose(choice, expected)
+    if route == "fanout":
+        return resolved, []
+    winner = parent if index is None else candidates[index]
+    if route == "unresolved":
+        return [], [Failure(parent.id, FailureKind.UNRESOLVED_NMS, winner)]
     survivor = replace(winner, id=parent.id, parent_id=parent.parent_id, resolved_from=winner.id)
     return [survivor], []
 
@@ -695,16 +726,23 @@ def _install_winner(
     overwrites another.
     """
     step = ctx.step_cfg.step
-    _write_resolution(attempt_dir, source_id, criterion_key)
-    attempts.seal(ctx.step_dir / parent_id, attempt_dir)
-    attempts.promote(attempt_dir, step=step, source_id=source_id, target_id=parent_id)
+    if not _integrity.safe_component(source_id) or not _integrity.safe_component(parent_id):
+        raise CacheError(f"step {step}: invalid NMS child or parent ID")
+    sequence = _resolution.PromotionSequence()
+    with sequence.effect("record"):
+        _write_resolution(attempt_dir, source_id, criterion_key)
+    with sequence.effect("seal"):
+        attempts.seal(ctx.step_dir / parent_id, attempt_dir)
+    with sequence.effect("promote"):
+        attempts.promote(attempt_dir, step=step, source_id=source_id, target_id=parent_id)
     # Re-stamp the geometry file with its provenance: the same coordinates the promoted
     # `.out` reports — `survivor.atoms` was parsed from it — now saying how it was reached.
-    io.write_single_xyz(
-        survivor.atoms,
-        structure_artifact_path(ctx.step_dir, step, parent_id, "xyz"),
-        comment=f"NMS-resolved {parent_id}",
-    )
+    with sequence.effect("geometry"):
+        io.write_single_xyz(
+            survivor.atoms,
+            structure_artifact_path(ctx.step_dir, step, parent_id, "xyz"),
+            comment=f"NMS-resolved {parent_id}",
+        )
 
 
 def _already_at_target(structure: Structure, target: int | None) -> bool:
@@ -713,11 +751,13 @@ def _already_at_target(structure: Structure, target: int | None) -> bool:
     ``target is None`` (``random``) never short-circuits — it is exploration, not cleanup —
     and a structure whose parse found no frequency table cannot claim to be anywhere.
     """
-    return (
+    expected = (
         target is not None
         and structure.imaginary_freqs is not None
         and len(structure.imaginary_freqs) == target
     )
+    count = None if structure.imaginary_freqs is None else len(structure.imaginary_freqs)
+    return _decisions.choose(_resolution.Stationary(False, False, count, target), expected)
 
 
 def _is_promoted(
@@ -983,16 +1023,29 @@ def reattempt_nms(
     if manifest is None:
         raise CacheError(f"step {step_cfg.step}: cannot re-attempt NMS — no manifest on disk")
     failed_ids = {f.structure_id for f in cache.load_failure_records(ctx.step_dir)}
-    failed_manifest = StepInputs(files=tuple(f for f in manifest.files if f[2] in failed_ids))
+    rows = cached.results.structures
+    reattempt_plan = _resolution.Reattempt(
+        tuple(sorted(failed_ids)),
+        tuple(f[2] for f in manifest.files),
+        tuple((s.id, s.parent_id) for s in rows),
+    )
+    jobs, retain = _decisions.choose(
+        reattempt_plan,
+        (
+            [i for i, f in enumerate(manifest.files) if f[2] in failed_ids],
+            [
+                i
+                for i, s in enumerate(rows)
+                if s.id not in failed_ids and s.parent_id not in failed_ids
+            ],
+        ),
+    )
+    failed_manifest = StepInputs(files=tuple(manifest.files[i] for i in jobs))
 
     r1_succ, r1_fail = lifecycle.resubmit_unusable(engine, ctx, failed_manifest)
     r1_succ, r1_fail = lifecycle.retry_unconverged(engine, ctx, r1_succ, r1_fail)
     reattempt = run_nms(engine, StepResults(structures=tuple(r1_succ)), r1_fail, ctx)
-    kept = tuple(
-        s
-        for s in cached.results.structures
-        if s.id not in failed_ids and s.parent_id not in failed_ids
-    )
+    kept = tuple(rows[i] for i in retain)
     return lifecycle.finalize(
         ctx,
         step_cfg,

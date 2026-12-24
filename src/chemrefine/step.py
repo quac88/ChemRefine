@@ -32,6 +32,8 @@ import numpy as np
 from chemrefine import (
     _decisions,
     _handoff,
+    _integrity,
+    _resolution,
     attempts,
     cache,
     filtering,
@@ -883,6 +885,7 @@ def _incremental_step_outcome(
     if artifact_engine is not None:
         return _adopt_product(ctx, step_cfg, key, artifact_engine, manifest, provenance)
     current = key.manifest_rows()
+    _integrity.check_inputs(current, provenance.rows)
     changed = sorted(
         sid
         for sid in current
@@ -1091,33 +1094,44 @@ def _unfinished(engine: ArtifactEngine, ctx: StepContext, inputs: StepInputs) ->
     """
     artifact = engine.artifact(ctx)
     if io.absent(artifact):
+        _decisions.choose(_resolution.Completion(False, ()), ("absent", None))
         return _Unfinished(f"the job finished without writing {artifact}", adoptable=False)
     silent = f"nothing says the job that wrote {artifact} finished"
-    unvouched: _Unfinished | None = None
     if not inputs.files:
-        unvouched = _Unfinished(f"{silent}: its manifest names no job", adoptable=True)
-    for config, output, _id in inputs.files:
+        _decisions.choose(_resolution.Completion(True, ()), ("no-job", None))
+        return _Unfinished(f"{silent}: its manifest names no job", adoptable=True)
+    receipts: list[tuple[bool, bool] | None] = []
+    verdict: tuple[str, int | None] = ("complete", None)
+    problem: _Unfinished | None = None
+    for i, (config, output, _id) in enumerate(inputs.files):
         runlog = job_log.runlog_path(output.parent, config.stem)
         footer = job_log.read_footer(runlog)
+        receipts.append(None if footer is None else (footer.exit_code == 0, footer.scratch_kept))
         if footer is None:
-            unvouched = unvouched or _Unfinished(
-                f"{silent}: {runlog} is missing or holds no footer of its last run",
-                adoptable=True,
-            )
+            if problem is None:
+                verdict = "unreported", i
+                problem = _Unfinished(
+                    f"{silent}: {runlog} is missing or holds no footer of its last run",
+                    adoptable=True,
+                )
         elif footer.exit_code != 0:
-            return _Unfinished(
+            verdict = "failed", i
+            problem = _Unfinished(
                 f"the job that wrote {artifact} did not finish: {runlog} ends with "
                 f"exit_code={footer.exit_code}",
                 adoptable=False,
             )
-        elif footer.scratch_kept:
-            unvouched = unvouched or _Unfinished(
+            break
+        elif footer.scratch_kept and problem is None:
+            verdict = "scratch", i
+            problem = _Unfinished(
                 f"the results of the job that wrote {artifact} did not all come home: "
                 f"{runlog} ends with scratch_kept=true, and the scratch directory its "
                 f"header names was left holding them",
                 adoptable=True,
             )
-    return unvouched
+    _decisions.choose(_resolution.Completion(True, tuple(receipts)), verdict)
+    return problem
 
 
 def _product_evidence(unfinished: _Unfinished | None) -> _decisions.Evidence:
@@ -1294,6 +1308,7 @@ def rebuild_cache_step(
     _decisions.choose(state, "inspect")
     if provenance.rows:
         current = key.manifest_rows()
+        _integrity.check_inputs(current, provenance.rows)
         foreign = sorted(
             sid
             for sid, (stored_row, _digest) in provenance.rows.items()

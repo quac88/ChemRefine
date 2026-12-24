@@ -35,7 +35,7 @@ from typing import NamedTuple, NoReturn
 import numpy as np
 from ase import Atoms
 
-from chemrefine import _decisions, _workflow, filtering, ids, io, slurm
+from chemrefine import _decisions, _ownership, _workflow, filtering, ids, io, slurm
 from chemrefine.config import Config, StepConfig
 from chemrefine.engines import preflight_backends, preflight_steps
 from chemrefine.errors import ConfigError, NoUsableCacheError, OutputTreeError, RunLockError
@@ -355,7 +355,7 @@ def _reclaim_stale(lock: Path, holder: _Holder) -> bool:
     to do about it, where a next pass would link this driver's own lock into the path it
     emptied, beside the driver it swept up.
     """
-    claim = lock.with_name(f"{RUN_LOCK_NAME}.reclaim.{os.getpid()}")
+    claim = _claim_path(lock, "reclaim")
     with io.tree_write(lock):
         try:
             lock.replace(claim)
@@ -472,12 +472,16 @@ def _link_claim(claim: Path, lock: Path, output_dir: Path) -> None:
         # Decided past the handler, so the refusal below carries no FileExistsError in its
         # traceback.
         holder = _lock_holder(lock)
-        if (
-            holder is not None
-            and holder.host == socket.gethostname()
-            and not reclaimed
-            and _pid_alive(holder.pid, holder.namespace) is False
-        ):
+        local = holder is not None and holder.host == socket.gethostname()
+        alive = (
+            _pid_alive(holder.pid, holder.namespace)
+            if holder is not None and local and not reclaimed
+            else None
+        )
+        may_reclaim = _decisions.choose(
+            _ownership.Lock(local, reclaimed, alive), local and not reclaimed and alive is False
+        )
+        if holder is not None and may_reclaim:
             reclaimed = True
             if _reclaim_stale(lock, holder):
                 logger.warning(
@@ -501,6 +505,18 @@ _HELD: dict[Path, _Holder] = {}
 """The run locks this process has taken and not yet released: lock path → the record it
 wrote. What :func:`run_lock` asks to tell its own lock, taken further out, from another
 driver's."""
+
+
+_THREADS: dict[Path, threading.Thread] = {}
+"""The owning thread of each locally held lock. A PID can run independent drivers."""
+
+
+def _claim_path(lock: Path, operation: str) -> Path:
+    """Separate concurrent claims before the atomic link, including on the same process."""
+    suffix = (
+        "" if threading.current_thread() is threading.main_thread() else f".{threading.get_ident()}"
+    )
+    return lock.with_name(f"{RUN_LOCK_NAME}.{operation}.{os.getpid()}{suffix}")
 
 
 @contextlib.contextmanager
@@ -551,7 +567,7 @@ def run_lock(output_dir: Path) -> Generator[None]:
     is on its way out it is logged beside it instead (:func:`chemrefine.io.cleanup`), so a
     SIGTERM's ``143`` stays ``143``.
 
-    **Reentrant within the process that holds it**: :func:`chemrefine.recovery.execute`
+    **Reentrant on the thread that holds it**: :func:`chemrefine.recovery.execute`
     takes the lock around a whole action — ``run``'s cache invalidation mutates the tree
     *before* :func:`run` starts — and :func:`run` takes it again for callers that drive the
     pipeline directly. The inner acquisition finds the lock among the ones this process
@@ -570,12 +586,16 @@ def run_lock(output_dir: Path) -> Generator[None]:
     with _sigterm_unwinds():
         lock = output_dir / RUN_LOCK_NAME
         mine = _HELD.get(lock)
-        if mine is not None and mine.pid == os.getpid() and _lock_holder(lock) == mine:
-            # Ours, taken further out — see "reentrant within the process" above. The pid
-            # is asked as well as the table: a forked child inherits its parent's table
-            # and holds nothing.
-            yield
-            return
+        if mine is not None:
+            # A forked child inherits the tables. Another thread shares them.
+            # Neither is the driver that acquired this claim.
+            same_process = mine.pid == os.getpid()
+            same_thread = _THREADS.get(lock) is threading.current_thread()
+            same_record = same_process and same_thread and _lock_holder(lock) == mine
+            evidence = _ownership.LockMatch(same_process, same_thread, same_record)
+            if _decisions.choose(evidence, same_process and same_thread and same_record):
+                yield
+                return
         with io.tree_write(output_dir):
             output_dir.mkdir(parents=True, exist_ok=True)
         me = _Holder(
@@ -587,7 +607,7 @@ def run_lock(output_dir: Path) -> Generator[None]:
         # Complete on disk before the lock exists — see "the record and the lock are one
         # operation" above. `os.link` is the fail-if-exists primitive `_reclaim_stale`
         # already relies on; exactly one claimant's link lands.
-        claim = lock.with_name(f"{RUN_LOCK_NAME}.claim.{me.pid}")
+        claim = _claim_path(lock, "claim")
         try:
             io.write_tree_file(claim, json.dumps(me.record()))
             _link_claim(claim, lock, output_dir)
@@ -596,6 +616,7 @@ def run_lock(output_dir: Path) -> Generator[None]:
                 io.remove_tree_file(claim)
             raise
         _HELD[lock] = me
+        _THREADS[lock] = threading.current_thread()
         try:
             # Linked, the claim is a second name for the lock's record. Removed inside the
             # release's guard, so a refusal here still lets go of the lock just taken.
@@ -606,10 +627,13 @@ def run_lock(output_dir: Path) -> Generator[None]:
             # back-to-back runs in one process (tests, notebooks) must each acquire cleanly.
             # Only while the file is still ours — see "release is ownership-checked".
             if _HELD.get(lock) is me:
+                del _THREADS[lock]
                 del _HELD[lock]
-            with io.cleanup():
-                if _lock_holder(lock) == me:
-                    io.remove_tree_file(lock)
+                # A replacement driver in the same process could write the same
+                # PID and timestamp after an operator removed the original lock.
+                with io.cleanup():
+                    if _lock_holder(lock) == me:
+                        io.remove_tree_file(lock)
 
 
 def require_no_live_jobs(config: Config) -> None:
@@ -656,38 +680,49 @@ def require_no_live_jobs(config: Config) -> None:
         if not leases:
             continue
         ledger = slurm.lease_path(step_dir)
-        for lease in leases:
-            if not lease.local:
+        local = _decisions.choose(
+            _ownership.LeaseUpdate(tuple(lease.id for lease in leases)),
+            [i for i, lease in enumerate(leases) if lease.local],
+        )
+        local_indices = set(local)
+        for i, lease in enumerate(leases):
+            if i not in local_indices:
                 scheduled[lease.id] = ledger
-            elif lease.host != hostname:
+                continue
+            here = lease.host == hostname
+            alive = (
+                _pid_alive(lease.pid, lease.namespace) if here and lease.pid is not None else None
+            )
+            expected = "foreign" if not here else "drained" if alive is False else "hold"
+            route = _decisions.choose(_ownership.LocalLease(here, alive), expected)
+            if route == "foreign":
                 raise RunLockError(
                     f"a previous run left local job {lease.id} recorded on {lease.host} "
                     f"({ledger}), and its liveness cannot be probed from {hostname}. Two "
                     f"drivers on one tree archive and resubmit each other's work, so this "
                     f"run stops here. If that run is known dead, delete the record and retry."
                 )
-            else:
-                alive = None if lease.pid is None else _pid_alive(lease.pid, lease.namespace)
-                if alive is not False:
-                    if alive:
-                        state = f"(pid {lease.pid}) is still running"
-                    elif _elsewhere(lease.namespace):
-                        state = (
-                            "was started in another PID namespace (a container), where its "
-                            "pid cannot be probed from here, and is not provably dead"
-                        )
-                    else:
-                        state = "is not provably dead"
-                    raise RunLockError(
-                        f"a previous run's local job {lease.id} {state} on this host "
-                        f"({ledger} records it), and its exit trap will still write into "
-                        f"this tree, so this run stops here. Wait for it to finish — or "
-                        f"kill it, delete the record, and retry."
+            if route == "hold":
+                if alive:
+                    state = f"(pid {lease.pid}) is still running"
+                elif _elsewhere(lease.namespace):
+                    state = (
+                        "was started in another PID namespace (a container), where its "
+                        "pid cannot be probed from here, and is not provably dead"
                     )
+                else:
+                    state = "is not provably dead"
+                raise RunLockError(
+                    f"a previous run's local job {lease.id} {state} on this host "
+                    f"({ledger} records it), and its exit trap will still write into "
+                    f"this tree, so this run stops here. Wait for it to finish — or "
+                    f"kill it, delete the record, and retry."
+                )
         visited.append(step_dir)
     if scheduled:
         ledgers = {str(ledger) for ledger in scheduled.values()}
         if not slurm.scheduler_reachable():
+            _decisions.choose(_ownership.QueueFence(False, False, False), "preserve")
             logger.warning(
                 "cannot verify the SLURM jobs recorded in %d ledger(s) from this host (no "
                 "squeue); proceeding — if the run that submitted them is still live on the "
@@ -703,6 +738,10 @@ def require_no_live_jobs(config: Config) -> None:
                 slurm.release_leases(step_dir, keep_slurm=True)
             return
         queue = slurm.poll_jobs(tuple(scheduled), every_account=True)
+        fence = _ownership.QueueFence(True, queue.rows is not None, bool(queue.rows))
+        _decisions.choose(
+            fence, "unknown" if queue.rows is None else "busy" if queue.rows else "drained"
+        )
         if queue.rows is None:
             raise RunLockError(
                 f"squeue could not say whether a previous run's SLURM jobs are still "
@@ -776,7 +815,7 @@ def run(config: Config, plan: RunPlan | None = None) -> list[StepOutcome]:
     plan = plan if plan is not None else RunPlan()
     planner = _workflow.for_plan(plan)
     decisions = planner.recovery if planner is not None else None
-    with run_lock(config.output_dir), _decisions.using(decisions):
+    with _decisions.using(decisions), run_lock(config.output_dir):
         # Lock first, fence second: the lock answers for live *drivers*, the fence for a
         # dead driver's live *jobs* — and it must run before anything mutates the tree.
         require_no_live_jobs(config)

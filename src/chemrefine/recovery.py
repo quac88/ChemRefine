@@ -33,7 +33,7 @@ import logging
 from collections.abc import Callable
 from enum import StrEnum
 
-from chemrefine import _workflow, cache, pipeline
+from chemrefine import _decisions, _workflow, cache, pipeline
 from chemrefine.config import Config, StepConfig
 from chemrefine.errors import ChemRefineError, ConfigError
 from chemrefine.step import RunPlan, StepMode
@@ -358,17 +358,21 @@ def execute(
     handler = _HANDLERS.get(action)
     if handler is None:
         raise ChemRefineError(f"unknown action: {action!r}")
-    with pipeline.run_lock(config.output_dir):
-        # Before the handler, not inside `pipeline.run`'s own (reentrant) turn, for two
-        # reasons. A refusal must land before anything mutates: `run` and `rerun`
-        # discard caches and manifests ahead of `pipeline.run`, and a fence that fired
-        # only inside it would leave a refused command having destroyed state on the
-        # way to being refused — the tree must be exactly as found. And no mutation may
-        # happen while a dead driver's jobs still write into the tree, which is what the
-        # fence is asking. (The invalidation touches only step.json, arrays.npz and the
-        # manifest; the lease ledgers survive it, so the inner fence re-reads the same
-        # evidence and finds it already swept.)
-        pipeline.require_no_live_jobs(config)
-        with _workflow.selection():
+    with _workflow.selection():
+        planner = _workflow.candidate.get()
+        with (
+            _decisions.using(planner.recovery if planner is not None else None),
+            pipeline.run_lock(config.output_dir),
+        ):
+            # Before the handler, not inside `pipeline.run`'s own (reentrant) turn, for two
+            # reasons. A refusal must land before anything mutates: `run` and `rerun`
+            # discard caches and manifests ahead of `pipeline.run`, and a fence that fired
+            # only inside it would leave a refused command having destroyed state on the
+            # way to being refused — the tree must be exactly as found. And no mutation may
+            # happen while a dead driver's jobs still write into the tree, which is what the
+            # fence is asking. (The invalidation touches only step.json, arrays.npz and the
+            # manifest; the lease ledgers survive it, so the inner fence re-reads the same
+            # evidence and finds it already swept.)
+            pipeline.require_no_live_jobs(config)
             handler(config, target)
     return 0

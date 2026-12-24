@@ -147,18 +147,9 @@ _BUNDLED: tuple[Mutation, ...] = (
     Mutation(
         id="nms-record-before-promote",
         path="src/chemrefine/nms.py",
-        old=(
-            "    _write_resolution(attempt_dir, source_id, criterion_key)\n"
-            "    attempts.seal(ctx.step_dir / parent_id, attempt_dir)\n"
-            "    attempts.promote(attempt_dir, step=step, source_id=source_id, "
-            "target_id=parent_id)\n"
-        ),
-        new=(
-            "    attempts.seal(ctx.step_dir / parent_id, attempt_dir)\n"
-            "    attempts.promote(attempt_dir, step=step, source_id=source_id, "
-            "target_id=parent_id)\n"
-            "    _write_resolution(attempt_dir, source_id, criterion_key)\n"
-        ),
+        old='    with sequence.effect("record"):\n'
+        "        _write_resolution(attempt_dir, source_id, criterion_key)\n",
+        new="",
         tests="tests/test_recovery.py",
         breaks="an install stopped once the winner's output is at the canonical path leaves "
         "it unnamed, and the next resume caches the promoted child as an untouched round-1 "
@@ -400,6 +391,38 @@ _BUNDLED: tuple[Mutation, ...] = (
         "moves no row key and `resume` serves results computed from the old coordinates",
     ),
     Mutation(
+        id="integrity-staging-identity",
+        path="src/chemrefine/_integrity.py",
+        old="self.same_file and self.single_link and self.complete",
+        new="self.single_link and self.complete",
+        tests="tests/test_integrity.py",
+        breaks="a replacement at the staging name can be promoted over a trusted result",
+    ),
+    Mutation(
+        id="integrity-parent-digest",
+        path="src/chemrefine/_integrity.py",
+        old="same and known and not agrees",
+        new="False",
+        tests="tests/test_integrity.py",
+        breaks="a manifest can contradict the parent digest of the row it names",
+    ),
+    Mutation(
+        id="integrity-source-pin",
+        path="src/chemrefine/_evidence.py",
+        old="if hashlib.sha256(self.document).hexdigest() != self.sha256:",
+        new="if False:",
+        tests="tests/test_scientific_evidence.py",
+        breaks="input data can claim the identity of a different verified document",
+    ),
+    Mutation(
+        id="integrity-thread-owner",
+        path="src/chemrefine/pipeline.py",
+        old="same_thread = _THREADS.get(lock) is threading.current_thread()",
+        new="same_thread = True",
+        tests="tests/test_ownership_decisions.py",
+        breaks="an independent thread in the same process can enter a tree in use",
+    ),
+    Mutation(
         id="handoff-force-revision",
         path="src/chemrefine/step.py",
         old="hashlib.sha256(forces.tobytes()).hexdigest()",
@@ -505,13 +528,10 @@ _BUNDLED: tuple[Mutation, ...] = (
     Mutation(
         id="lock-reentry-is-decided-in-the-process",
         path="src/chemrefine/pipeline.py",
-        old=(
-            "        if mine is not None and mine.pid == os.getpid() and "
-            "_lock_holder(lock) == mine:\n"
-        ),
+        old="        mine = _HELD.get(lock)\n",
         new=(
             "        mine = _lock_holder(lock)\n"
-            "        if mine is not None and mine[:2] == (socket.gethostname(), os.getpid()):\n"
+            "        _THREADS[lock] = threading.current_thread()\n"
         ),
         tests="tests/test_pipeline.py",
         breaks="a driver whose pid is the same number as the holder's in another container "
@@ -919,8 +939,8 @@ _BUNDLED: tuple[Mutation, ...] = (
     Mutation(
         id="exit-status-answers-for-no-verdict",
         path="src/chemrefine/lifecycle.py",
-        old='    elif footer.exit_code == 0:\n        return parsed, ""\n',
-        new='    elif True:\n        return parsed, ""\n',
+        old="cut_short or footer_ok is False",
+        new="cut_short",
         tests="tests/test_lifecycle.py",
         breaks="a program that died after printing an energy and a geometry is cached as a "
         "success wherever its engine reads no verdict off the output — ranked and handed to "
@@ -929,8 +949,8 @@ _BUNDLED: tuple[Mutation, ...] = (
     Mutation(
         id="a-run-cut-short-is-no-success",
         path="src/chemrefine/lifecycle.py",
-        old='        if not job_log.cut_short(runlog):\n            return parsed, ""\n',
-        new='        if True:\n            return parsed, ""\n',
+        old="cut_short or footer_ok is False",
+        new="footer_ok is False",
         tests="tests/test_lifecycle.py",
         breaks="a job stopped and cut down before its handler finished — an interrupt past "
         "the kill grace, a walltime, a node that went down — leaves an output written up to "

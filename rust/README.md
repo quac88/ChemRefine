@@ -23,7 +23,8 @@ compiler or first-run download is needed. The public release process stays separ
 
 ## Cache and recovery decisions
 
-Contract 7 checks compatibility between selected results and the next workflow step.
+Contract 8 extends the checks to ownership, staged writes, dependency fields,
+scientific receipts, promotion, product completion and failure classification.
 
 | Input | Decision | Verification |
 | --- | --- | --- |
@@ -35,6 +36,10 @@ Contract 7 checks compatibility between selected results and the next workflow s
 | [Resources](chemrefine-core/src/resources.rs) | Check task layouts, CPU and GPU admission, device assignment, completed charges and the next group of SLURM arrays. | [Arithmetic and faults](parity/resource_cases.py), [queues](parity/resource_queue_cases.py) and [arrays](parity/array_cases.py) |
 | [Scientific results](chemrefine-core/src/scientific.rs) | Check unit factors, energy meaning, atom and frame order, paired labels, and cache boundaries. | [Reference comparisons](parity/scientific_cases.py), [cache faults](parity/scientific_cache_cases.py) and [archived calculations](parity/scientific_recordings.py) |
 | [Workflow handoffs](chemrefine-core/src/handoff.rs) | Select eligible rows in group order, compare ordered parents, check training labels and split sizes, and check mode data. | [Decision comparisons](parity/handoff_cases.py) and [resumed workflows](parity/handoff_workflows.py) |
+| [Resolution](chemrefine-core/src/resolution.rs) | Choose survivors, identify a reattempt, order promotion and assess training job receipts. | [Interrupted promotion and recovery](parity/resolution_cases.py) |
+| [Ownership](chemrefine-core/src/ownership.rs) | Check nested entry, stale claims, outstanding workers, batch tags and array progress. | [Concurrency and queue checks](parity/ownership_cases.py) |
+| [Scientific evidence](chemrefine-core/src/evidence.rs) | Bind a verified producer selection to an ordered set of atoms, including additions. | [Receipt tests](parity/evidence_cases.py) |
+| [File integrity and dependencies](chemrefine-core/src/integrity.rs) | Check path components, replacements, key inputs, parent digests and parser diagnostics. | [Fault tests and generated cases](parity/integrity_cases.py) |
 
 The [Python guard](../src/chemrefine/_decisions.py) checks each native
 answer against the same observations the reference uses. A disagreement stops the run
@@ -159,6 +164,50 @@ existing keys and files unchanged. A contradiction stops the action without
 retraining. If the original copy is unavailable, the manifest alone cannot
 establish which forces were used. Existing recovery rules still apply.
 
+### Recovery after an interruption
+
+Normal-mode promotion records the winning child, seals the first attempt,
+copies the winning files and then updates the geometry. The planner checks
+each completed prefix. A later command still compares the recorded child
+output with the actual promoted file. A training checkpoint requires a
+matching job and completion evidence. A known job failure takes precedence
+over missing evidence about another job.
+
+Nested entry to a run requires the original process, thread and lock record.
+Only a confirmed dead local holder can be reclaimed. A scheduler batch tag
+can identify live work before all submission receipts arrive. An unavailable
+queue client preserves the existing warning and leases. A failed query on
+a configured cluster blocks recovery. Queue observations cannot prove that
+a newly accepted job is already visible. Python retains scheduler I/O,
+receipt persistence and cleanup, even after planner failure.
+
+After syncing a staged file, Python verifies identity, link count and size
+before renaming it. Cleanup leaves unrelated staging files alone. A relative
+manifest path must stay inside the step. Explicit absolute references remain
+supported for legacy adoption. These checks assume a trusted workflow tree.
+They cannot make multiple renames atomic or exclude a concurrent change
+between a filesystem check and the operation.
+
+Python still hashes the original sorted JSON. A row key includes physics,
+template, parent and file inputs. A step key covers ordered rows and NMS
+resolution. The criterion and search have separate dependencies. An available
+parent digest contradicting a matching row blocks adoption. A changed row
+key follows normal incremental recovery. Failure categories and log evidence
+are compared before retry routing, retaining the existing error text.
+
+### Optional scientific records
+
+An integration with a verified producer can scope a private
+[`Receipt`](../src/chemrefine/_evidence.py) to a training split with
+`_evidence.using(receipt)`. The producer supplies the original document,
+its independently verified SHA-256, stage number, fingerprint, selected
+evaluation IDs in order, and output charge and multiplicity. The adapter
+reads the consumer fields in scientific record versions 1 through 5. It
+checks identities, lineage, positions, energies and forces against the
+structures in memory. The producer remains responsible for verifying native
+jobs and the full scientific record. The ordinary driver never scans for
+these documents. Neither an extra file nor a new user option is required.
+
 ## Recorded workflows
 
 The [trial adapter](parity/_native.py) supplies a planner inside a scoped
@@ -221,6 +270,8 @@ python -m pytest -q rust/parity/compare_planner.py rust/parity/recorded_workflow
   rust/parity/scientific_cases.py rust/parity/scientific_cache_cases.py \
   rust/parity/scientific_recordings.py \
   rust/parity/handoff_cases.py rust/parity/handoff_workflows.py \
+  rust/parity/resolution_cases.py rust/parity/ownership_cases.py \
+  rust/parity/evidence_cases.py rust/parity/integrity_cases.py \
   rust/packaging/test_release_artifacts.py
 ```
 
