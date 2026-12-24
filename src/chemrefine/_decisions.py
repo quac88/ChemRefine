@@ -14,6 +14,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Literal, NamedTuple, TypeAlias, TypeVar
 
+from chemrefine import _scientific
 from chemrefine.errors import ChemRefineError
 
 if TYPE_CHECKING:
@@ -207,6 +208,51 @@ class Release(NamedTuple):
     finished: tuple[str, ...]
 
 
+class UnitScale(NamedTuple):
+    """Normalized units and whether the source gradient must change sign."""
+
+    source: str
+    target: str
+    gradient_to_force: bool = False
+
+
+class Lineage(NamedTuple):
+    """One evaluation in a possibly multi-frame job."""
+
+    source: str
+    parent: str | None
+    frame_count: int
+    frame_index: int
+
+
+class Ranking(NamedTuple):
+    """Energy meaning requested for ordering, separate from its unit."""
+
+    kind: str
+
+
+class Measurements(NamedTuple):
+    """Optional energies in hartree and reported modes in inverse centimetres."""
+
+    energies: tuple[float | None, ...]
+    modes: tuple[float, ...]
+
+
+class Scientific(NamedTuple):
+    """Atom count and force presence of each frame in the actual record order."""
+
+    frames: tuple[tuple[int, bool], ...]
+
+    def offsets(self) -> tuple[list[int], list[int]]:
+        """Compute both boundaries without assuming all structures have force labels."""
+        positions, forces = [0], [0]
+        for count, present in self.frames:
+            positions.append(positions[-1] + count)
+            if present:
+                forces.append(forces[-1] + count)
+        return positions, forces
+
+
 class Commit(NamedTuple):
     """Counts and successfully completed operations for one step, never stored on disk."""
 
@@ -237,6 +283,14 @@ Observation: TypeAlias = (
     | Admission
     | Device
     | Release
+    | UnitScale
+    | Lineage
+    | Ranking
+    | Scientific
+    | Measurements
+    | _scientific.Pair
+    | _scientific.Correspondence
+    | _scientific.MolecularState
     | Commit
 )
 Recovery: TypeAlias = Callable[[Observation], object]

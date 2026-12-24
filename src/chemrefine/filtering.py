@@ -29,6 +29,7 @@ from typing import NamedTuple, assert_never, cast
 
 import numpy as np
 
+from chemrefine import _decisions
 from chemrefine.config import (
     BoltzmannSample,
     EnergyType,
@@ -91,7 +92,8 @@ def ranking_energy(sample: SampleConfig | None) -> RankingEnergy:
     calculation reports.
     """
     energy_type = "electronic" if sample is None else sample.energy_type
-    return RankingEnergy(energy_type, _energy_attr(energy_type), energy_label(energy_type))
+    attr = _decisions.choose(_decisions.Ranking(energy_type), _energy_attr(energy_type))
+    return RankingEnergy(energy_type, attr, energy_label(energy_type))
 
 
 def apply(results: StepResults, sample: SampleConfig | None) -> PipelineState:

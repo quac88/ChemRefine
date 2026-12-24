@@ -32,6 +32,7 @@ import numpy as np
 from ase import Atoms
 from numpy.typing import NDArray
 
+from chemrefine import _decisions
 from chemrefine.errors import OutputParseError
 from chemrefine.quantities import HARTREE_PER_BOHR_TO_EV_PER_A
 
@@ -164,7 +165,8 @@ def forces_from_gradient(value: Any, seed: Atoms) -> NDArray[np.float64] | None:
             f"expected shape ({n_atoms}, 3), got {rows.shape} — a flat 3N list is the "
             f"usual cause (return rows, not gradient.ravel())"
         )
-    return rows * (-HARTREE_PER_BOHR_TO_EV_PER_A)
+    scale = _decisions.UnitScale("hartree/bohr", "ev/angstrom", gradient_to_force=True)
+    return rows * _decisions.choose(scale, -HARTREE_PER_BOHR_TO_EV_PER_A)
 
 
 SCRIPT_OUTPUT: tuple[OutputField, ...] = (

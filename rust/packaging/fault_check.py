@@ -59,7 +59,7 @@ def main():
         raise RuntimeError("fault checks require assertions")
     # Avoid keeping a CliRunner capture stream after its invocation ends.
     logging.basicConfig(handlers=[logging.NullHandler()])
-    assert __version__ == binding.PACKAGE_VERSION and binding.CONTRACT_VERSION == 5
+    assert __version__ == binding.PACKAGE_VERSION and binding.CONTRACT_VERSION == 6
     with TemporaryDirectory() as tmp:
         case = replay.extract_case(replay.recording("conformers"), Path(tmp))
         replay.relocate(case)
@@ -76,7 +76,7 @@ def main():
         assert caches
         stamps = {p: (p.stat().st_ino, p.stat().st_mtime_ns) for p in caches}
 
-        for version in (None, 4, 5.0):
+        for version in (None, 5, 6.0):
             with pytest.MonkeyPatch.context() as patch:
                 if version is None:
                     patch.delattr(adapter, "CONTRACT_VERSION")
@@ -93,7 +93,24 @@ def main():
             ("CONTRACT_VERSION", 2),  # A pre-sequencing wheel of the same package version.
             ("CONTRACT_VERSION", 3),
             ("CONTRACT_VERSION", 4),
-            ("CONTRACT_VERSION", 5.0),
+            ("CONTRACT_VERSION", 5),
+            ("CONTRACT_VERSION", 6.0),
+            ("factor_v6", None),
+            ("scientific_v6", None),
+            ("finite_v6", None),
+            ("finite_v6", len),
+            ("scientific_v6", len),
+            ("lineage_v6", None),
+            ("lineage_v6", len),
+            ("ranking_v6", None),
+            ("ranking_v6", len),
+            ("compose_v6", None),
+            ("compose_v6", len),
+            ("pair_v6", None),
+            ("pair_v6", len),
+            ("molecular_v6", None),
+            ("molecular_v6", len),
+            ("factor_v6", len),
             ("layout_v5", None),
             ("array_wave_v5", None),
             ("array_wave_v5", len),
@@ -121,6 +138,7 @@ def main():
             "report_scope_v1",
             "fingerprint_v2",
             "after_step_v1",
+            "scientific_v6",
             "commit_v3",
             "jobs_v4",
             "parent_order_v4",

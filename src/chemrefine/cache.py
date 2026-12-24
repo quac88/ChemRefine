@@ -64,6 +64,7 @@ import hashlib
 import io
 import json
 import logging
+import math
 import zipfile
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -511,6 +512,42 @@ def _require_paired(arrays: Any, document: dict[str, Any], path: Path) -> None:
         )
 
 
+def _check_layout(records: list[dict[str, Any]], arrays: Any, step_dir: Path) -> None:
+    """Check array axes and record ownership independently of the digest of raw bytes."""
+    mask = arrays["forces_present"]
+    if mask.dtype != np.bool_ or mask.shape != (len(records),):
+        raise CacheError(f"invalid force mask layout in {_arrays_path(step_dir)}")
+    fact = _decisions.Scientific(
+        tuple((len(r["symbols"]), bool(flag)) for r, flag in zip(records, mask, strict=True))
+    )
+    positions, forces = _decisions.choose(fact, fact.offsets())
+    for name, offsets, expected in (
+        ("positions", "position_offsets", positions),
+        ("forces", "forces_offsets", forces),
+    ):
+        data, index = arrays[name], arrays[offsets]
+        # A zero-atom structure passes through tolist() as [], historically
+        # yielding (0,) instead of the empty batch's (0, 3).
+        shapes = ((0,), (0, 3)) if expected[-1] == 0 else ((expected[-1], 3),)
+        if (
+            not all(
+                (
+                    data.dtype.kind == "f",
+                    data.itemsize == 8,
+                    data.shape in shapes,
+                    data.dtype.byteorder
+                    == index.dtype.byteorder
+                    == arrays["position_offsets"].dtype.byteorder,
+                    index.dtype.kind == "i",
+                    index.itemsize == 8,
+                    np.array_equal(index, expected),
+                )
+            )
+            or not np.isfinite(data).all()
+        ):
+            raise CacheError(f"invalid {name} layout in {_arrays_path(step_dir)}")
+
+
 def _join_arrays(records: list[dict[str, Any]], arrays: Any) -> None:
     """Re-attach the sidecar's arrays to their records (inverse of :func:`_split_arrays`).
 
@@ -814,6 +851,7 @@ def save(
     records = [structure_record(s) for s in results.structures]
     # Moves the coordinates out of `records`, leaving the metadata document behind.
     arrays = _split_arrays(records)
+    _check_layout(records, arrays, step_dir)
     document = {
         "cache_format": CACHE_FORMAT_VERSION,
         "chemrefine_version": chemrefine_version,
@@ -1007,7 +1045,28 @@ def load(step_dir: Path) -> StepCache | None:
         # sidecar is an error, not a fallback.
         arrays = _read_arrays(_arrays_path(step_dir))
         _require_paired(arrays, data, path)
+        _check_layout(records, arrays, step_dir)
         _join_arrays(records, arrays)
+        structures = tuple(structure_from_record(d) for d in records)
+        # json.loads accepts NaN and Infinity even though the writer forbids
+        # them. Never let one reach filtering or a downstream fingerprint.
+        for structure in structures:
+            energies = (
+                structure.energy_hartree,
+                structure.gibbs_hartree,
+                structure.enthalpy_hartree,
+                structure.energy_zpe_hartree,
+            )
+            modes = tuple(
+                value
+                for table in (structure.frequencies, structure.imaginary_freqs)
+                if table is not None
+                for value in table.values()
+            )
+            supplied = (*(e for e in energies if e is not None), *modes)
+            finite = all(math.isfinite(value) for value in supplied)
+            if not _decisions.choose(_decisions.Measurements(energies, modes), finite):
+                raise CacheError(f"non-finite energy or frequency in cache at {path}")
         return StepCache(
             cache_format=data["cache_format"],
             chemrefine_version=data["chemrefine_version"],
@@ -1017,10 +1076,10 @@ def load(step_dir: Path) -> StepCache | None:
             engine=data["engine"],
             operation=data["operation"],
             parent_ids=tuple(data["parent_ids"]),
-            results=StepResults(structures=tuple(structure_from_record(d) for d in records)),
+            results=StepResults(structures=structures),
             on_failure=data["on_failure"],
         )
-    except (KeyError, TypeError, ValueError) as e:
+    except (KeyError, TypeError, ValueError, OverflowError) as e:
         raise CacheError(f"stale or corrupt cache at {path}: {e!r}") from e
 
 

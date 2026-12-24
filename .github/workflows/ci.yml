@@ -108,6 +108,8 @@ jobs:
             rust/parity/commit_cases.py rust/parity/commit_faults.py rust/parity/commit_crashes.py \
             rust/parity/job_cases.py rust/parity/job_queue_cases.py rust/parity/job_result_cases.py \
             rust/parity/resource_cases.py rust/parity/resource_queue_cases.py rust/parity/array_cases.py \
+            rust/parity/scientific_cases.py rust/parity/scientific_cache_cases.py \
+            rust/parity/scientific_recordings.py \
             rust/packaging/test_release_artifacts.py --junitxml=planner.xml
           python - <<'PY'
           from xml.etree import ElementTree

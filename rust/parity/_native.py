@@ -7,13 +7,37 @@ from typing import assert_never
 from weakref import WeakKeyDictionary
 
 from chemrefine import _decisions as d
-from chemrefine import _workflow, cache
+from chemrefine import _scientific, _workflow, cache
 from chemrefine.config import Config, StepConfig
 from chemrefine.errors import ChemRefineError
 from chemrefine.step import RunPlan, StepMode, step_dir_for
 
 # A partial upgrade can leave an old adapter next to a new binary and loader.
-CONTRACT_VERSION = 5
+CONTRACT_VERSION = 6
+
+
+def _encode(value: str) -> str:
+    """Escape opaque identifiers losslessly, including lone surrogates in legacy JSON."""
+    return value.encode("unicode_escape").decode("ascii")
+
+
+def _decode(value: str) -> str:
+    """Unescape an identifier after a possible ASCII fan-out suffix was appended."""
+    return value.encode("ascii").decode("unicode_escape")
+
+
+def _label(label):
+    """Normalize Python whitespace rules and reject invalid indices without bool aliasing."""
+    if label is None:
+        return None
+    proof = label.provenance
+    if proof is not None:
+        proof = tuple(_encode(v) for v in proof) if all(v.strip() for v in proof) else None
+    ids = [_encode(atom) if atom.strip() else "" for atom in label.atom_ids]
+    rows = label.rows
+    if any(type(i) is not int or not 0 <= i < len(ids) for i in rows):
+        rows = ()
+    return proof, ids, rows
 
 
 def _pair(value):
@@ -133,6 +157,42 @@ class NativePlanner:
     def recovery(self, fact: d.Observation) -> object:
         """Pass only already-observed evidence across the native boundary."""
         match fact:
+            case d.UnitScale():
+                self._record("decision", "units")
+                return self.binding.factor_v6(
+                    _stored(fact.source), _stored(fact.target), fact.gradient_to_force
+                )
+            case d.Lineage():
+                self._record("decision", "lineage")
+                sid, parent = self.binding.lineage_v6(
+                    _encode(fact.source),
+                    None if fact.parent is None else _encode(fact.parent),
+                    fact.frame_count,
+                    fact.frame_index,
+                )
+                return _decode(sid), None if parent is None else _decode(parent)
+            case d.Ranking():
+                self._record("decision", "ranking")
+                return self.binding.ranking_v6(fact.kind)
+            case d.Scientific():
+                self._record("decision", "scientific")
+                positions, forces = self.binding.scientific_v6(fact.frames)
+                return _indices(positions), _indices(forces)
+            case d.Measurements():
+                self._record("decision", "measurements")
+                return self.binding.finite_v6(*fact)
+            case _scientific.Correspondence():
+                self._record("decision", "atom-rows")
+                ids, rows = self.binding.compose_v6(
+                    [_encode(i) for i in fact.label.atom_ids], fact.label.rows, fact.order
+                )
+                return tuple(_decode(i) for i in ids), tuple(_indices(rows))
+            case _scientific.Pair():
+                self._record("decision", "pair")
+                return self.binding.pair_v6(_label(fact.energy), _label(fact.forces))
+            case _scientific.MolecularState():
+                self._record("decision", "molecular-state")
+                return self.binding.molecular_v6(*fact)
             case d.Layout():
                 self._record("decision", "layout")
                 return self.binding.layout_v5(*fact)
@@ -305,6 +365,14 @@ _REQUIRED = (
     "admission_v5",
     "device_v5",
     "release_v5",
+    "factor_v6",
+    "scientific_v6",
+    "finite_v6",
+    "lineage_v6",
+    "ranking_v6",
+    "compose_v6",
+    "pair_v6",
+    "molecular_v6",
 )
 
 
@@ -342,6 +410,18 @@ def attach(binding: ModuleType) -> NativePlanner:
     """Reject an incomplete binding before constructing a run-scoped planner."""
     if not all(isbuiltin(getattr(binding, name)) for name in _REQUIRED):
         raise ValueError("incomplete planner binding")
+    # Reject inconsistent representations before the first discard or job.
+    if (
+        binding.scientific_v6([(2, False), (1, True)]) != ([0, 2, 3], [0, 1])
+        or binding.finite_v6((0.0, None, None, None), [-1.0]) is not True
+        or binding.ranking_v6("gibbs") != "gibbs_hartree"
+        or binding.lineage_v6("a", None, 2, 1) != ("a-1", "a")
+        or binding.molecular_v6(b"\x01\x01", b"\x01\x01", [0, 1], 0, 1) is not True
+        or binding.factor_v6("hartree/bohr", "hartree/bohr", True) != -1.0
+        or binding.compose_v6(["a", "b"], [0, 1], [1, 0]) != (["b", "a"], [1, 0])
+        or binding.pair_v6((None, [], []), (None, [], [])) != "unverified"
+    ):
+        raise ValueError("incompatible scientific contract")
     probe = binding.jobs_v4([], False)
     methods = (
         "restart",

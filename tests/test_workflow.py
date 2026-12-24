@@ -176,6 +176,13 @@ def test_recovery_selection_is_restored_after_nested_runs(tmp_path):
         observations.append(fact)
         if isinstance(fact, _decisions.Identity):
             return True
+        if isinstance(fact, _decisions.Scientific):
+            return fact.offsets()
+        if isinstance(fact, _decisions.Measurements):
+            return True
+        if isinstance(fact, _decisions.Ranking):
+            assert fact.kind == "electronic"
+            return "energy_hartree"
         assert isinstance(fact, _decisions.Cache)
         return "serve"
 
@@ -186,7 +193,8 @@ def test_recovery_selection_is_restored_after_nested_runs(tmp_path):
             planner.recovery = serve
             assert recovery.execute(config, Action.RESUME) == 0
         assert _decisions.choose(_decisions.Identity("fingerprint", "x", "x"), True)
-    assert len(observations) == 7
+    assert sum(isinstance(f, _decisions.Scientific) for f in observations) == 2
+    assert sum(isinstance(f, (_decisions.Identity, _decisions.Cache)) for f in observations) == 7
     assert not _decisions.choose(_decisions.Identity("fingerprint", "x", "z"), False)
 
 
@@ -246,9 +254,9 @@ def test_default_requires_a_compatible_bundled_planner(tmp_path, monkeypatch, fa
     find = Mock(return_value=None if fault == "no-spec" else spec)
     monkeypatch.setattr(_native, "find_spec", find)
     binding = Mock(PACKAGE_VERSION="old" if fault == "version" else __version__)
-    binding.CONTRACT_VERSION = {"older-contract": 4, "noninteger-contract": 5.0}.get(fault, 5)
+    binding.CONTRACT_VERSION = {"older-contract": 5, "noninteger-contract": 6.0}.get(fault, 6)
     binding.__file__ = "elsewhere" if fault == "wrong-file" else str(binary)
-    adapter = Mock(CONTRACT_VERSION=4 if fault == "older-adapter" else 5)
+    adapter = Mock(CONTRACT_VERSION=5 if fault == "older-adapter" else 6)
     if fault == "unversioned-adapter":
         del adapter.CONTRACT_VERSION
     if fault == "incompatible":

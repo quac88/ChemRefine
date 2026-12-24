@@ -9,6 +9,7 @@ mod plan;
 pub mod provenance;
 pub mod resources;
 pub mod retry;
+pub mod scientific;
 mod transition;
 
 pub use plan::{report_scope, Action, Plan, PlanError, ReportScope, StepMode};

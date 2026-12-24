@@ -23,7 +23,7 @@ compiler or first-run download is needed. The public release process stays separ
 
 ## Cache and recovery decisions
 
-Contract 5 adds CPU and GPU budgeting to the existing planning, recovery and job decisions.
+Contract 6 adds scientific units, record layout, identity and provenance checks.
 
 | Input | Decision | Verification |
 | --- | --- | --- |
@@ -33,6 +33,7 @@ Contract 5 adds CPU and GPU budgeting to the existing planning, recovery and job
 | [Cache commit](chemrefine-core/src/commit.rs) | Check which write may happen next and whether the failure ledger can be cleared, replaced or left alone. | [Ordering](parity/commit_cases.py), [write failures](parity/commit_faults.py) and [driver exits](parity/commit_crashes.py) |
 | [Job accounting](chemrefine-core/src/jobs.rs) | Claim retries per origin, account for child rounds, and select successful frames in stable order. | [Ledger checks](parity/job_cases.py), [queue comparisons](parity/job_queue_cases.py) and [result comparisons](parity/job_result_cases.py) |
 | [Resources](chemrefine-core/src/resources.rs) | Check task layouts, CPU and GPU admission, device assignment, completed charges and the next group of SLURM arrays. | [Arithmetic and faults](parity/resource_cases.py), [queues](parity/resource_queue_cases.py) and [arrays](parity/array_cases.py) |
+| [Scientific results](chemrefine-core/src/scientific.rs) | Check unit factors, energy meaning, atom and frame order, paired labels, and cache boundaries. | [Reference comparisons](parity/scientific_cases.py), [cache faults](parity/scientific_cache_cases.py) and [archived calculations](parity/scientific_recordings.py) |
 
 The [Python guard](../src/chemrefine/_decisions.py) checks each native
 answer against the same observations the reference uses. A disagreement stops the run
@@ -107,6 +108,38 @@ them. It waits for the group's parent IDs to drain before starting another
 group. The same batch tag stays on disk throughout, including while waiting
 for a submission receipt. Follow-ups run after all groups finish.
 
+### Scientific evidence and its limits
+
+Both implementations keep energy in hartree, positions in Å, forces in eV/Å
+and frequencies in inverse centimetres. Scaling a gradient preserves its sign.
+Computing a force from that gradient reverses the sign exactly once. Python
+retains unit spelling, parsing, numerical arrays and floating-point operations.
+The planner checks factors and distinguishes electronic, Gibbs, enthalpy and
+zero-point-corrected energy when choosing the field to rank.
+
+The same validators run on the Python fallback. A single result inherits its
+input's lineage. Fan-out children keep their originating structure as parent.
+Cache writes and reads check that positions and forces have the expected
+Cartesian axes and per-frame boundaries, including when only some frames have
+forces. A missing force table consumes no rows. A zero force is a value.
+Malformed arrays or non-finite cached values follow the cache error path.
+The v2.0 cache and v1.0 result formats and existing fingerprints are unchanged.
+
+The [private label model](../src/chemrefine/_scientific.py) accepts explicit
+source, ordered geometry, state, settings, evaluation and attempt references.
+It composes supplied permutations and checks the inventory and spin constraints
+of complete isolated molecules. A verified pair needs all six matching references
+and identical ordered atom IDs and source rows. An external producer must establish
+those references and the correspondence. Matching shapes, coordinates or element
+names alone cannot do that.
+
+The [separate scientific-data work](https://github.com/quac88/ChemRefine/tree/e838ff66ab9a280d8c9dbbb37bb8be342f62e251)
+is a reference for these checks. The ordinary pipeline does not create an
+additional identity file. Historical structures with both labels remain eligible
+for their existing training workflows and are classified internally as unverified.
+The planner cannot detect an exchange of same-shaped payloads if all independent
+evidence of their origin is absent.
+
 ## Recorded workflows
 
 The [trial adapter](parity/_native.py) supplies a planner inside a scoped
@@ -166,6 +199,8 @@ python -m pytest -q rust/parity/compare_planner.py rust/parity/recorded_workflow
   rust/parity/commit_cases.py rust/parity/commit_faults.py rust/parity/commit_crashes.py \
   rust/parity/job_cases.py rust/parity/job_queue_cases.py rust/parity/job_result_cases.py \
   rust/parity/resource_cases.py rust/parity/resource_queue_cases.py rust/parity/array_cases.py \
+  rust/parity/scientific_cases.py rust/parity/scientific_cache_cases.py \
+  rust/parity/scientific_recordings.py \
   rust/packaging/test_release_artifacts.py
 ```
 

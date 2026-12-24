@@ -66,7 +66,7 @@ from typing import TYPE_CHECKING, Any, ClassVar, NamedTuple
 
 import numpy as np
 
-from chemrefine import ids
+from chemrefine import _decisions, _scientific, ids
 from chemrefine.errors import ConfigError
 from chemrefine.io import tree_write, write_tree_file
 from chemrefine.quantities import HARTREE_TO_EV
@@ -652,14 +652,21 @@ def split_structures(
     is worse than a small set, and a library given an empty validation file usually fails to
     read it rather than proceeding without.
     """
+    # The existing Structure carries the values together, without independent
+    # evaluation receipts. Preserve eligibility without claiming a verified join.
+    present = _scientific.Label(None, (), ())
     for struct in structures:
-        if struct.energy_hartree is None:
+        pairing = _scientific.pair(
+            present if struct.energy_hartree is not None else None,
+            present if struct.forces_ev_per_a is not None else None,
+        )
+        if pairing == "missing-energy":
             raise ConfigError(
                 f"structure {struct.id} has no energy, so it cannot be trained on. "
                 f"An MLIP is fitted to energies and forces — check that the step feeding "
                 f"this one computes both."
             )
-        if struct.forces_ev_per_a is None:
+        if pairing == "missing-forces":
             raise ConfigError(
                 f"structure {struct.id} has no forces, so it cannot be trained on. "
                 f"An MLIP is fitted to energies and forces — check that the step feeding "
@@ -768,7 +775,9 @@ def labelled_atoms(struct: Structure) -> Atoms:
             f"structure {struct.id} is missing an energy or forces — "
             f"split_structures should have refused it before any writer ran"
         )
-    energy_ev = struct.energy_hartree * HARTREE_TO_EV
+    energy_ev = struct.energy_hartree * _decisions.choose(
+        _decisions.UnitScale("hartree", "ev"), HARTREE_TO_EV
+    )
     atoms.calc = SinglePointCalculator(
         atoms,
         energy=energy_ev,
