@@ -62,6 +62,38 @@ Each record identifies a type, definition version, optional narrower variant, it
 - **Bind large payloads without choosing a storage format yet.** A descriptor carries role, relative location, digest and digest method, format and version, data type, array shape, axis order, units, any index origin and source section. A missing companion array cannot be replaced by an empty one. Live objects such as a PySCF solution have process lifetime unless explicitly exported.
 - **Keep history acyclic.** Resolve a request to effective settings, then reference those settings from the evaluation. A selection references preselection members. The surviving collection can reference that selection. A source collection cannot point to its own future decision.
 
+## Shared values and units
+
+A geometry, score and estimated cost all contain numbers. They are interchangeable only within a declared scientific meaning. Use the following common building blocks inside the record families. A new algorithm does not need to define these again.
+
+| Value | Interpretation and check |
+| --- | --- |
+| Reference | Exact revision, expected family and variant, role and occurrence where needed. A label meaningful inside one file needs its source namespace. |
+| Quantity | Numerical value, physical or statistical meaning, unit or explicit dimensionless status, convention, uncertainty when known and evidence for the value. A finite zero, an upper bound and a missing result need different representations. |
+| Array or tensor | Named axes and their order, dimensions, element representation including complex values where applicable, frame, units and valid entries. Carry an index map when a provider omits or pads a column. |
+| Ordered collection | Each member has an occurrence ID, subject revision, original ordinal, grouping key and outcome. Two copies of the same guest are independent occurrences. Preserve source order when presenting a sorted view. |
+| Relation | Record the two sides or participants, the direction, scope and evidence. For a row map, identify which list supplies rows and which list is being indexed. |
+| Decision | Requested claim, policy and version, considered records, exclusions, reasons and a disposition. A later review can change the decision while reusing the same observations. |
+
+### Dimensions
+
+Read dimensions locally to each field group. **N** normally counts nuclei in one ordered geometry. **K** can count members or coordinate definitions. **P** counts points along a path. **M** can count indexed mode columns or dataset rows. **T** counts frames in one fixed-inventory segment. For electronic tensors, distinguish **n** spatial orbitals, **m** spin modes and **q** qubits. An axis of length three might be Cartesian directions or three different atoms. Equal dimensions alone do not establish compatibility.
+
+For example, one D07 row can carry forces for three atoms and the next for ten. Each D04 has shape N × 3 for its own D01. A packed representation must preserve boundaries between rows. A trajectory with an insertion starts a new inventory segment. Padding a missing atom with zero force would invent an observation.
+
+### Preferred exchange conventions
+
+| Data | Working convention | Preserve through conversion |
+| --- | --- | --- |
+| Coordinates and cells | Cartesian Å, cell vectors in rows | Original unit and precision, coordinate axes, periodic directions, any image shifts or basis transform |
+| Molecular energies | Hartree (Eh) for D03 and D06 | Reference zero, electronic or total meaning, corrections and offsets. State whether a training target is a total or normalized per atom. |
+| Forces | eV/Å in D04 | Source gradient or force convention, original units and any applied transform. A change of unit alone does not change a gradient into a force. |
+| Vibrations and temperatures | cm⁻¹ for frequencies and K for absolute temperatures | Sign, mode numbering, normalization, masses, omitted dimensions, standard state and whether temperature applies to thermochemistry or population weighting |
+| Motion and path coordinates | fs for nuclear time. Path index, angle, distance or electronic evolution parameter use their own axis definitions. | Actual time versus index, branch, restarts, stride and metric. Never infer elapsed time from an image count. |
+| Candidate scores and reports | Metric-specific units or an explicit unitless value | Definition, normalization, comparison group and direction. A score measured in Å cannot enter an energy window. |
+
+Retain native quantities and a reproducible conversion rule whenever interpretation depends on the transformation. The [existing quantity helpers](../../src/chemrefine/quantities.py) provide a reference for supported conversions. A relative report can display kcal/mol without changing the D03 values it cites. Tolerances should follow source precision, the algorithm and the purpose of a comparison. They are separate from the exact identity of a stored revision.
+
 ## Directory of record families
 
 The [field table](catalog/fields.csv) specifies field groups, shapes, units and presence. Each row below identifies what a consumer must check beyond the family name.
