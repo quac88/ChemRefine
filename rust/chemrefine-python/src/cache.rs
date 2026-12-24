@@ -1,9 +1,11 @@
 //! Translate Python's already-read observations without accessing the filesystem.
 
 use chemrefine_core::cache::{self, Hit, Manifest, ManifestDecision, ReadOnly, Resume};
+use chemrefine_core::commit::{self, Completed, Next};
 use chemrefine_core::provenance::Recovery;
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
+use pyo3::types::{PyInt, PyTuple};
 
 use super::failure_policy;
 
@@ -67,7 +69,49 @@ fn manifest_v2(mode: &str, state: &str) -> PyResult<&'static str> {
     })
 }
 
+/// Interpret acknowledgements, never paths, ledger contents or scientific data.
+#[pyfunction]
+fn commit_v3(
+    failures: &Bound<'_, PyInt>,
+    merged: Option<&Bound<'_, PyInt>>,
+    completed: &Bound<'_, PyTuple>,
+) -> PyResult<&'static str> {
+    let count = |value: &Bound<'_, PyInt>| {
+        if !value.is_exact_instance_of::<PyInt>() {
+            return Err(pyo3::exceptions::PyTypeError::new_err(
+                "expected an integer record count",
+            ));
+        }
+        value.extract::<usize>()
+    };
+    let mut history = Vec::with_capacity(4);
+    if completed.len() > 4 {
+        return Err(PyValueError::new_err("too many commit acknowledgements"));
+    }
+    for item in completed.iter() {
+        history.push(match item.extract::<&str>()? {
+            "merge" => Completed::Merge,
+            "prepare" => Completed::Prepare,
+            "arrays" => Completed::Arrays,
+            "metadata" => Completed::Metadata,
+            _ => return Err(PyValueError::new_err("unknown commit acknowledgement")),
+        });
+    }
+    let next = commit::next(count(failures)?, merged.map(count).transpose()?, &history)
+        .map_err(|_| PyValueError::new_err("invalid cache commit sequence"))?;
+    Ok(match next {
+        Next::Perform(Completed::Merge) => "merge",
+        Next::Perform(Completed::Prepare) => "prepare",
+        Next::Perform(Completed::Arrays) => "arrays",
+        Next::Perform(Completed::Metadata) => "metadata",
+        Next::Keep => "keep",
+        Next::Replace => "replace",
+        Next::Clear => "clear",
+    })
+}
+
 pub(super) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
+    module.add_function(wrap_pyfunction!(commit_v3, module)?)?;
     module.add_function(wrap_pyfunction!(fingerprint_v2, module)?)?;
     module.add_function(wrap_pyfunction!(cache_v2, module)?)?;
     module.add_function(wrap_pyfunction!(manifest_v2, module)?)

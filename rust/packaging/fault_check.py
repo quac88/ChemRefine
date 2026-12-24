@@ -44,8 +44,9 @@ def _fault(case, method):
 
         patch.setattr(_workflow, "for_plan", inject)
         _isolate(patch, case.root / "home", "rust")
+        action = recovery.Action.REBUILD_CACHE if method == "commit_v3" else recovery.Action.RESUME
         with pytest.raises(ChemRefineError) as caught:
-            recovery.execute(config, recovery.Action.RESUME)
+            recovery.execute(config, action)
         assert caught.value.exit_code == 1, caught.value
         failure.assert_called_once()
     assert not (case.output_dir / pipeline.RUN_LOCK_NAME).exists()
@@ -56,11 +57,18 @@ def main():
         raise RuntimeError("fault checks require assertions")
     # Avoid keeping a CliRunner capture stream after its invocation ends.
     logging.basicConfig(handlers=[logging.NullHandler()])
-    assert __version__ == binding.PACKAGE_VERSION and binding.CONTRACT_VERSION == 2
+    assert __version__ == binding.PACKAGE_VERSION and binding.CONTRACT_VERSION == 3
     with TemporaryDirectory() as tmp:
         case = replay.extract_case(replay.recording("conformers"), Path(tmp))
         replay.relocate(case)
         _resume(case, "rust")
+        # The recording predates some per-job result records. A rebuild writes
+        # those during parsing, before finalization. Compare like-for-like trees.
+        with pytest.MonkeyPatch.context() as patch:
+            _isolate(patch, case.root / "home", "rust")
+            assert (
+                recovery.execute(load_config(case.config_path), recovery.Action.REBUILD_CACHE) == 0
+            )
         before = snapshot(case)
         caches = [p for p in case.output_dir.glob("*/_cache/*") if p.is_file()]
         assert caches
@@ -71,7 +79,9 @@ def main():
             ("PACKAGE_VERSION", "other"),
             ("CONTRACT_VERSION", None),
             ("CONTRACT_VERSION", 999),
-            ("CONTRACT_VERSION", 2.0),
+            ("CONTRACT_VERSION", 2),  # A pre-sequencing wheel of the same package version.
+            ("CONTRACT_VERSION", 3.0),
+            ("commit_v3", None),
             ("plan_v1", None),
             ("mode_rules_v1", len),  # Even a builtin must return valid permissions.
         ]:
@@ -84,7 +94,7 @@ def main():
                 assert snapshot(case) == before, key
         _resume(case, "rust")
 
-        for method in ("report_scope_v1", "fingerprint_v2", "after_step_v1"):
+        for method in ("report_scope_v1", "fingerprint_v2", "after_step_v1", "commit_v3"):
             _fault(case, method)
             # A transition failure may interrupt the CSV after its first row.
             # The next resume must restore the report without rewriting a cache.

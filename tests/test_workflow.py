@@ -220,6 +220,8 @@ def test_installed_selection_is_pinned_through_nested_calls_and_resets(monkeypat
         "wrong-origin",
         "wrong-file",
         "version",
+        "older-contract",
+        "noninteger-contract",
         "unloadable",
         "missing-adapter",
         "incompatible",
@@ -242,6 +244,7 @@ def test_default_requires_a_compatible_bundled_planner(tmp_path, monkeypatch, fa
     find = Mock(return_value=None if fault == "no-spec" else spec)
     monkeypatch.setattr(_native, "find_spec", find)
     binding = Mock(PACKAGE_VERSION="old" if fault == "version" else __version__)
+    binding.CONTRACT_VERSION = {"older-contract": 2, "noninteger-contract": 3.0}.get(fault, 3)
     binding.__file__ = "elsewhere" if fault == "wrong-file" else str(binary)
     adapter = Mock()
     if fault == "incompatible":
@@ -260,9 +263,39 @@ def test_default_requires_a_compatible_bundled_planner(tmp_path, monkeypatch, fa
         find.assert_not_called()
     if fault in ("absent", "symlink", "no-spec", "wrong-origin"):
         imports.assert_not_called()
+    if fault in ("older-contract", "noninteger-contract"):
+        imports.assert_called_once_with("chemrefine._chemrefine_planner_test")
     if fault is None:
         assert imports.call_args_list == [
             call("chemrefine._chemrefine_planner_test"),
             call("chemrefine._rust"),
         ]
         adapter.attach.assert_called_once_with(binding)
+
+
+def test_commit_acknowledgements_are_scoped_to_the_saved_results():
+    """Nested saves and equal but independent results cannot authorize ledger cleanup."""
+    from chemrefine import _decisions as d
+    from chemrefine.state import StepResults
+
+    results = StepResults(())
+    outer = d.CommitSequence(0, None)
+    inner = d.CommitSequence(1, None)
+    with outer.effect("prepare"):
+        pass
+    with outer.saving(results):
+        with d.cache_write(StepResults(()), "arrays"):
+            pass
+        with (
+            pytest.raises(InterruptedError),
+            inner.saving(results),
+            d.cache_write(results, "arrays"),
+        ):
+            raise InterruptedError
+        assert inner.progress.completed == ()
+        assert list(outer.progress.completed) == ["prepare"]
+        with d.cache_write(results, "arrays"):
+            pass
+    with d.cache_write(results, "metadata"):
+        pass
+    assert outer.progress.completed == ("prepare", "arrays")

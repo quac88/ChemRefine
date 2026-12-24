@@ -3,6 +3,7 @@
 #![deny(missing_docs)]
 
 pub mod cache;
+pub mod commit;
 mod plan;
 pub mod provenance;
 pub mod retry;

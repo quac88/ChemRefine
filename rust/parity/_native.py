@@ -6,7 +6,7 @@ from types import ModuleType
 from typing import assert_never
 
 from chemrefine import _decisions as d
-from chemrefine import _workflow, cache
+from chemrefine import _native, _workflow, cache
 from chemrefine.config import Config, StepConfig
 from chemrefine.errors import ChemRefineError
 from chemrefine.step import RunPlan, StepMode, step_dir_for
@@ -52,7 +52,10 @@ class NativePlanner:
 
     def __init__(self, native: ModuleType) -> None:
         self.binding = native
-        if type(native.CONTRACT_VERSION) is not int or native.CONTRACT_VERSION != 2:
+        if (
+            type(native.CONTRACT_VERSION) is not int
+            or native.CONTRACT_VERSION != _native.CONTRACT_VERSION
+        ):
             raise ValueError("unsupported planner contract")
         self.rules: dict[StepMode, tuple[bool, bool, bool]] = {}
         for mode in StepMode:
@@ -125,6 +128,9 @@ class NativePlanner:
             case d.Retention():
                 self._record("decision", "policy")
                 return self.binding.policy_v2(fact.policy, fact.has_best, fact.has_input)
+            case d.Commit():
+                self._record("decision", "commit")
+                return self.binding.commit_v3(fact.failures, fact.merged, fact.completed)
             case _:
                 assert_never(fact)
 
@@ -175,6 +181,7 @@ _REQUIRED = (
     "product_v2",
     "retry_v2",
     "policy_v2",
+    "commit_v3",
 )
 
 

@@ -836,8 +836,10 @@ def save(
     # `_cache/` atomic, and a step is re-saved whenever `resume` repairs one, which leaves the
     # previous document beside the new sidecar. `arrays_digest` is what makes the pair
     # provable rather than merely likely.
-    write_tree_file(_arrays_path(step_dir), _npz_bytes(arrays), atomic=True)
-    write_json(_cache_path(step_dir), document, indent=None)
+    with _decisions.cache_write(results, "arrays"):
+        write_tree_file(_arrays_path(step_dir), _npz_bytes(arrays), atomic=True)
+    with _decisions.cache_write(results, "metadata"):
+        write_json(_cache_path(step_dir), document, indent=None)
     logger.info("saved step %d cache (fingerprint %s)", step_cfg.step, key.fingerprint)
 
 

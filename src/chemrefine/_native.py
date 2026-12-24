@@ -13,6 +13,8 @@ from chemrefine import __version__
 if TYPE_CHECKING:
     from chemrefine._workflow import Planner
 
+CONTRACT_VERSION = 3
+
 
 def load() -> Planner | None:
     """Select once before any discard. Never search outside this installation."""
@@ -27,6 +29,13 @@ def load() -> Planner | None:
             return None
         binding = import_module(name)
         if binding.__file__ != str(binary) or __version__ != binding.PACKAGE_VERSION:
+            return None
+        # A partial upgrade can leave both an older adapter and its matching
+        # binary behind. Check against the executor before loading either adapter.
+        if (
+            type(binding.CONTRACT_VERSION) is not int
+            or binding.CONTRACT_VERSION != CONTRACT_VERSION
+        ):
             return None
         adapter = import_module("chemrefine._rust")
         return cast("Planner", adapter.attach(binding))

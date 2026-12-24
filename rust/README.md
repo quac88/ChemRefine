@@ -23,13 +23,14 @@ compiler or first-run download is needed. The public release process stays separ
 
 ## Cache and recovery decisions
 
-Contract 2 keeps the planning functions and adds three sets of decisions.
+Contract 3 adds commit sequencing to the planning and recovery decisions.
 
 | Input | Decision | Verification |
 | --- | --- | --- |
 | [Cache identities and ledger state](chemrefine-core/src/cache.rs) | Serve a hit, inspect the manifest, repair failed rows or refuse a cache-only request. A missing cache never causes a speculative ledger read. | [Cache tables](parity/cache_cases.py) and [interrupted runs](parity/recovery_cases.py) |
 | [Result provenance](chemrefine-core/src/provenance.rs) | Compare row keys by parent ID, distinguish changed displacement searches from changed selection criteria, and check a whole product against the stamp and completion evidence. | [Row and NMS recovery](parity/recovery_cases.py) and [whole-product cases](parity/artifact_cases.py) |
 | [Failures and retries](chemrefine-core/src/retry.rs) | Decide whether to resubmit, retry from a geometry, or keep a failure. Choose the source of a backfill without importing energies from a previous step. | [Retry cases](parity/retry_cases.py), including mixed fan-out under both schedulers |
+| [Cache commit](chemrefine-core/src/commit.rs) | Check which write may happen next and whether the failure ledger can be cleared, replaced or left alone. | [Ordering](parity/commit_cases.py), [write failures](parity/commit_faults.py) and [driver exits](parity/commit_crashes.py) |
 
 The [Python guard](../src/chemrefine/_decisions.py) checks each native
 answer against the same observations the reference uses. A disagreement stops the run
@@ -42,6 +43,28 @@ all writes. The existing finalizer records failures before saving the cache and 
 repaired rows only after a successful save. The tests interrupt recovery before and
 after stamping, between the two cache files and around ledger cleanup. They also check
 that a finished result with a permission error survives without resubmission.
+
+### What a successful write permits
+
+The [finalizer](../src/chemrefine/lifecycle.py) supplies the current failure count,
+the size of the merged ledger when available, and the operations that returned
+successfully. Rust checks that history before each operation. Python keeps the
+records themselves and the original file formats. No progress file is added.
+
+| Step outcome | Before preparing results | After both cache writes succeed |
+| --- | --- | --- |
+| No failures | Leave the ledger alone without reading it | Clear it if present |
+| Failures, no older rows to remove | Write the current failures | Keep the ledger |
+| Failures and repaired rows | Write the union, updating current failures | Replace it with just the current failures |
+| Failures and an unreadable ledger | Preserve the unreadable file | Replace it with the current failures |
+
+Preparation applies the failure policy and orders the results. Only then can
+Python write `arrays.npz` followed by `step.json`. A raised exception stops the
+sequence even if a rename already took effect. On restart the existing digest
+check detects arrays from a different save. A new driver can use either planner.
+These checks cover interrupted drivers and refused writes. They do not make
+separate filesystem operations a single atomic transaction or guarantee
+durability across a machine power failure.
 
 ## Recorded workflows
 
@@ -98,7 +121,9 @@ maturin build --release --locked --manifest-path rust/chemrefine-python/Cargo.to
 python -m pip install --no-deps --no-index --force-reinstall "$wheelhouse"/chemrefine_planner_test-*.whl
 python -m pytest -q rust/parity/compare_planner.py rust/parity/recorded_workflows.py \
   rust/parity/scoped_replay.py rust/parity/cache_cases.py rust/parity/recovery_cases.py \
-  rust/parity/artifact_cases.py rust/parity/retry_cases.py rust/packaging/test_release_artifacts.py
+  rust/parity/artifact_cases.py rust/parity/retry_cases.py \
+  rust/parity/commit_cases.py rust/parity/commit_faults.py rust/parity/commit_crashes.py \
+  rust/packaging/test_release_artifacts.py
 ```
 
 When a decision changes, update the Python characterization and the Rust tests

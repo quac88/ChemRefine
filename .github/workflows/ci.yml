@@ -105,6 +105,7 @@ jobs:
           python -m pytest -q rust/parity/compare_planner.py rust/parity/recorded_workflows.py \
             rust/parity/scoped_replay.py rust/parity/cache_cases.py rust/parity/recovery_cases.py \
             rust/parity/artifact_cases.py rust/parity/retry_cases.py \
+            rust/parity/commit_cases.py rust/parity/commit_faults.py rust/parity/commit_crashes.py \
             rust/packaging/test_release_artifacts.py --junitxml=planner.xml
           python - <<'PY'
           from xml.etree import ElementTree

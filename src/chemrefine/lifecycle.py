@@ -1100,18 +1100,27 @@ def finalize(
             # here: what an earlier run ledgered stays as it is until the cache is saved.
             failed = {record.structure_id for record in records}
             ledgered = [*(r for r in earlier if r.structure_id not in failed), *records]
+
+    sequence = _decisions.CommitSequence(len(records), None if ledgered is None else len(ledgered))
+    if ledgered is not None:
+        with sequence.effect("merge"):
             cache.save_failure_records(ctx.step_dir, ledgered)
-    kept = apply_failure_policy(successes, failures, ctx, step_cfg)
-    results = StepResults(structures=_in_parent_order(kept, ctx.prev_state))
-    cache.save(
-        step_cfg=step_cfg,
-        key=key,
-        results=results,
-        step_dir=ctx.step_dir,
-        chemrefine_version=__version__,
-    )
-    if not records:
+    with sequence.effect("prepare"):
+        kept = apply_failure_policy(successes, failures, ctx, step_cfg)
+        results = StepResults(structures=_in_parent_order(kept, ctx.prev_state))
+    with sequence.saving(results):
+        cache.save(
+            step_cfg=step_cfg,
+            key=key,
+            results=results,
+            step_dir=ctx.step_dir,
+            chemrefine_version=__version__,
+        )
+    # The native planner has to see both successful cache writes before cleanup.
+    expected = "clear" if not records else "replace" if ledgered != records else "keep"
+    cleanup = _decisions.choose(sequence.progress, expected)
+    if cleanup == "clear":
         cache.clear_failed_jobs(ctx.step_dir)
-    elif ledgered != records:
+    elif cleanup == "replace":
         cache.save_failure_records(ctx.step_dir, records)
     return results

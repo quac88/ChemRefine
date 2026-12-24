@@ -15,7 +15,7 @@ from typing import Literal, NamedTuple, TypeAlias, TypeVar
 
 from chemrefine.config import FailurePolicy
 from chemrefine.errors import ChemRefineError
-from chemrefine.state import FailureKind
+from chemrefine.state import FailureKind, StepResults
 
 
 def pending_message(number: int) -> str:
@@ -103,8 +103,25 @@ class Retention(NamedTuple):
     has_input: bool
 
 
+class Commit(NamedTuple):
+    """Counts and successfully completed operations for one step, never stored on disk."""
+
+    failures: int
+    merged: int | None
+    completed: tuple[str, ...] = ()
+
+
 Observation: TypeAlias = (
-    Identity | Cache | Manifest | Rows | Search | ArtifactStamp | Product | Retry | Retention
+    Identity
+    | Cache
+    | Manifest
+    | Rows
+    | Search
+    | ArtifactStamp
+    | Product
+    | Retry
+    | Retention
+    | Commit
 )
 Recovery: TypeAlias = Callable[[Observation], object]
 _current: ContextVar[Recovery | None] = ContextVar("recovery_decisions", default=None)
@@ -135,3 +152,41 @@ def choose(observation: Observation, expected: _T) -> _T:
     if type(answer) is not type(expected) or answer != expected:
         raise ChemRefineError(f"workflow planner disagrees on {type(observation).__name__}")
     return answer
+
+
+class CommitSequence:
+    """Allow the next effect only when the planner agrees with the executor."""
+
+    def __init__(self, failures: int, merged: int | None) -> None:
+        self.progress = Commit(failures, merged)
+
+    @contextmanager
+    def effect(self, name: Literal["merge", "prepare", "arrays", "metadata"]) -> Iterator[None]:
+        """A failure or interrupt must leave this operation unacknowledged."""
+        before = self.progress
+        choose(before, name)
+        yield
+        self.progress = before._replace(completed=(*before.completed, name))
+
+    @contextmanager
+    def saving(self, results: StepResults) -> Iterator[None]:
+        """Bind the existing cache.save call to this exact result object only."""
+        token = _saving.set((results, self))
+        try:
+            yield
+        finally:
+            _saving.reset(token)
+
+
+_saving: ContextVar[tuple[StepResults, CommitSequence] | None] = ContextVar("saving", default=None)
+
+
+@contextmanager
+def cache_write(results: StepResults, part: Literal["arrays", "metadata"]) -> Iterator[None]:
+    """Standalone saves and nested saves of other results cannot advance an outer commit."""
+    active = _saving.get()
+    if active is None or active[0] is not results:
+        yield
+    else:
+        with active[1].effect(part):
+            yield

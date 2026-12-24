@@ -146,7 +146,7 @@ fn after_step_v1(
 
 #[pymodule]
 fn _chemrefine_planner_test(module: &Bound<'_, PyModule>) -> PyResult<()> {
-    module.add("CONTRACT_VERSION", 2)?;
+    module.add("CONTRACT_VERSION", 3)?;
     // Only the isolated wheel builder supplies a release identity. A separately
     // installed test binding cannot enable native planning in a normal install.
     module.add("PACKAGE_VERSION", option_env!("CHEMREFINE_WHEEL_VERSION"))?;
