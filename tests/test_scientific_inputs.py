@@ -268,6 +268,8 @@ def test_empty_directory_or_unsupported_input(tmp_path: Path):
         ({"positions_angstrom": ((0, 0, 0),)}, "one entry"),
         ({"charge": True}, "integer"),
         ({"atom_ids": ("a", "b", " ")}, "nonblank"),
+        ({"atom_ids": ("O", "H", "H\x00")}, "NUL"),
+        ({"origin_groups": ("host", "guest", "guest\x00")}, "NUL"),
     ],
 )
 def test_recheck_loaded_frame(tmp_path: Path, changes, message):

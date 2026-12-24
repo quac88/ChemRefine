@@ -63,7 +63,7 @@ import re
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, ClassVar, Protocol, runtime_checkable
+from typing import Any, ClassVar, Literal, Protocol, runtime_checkable
 
 import numpy as np
 from ase import Atoms
@@ -551,6 +551,33 @@ class StructureArtifacts(Protocol):
 
 
 @dataclass(frozen=True)
+class NativeAssembly:
+    """Complete native pose or insertion sequence, in the order in the ensemble file."""
+
+    frames: tuple[ParsedResult, ...]
+    sidecar_sha256: str
+    addition: tuple[str, ...]
+    charge: int
+    multiplicity: int
+    count: int
+    ordinals: tuple[int, ...]
+    solvent: str | None
+    guest_multiplicity: int | None = None
+
+
+@dataclass(frozen=True)
+class AssemblyRoute:
+    """A submitted host with independent guests or cumulative solvent insertions."""
+
+    role: Literal["guest", "solvent"]
+    count: int
+    template_path: Path | None
+    charge: int | None
+    multiplicity: int | None
+    read: Callable[[str, str, Path], NativeAssembly]
+
+
+@dataclass(frozen=True)
 class ScientificRoute:
     """One validated job type and the input and evidence readers that belong to it."""
 
@@ -558,6 +585,7 @@ class ScientificRoute:
     render: Callable[[Path], str]
     verify: Callable[[StepContext, str, str, Structure, Structure], tuple[int, ...]]
     restart: Callable[[str, str, Atoms], tuple[Atoms, tuple[int, ...]]] | None = None
+    assembly: AssemblyRoute | None = None
 
 
 @runtime_checkable

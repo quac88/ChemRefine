@@ -24,7 +24,15 @@ from typing import ClassVar
 from ase import Atoms
 
 from chemrefine.engines._job import JobEngine
-from chemrefine.engines.api import NmsInputInfo, ParsedResult, RunBlock, ScientificRoute, register
+from chemrefine.engines.api import (
+    AssemblyRoute,
+    NativeAssembly,
+    NmsInputInfo,
+    ParsedResult,
+    RunBlock,
+    ScientificRoute,
+    register,
+)
 from chemrefine.engines.orca import input as orca_input
 from chemrefine.engines.orca import inspect, output
 from chemrefine.ids import StepTemplate, require_template, step_relative
@@ -102,9 +110,11 @@ class OrcaEngine(JobEngine):
     def scientific_route(self, ctx: StepContext) -> ScientificRoute:
         """Choose the evidence contract from the template, independently of parser hints."""
         template = require_template(ctx.template, label=self.label)
-        kind = inspect.scientific_kind(template.text)
-        if self.name != OrcaEngine.name or ctx.operation != ("opt_sp" if kind == "opt" else "sp"):
-            raise ValueError("Unsupported engine or parser for a native ORCA Opt, SP or EnGrad")
+        growth = inspect.assembly_settings(template.text)
+        kind = growth.kind if growth else inspect.scientific_kind(template.text)
+        expected = kind if growth else ("opt_sp" if kind == "opt" else "sp")
+        if self.name != OrcaEngine.name or ctx.operation != expected:
+            raise ValueError("Unsupported engine or parser for native ORCA EnGrad or geometry work")
 
         def render(xyz_path: Path) -> str:
             return orca_input.render_input(
@@ -122,11 +132,48 @@ class OrcaEngine(JobEngine):
                 rendered, text, submitted, charge=ctx.charge, multiplicity=ctx.multiplicity
             )
 
+        def read_assembly(rendered: str, text: str, out_path: Path) -> NativeAssembly:
+            from chemrefine.engines.orca.output.assembly import verify_assembly
+
+            return verify_assembly(
+                kind=kind,
+                rendered=rendered,
+                text=text,
+                out_path=out_path,
+                charge=ctx.charge,
+                multiplicity=ctx.multiplicity,
+            )
+
+        assembly = None
+        if growth:
+            fragment_path = template.path.parent / growth.file if growth.file else None
+            if fragment_path is not None:
+                # The writer expands paths and clamps PAL tokens. Check the exact
+                # file the native reader will see, including its parent directory.
+                preview = render(ctx.step_dir / "preview.xyz").rsplit("* xyzfile", 1)[0]
+                effective = inspect.assembly_settings(preview)
+                if (
+                    not effective
+                    or not effective.file
+                    or Path(effective.file).resolve() != fragment_path.resolve()
+                ):
+                    raise ValueError(
+                        "Assembly fragment file is missing or changed during rendering"
+                    )
+            assembly = AssemblyRoute(
+                role="guest" if kind == "docker" else "solvent",
+                count=growth.count,
+                template_path=fragment_path,
+                charge=growth.charge,
+                multiplicity=growth.multiplicity,
+                read=read_assembly,
+            )
         return ScientificRoute(
             kind,
             render,
             self.verify_force_rows if kind == "engrad" else self._verify_geometry,
             restart if kind == "opt" else None,
+            assembly,
         )
 
     def _verify_geometry(

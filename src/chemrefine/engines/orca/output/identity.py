@@ -43,7 +43,7 @@ _LIMIT = re.compile(
 )
 
 
-def _echo(text: str) -> str | None:
+def input_echo(text: str) -> str | None:
     """Recover a complete, consecutively numbered ORCA input echo when present."""
     rows = _ECHO_LINE.findall(text)
     if not rows:
@@ -55,7 +55,7 @@ def _echo(text: str) -> str | None:
     return "\n".join(line for _, line in rows[:-1])
 
 
-def _input_identity(request: str) -> tuple[list[str], int, int, str]:
+def input_identity(request: str) -> tuple[list[str], int, int, str]:
     """Identify the rendered request, allowing relocation only of its XYZ file."""
     lines = [line.rstrip() for line in request.rstrip().splitlines()]
     directive = re.fullmatch(
@@ -69,9 +69,9 @@ def _input_identity(request: str) -> tuple[list[str], int, int, str]:
 
 def _verified_input(text: str, rendered: str) -> tuple[list[str], int, int, str]:
     """Check every echoed setting against the expected input, including the XYZ basename."""
-    echo = _echo(text)
-    expected = _input_identity(rendered)
-    if echo is None or _input_identity(echo) != expected:
+    echo = input_echo(text)
+    expected = input_identity(rendered)
+    if echo is None or input_identity(echo) != expected:
         raise ValueError("ORCA input echo is missing or disagrees with the rendered input")
     return expected
 
@@ -379,9 +379,9 @@ def verify_engrad(
     For outputs without an input echo the SCF settings still have to establish the
     applied state. Use verify_calculation to require and match the rendered input.
     """
-    echo = _echo(text)
+    echo = input_echo(text)
     if echo is not None:
-        body, q, m, _ = _input_identity(echo)
+        body, q, m, _ = input_identity(echo)
         if not is_single_gradient("\n".join(body)):
             raise ValueError("Expected a fixed-geometry ORCA EnGrad request")
         if (q, m) != (charge, multiplicity):

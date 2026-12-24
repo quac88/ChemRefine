@@ -1,4 +1,4 @@
-"""Verified, fixed-inventory molecular workflows. The ordinary pipeline and cache own the jobs.
+"""Verified molecular workflows. The ordinary pipeline and cache own the jobs.
 
 A versioned companion record binds the imported identities to each step. Persist the
 request before its first XYZ export, then verify every job before handing off results.
@@ -8,6 +8,7 @@ Loading never calls the scheduler, embeds a molecule or rewrites a report.
 from __future__ import annotations
 
 import hashlib
+from collections.abc import Iterator
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Annotated, Literal, Self
@@ -18,12 +19,15 @@ from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, model_validator
 from chemrefine import __version__, cache, filtering, ids, io, pipeline, step
 from chemrefine.config import Config, StepConfig
 from chemrefine.engines.api import (
+    AssemblyRoute,
     FixedGeometryForces,
     GeometryTracking,
+    NativeAssembly,
     ScientificRoute,
     StructureArtifacts,
     get_engine,
 )
+from chemrefine.scientific.assembly import Fragment, Inventory, Placement, place, prepare_fragment
 from chemrefine.scientific.inputs import Frame, check_electrons, read_frames, source_digests
 from chemrefine.state import PipelineState, StepContext, Structure
 
@@ -57,7 +61,8 @@ class _Request(_Record):
 class Evaluation(_Record):
     """One verified energy and optional forces in evaluated Cartesian row order.
 
-    For output row i, source_rows[i] indexes the original frame. atom_ids[i],
+    For row i, source_rows[i] indexes the original frame or is None for a new atom.
+    The inventory traces these additions to their occurrences. atom_ids[i],
     positions_angstrom[i] and any forces_ev_per_a[i] describe the same atom.
     The evaluation ID binds both labels to the input, state and native output.
     """
@@ -65,12 +70,14 @@ class Evaluation(_Record):
     evaluation_id: str
     structure_id: str
     atom_ids: tuple[str, ...]
-    source_rows: tuple[int, ...]
+    source_rows: tuple[int | None, ...]
     positions_angstrom: tuple[_Vector, ...]
     energy_hartree: float
     forces_ev_per_a: tuple[_Vector, ...] | None
     xyz_sha256: str
     output_sha256: str
+    # No extra JSON field in v1/v2 records. Their content identities must remain stable.
+    inventory: Inventory | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class _Manifest(_Record):
@@ -107,15 +114,21 @@ class Stage:
 
 
 def _state(
-    frames: dict[str, Frame], selected: tuple[Evaluation, ...], charge: int
+    frames: dict[str, Frame], selected: tuple[Evaluation, ...], charge: int, number: int
 ) -> PipelineState:
     """Project original atom metadata into evaluated order without mutating any seed."""
     structures = []
     for result in selected:
-        frame = frames[result.structure_id]
-        atoms = frame.as_atoms()[list(result.source_rows)]
-        if frame.formal_charges is not None and frame.charge != charge:
-            atoms.arrays["source_formal_charge"] = atoms.arrays.pop("formal_charge")
+        inventory = result.inventory
+        if inventory is None:
+            frame = frames[result.structure_id]
+            atoms = frame.as_atoms()[list(result.source_rows)]
+            if frame.formal_charges is not None and frame.charge != charge:
+                atoms.arrays["source_formal_charge"] = atoms.arrays.pop("formal_charge")
+        else:
+            atoms = inventory.as_atoms(
+                frames[inventory.root_id], result.source_rows, result.atom_ids
+            )
         atoms.positions[:] = result.positions_angstrom
         forces = result.forces_ev_per_a
         structures.append(
@@ -124,7 +137,8 @@ def _state(
                 atoms=atoms,
                 energy_hartree=result.energy_hartree,
                 forces_ev_per_a=None if forces is None else np.asarray(forces),
-                converged=True,
+                parent_id=inventory.parent_id if inventory else None,
+                converged=None if inventory and inventory.additions[-1].step == number else True,
                 terminated_normally=True,
             )
         )
@@ -146,7 +160,10 @@ class Run:
     def as_state(self) -> PipelineState:
         """Return fresh selected structures, with atom_id and other arrays in result order."""
         return _state(
-            {frame.structure_id: frame for frame in self.frames}, self.selected, self.charge
+            {frame.structure_id: frame for frame in self.frames},
+            self.selected,
+            self.charge,
+            len(self.steps),
         )
 
 
@@ -175,7 +192,7 @@ class _Receipt(_Record):
 class _History(_Record):
     """One verified prefix with at most one outstanding set of jobs."""
 
-    version: Literal["chemrefine.scientific/2"]
+    version: Literal["chemrefine.scientific/2", "chemrefine.scientific/3"]
     chemrefine_version: str
     frames: tuple[Frame, ...] = Field(min_length=1)
     plan: tuple[_Intent, ...]
@@ -293,18 +310,97 @@ def _retry_seed(
     return seed, rows, evidence
 
 
-def _verify_one(
+def _verify_assembly(
+    ctx: StepContext,
+    route: AssemblyRoute,
+    fragment: Fragment,
+    native: NativeAssembly,
+    seed: Structure,
+    cached: Iterator[Structure],
+    frame: Frame,
+    parent: Evaluation | None,
+    request_id: str,
+    xyz_digest: str,
+    output_digest: str,
+    scope: str,
+) -> tuple[Evaluation, ...]:
+    """Check every native child against the cache before applying any selection."""
+    count = len(native.frames)
+    child_ids = ids.allocate_child_ids([seed.id], [count])
+    parent_id = seed.id if count > 1 else seed.parent_id
+    prior = parent.inventory if parent else None
+    inherited = Placement(
+        parent.atom_ids if parent else frame.atom_ids,
+        parent.source_rows if parent else tuple(range(len(frame.atom_ids))),
+        prior
+        or Inventory(
+            root_id=frame.structure_id,
+            parent_id=seed.parent_id,
+            symbols=tuple(seed.atoms.get_chemical_symbols()),
+            additions=(),
+        ),
+    )
+    placements = place(
+        route=route,
+        fragment=fragment,
+        native=native,
+        step=ctx.step_cfg.step,
+        seed=seed,
+        root=frame,
+        inherited=inherited,
+        scope=scope,
+        parent_id=parent_id,
+    )
+    verified = []
+    for sid, value, placement in zip(child_ids, native.frames, placements, strict=True):
+        child = next(cached, None)
+        if (
+            child is None
+            or child.id != sid
+            or child.parent_id != parent_id
+            or child.resolved_from is not None
+            or child.terminated_normally is not True
+            or child.converged is not None
+            or child.forces_ev_per_a is not None
+            or child.energy_hartree != value.energy_hartree
+            or tuple(child.atoms.get_chemical_symbols()) != value.symbols
+            or not np.array_equal(child.atoms.positions, value.positions)
+        ):
+            raise ValueError(f"Cached assembly frame {sid} disagrees with its native evidence")
+        check_electrons(value.symbols, native.charge, native.multiplicity)
+        verified.append(
+            Evaluation(
+                evaluation_id=_digest(
+                    f"{request_id}:{sid}:{output_digest}:{native.sidecar_sha256}".encode()
+                ),
+                structure_id=sid,
+                atom_ids=placement.atom_ids,
+                source_rows=placement.source_rows,
+                positions_angstrom=tuple(map(tuple, value.positions.tolist())),
+                energy_hartree=value.energy_hartree,
+                forces_ev_per_a=None,
+                xyz_sha256=xyz_digest,
+                output_sha256=output_digest,
+                inventory=placement.inventory,
+            )
+        )
+    return tuple(verified)
+
+
+def _verify_job(
     ctx: StepContext,
     engine: StructureArtifacts,
     route: ScientificRoute,
     seed: Structure,
-    result: Structure,
+    cached: Iterator[Structure],
     proof: _Receipt,
     index: int,
     frame: Frame,
     parent: Evaluation | None,
-) -> Evaluation:
-    """Compose output-to-input rows with the previous stage's output-to-source rows."""
+    fragments: dict[int, Fragment],
+    scope: str,
+) -> tuple[Evaluation, ...]:
+    """Bind one job's full native result set to its exact input occurrence."""
     number = ctx.step_cfg.step
     xyz_path = ids.input_geometry_path(ctx.step_dir, number, seed.id)
     xyz = xyz_path.read_bytes()
@@ -319,14 +415,43 @@ def _verify_one(
     if _digest(rendered) != proof.rendered_sha256[index]:
         raise ValueError(f"Rendered job input changed for structure {seed.id}")
     native = out.read_bytes()
+    if route.assembly is not None:
+        series = route.assembly.read(rendered.decode(), native.decode(), out)
+        return _verify_assembly(
+            ctx,
+            route.assembly,
+            fragments[number],
+            series,
+            seed,
+            cached,
+            frame,
+            parent,
+            proof.request_id,
+            _digest(xyz),
+            _digest(native),
+            scope,
+        )
+    result = next(cached, None)
+    if (
+        result is None
+        or result.id != seed.id
+        or result.parent_id != seed.parent_id
+        or result.resolved_from is not None
+    ):
+        raise ValueError("Expected one successful cached evaluation per source frame")
     order = route.verify(ctx, rendered.decode(), native.decode(), seed, result)
-    if sorted(order) != list(range(len(frame.atom_ids))) or not np.array_equal(
+    if sorted(order) != list(range(len(seed.atoms))) or not np.array_equal(
         seed.atoms.numbers[list(order)], result.atoms.numbers
     ):
         raise ValueError(f"Incomplete atom correspondence for structure {seed.id}")
-    rows = tuple(submitted_rows[i] for i in order)
-    if parent is not None:
-        rows = tuple(parent.source_rows[i] for i in rows)
+    inputs = tuple(submitted_rows[i] for i in order)
+    labels = parent.atom_ids if parent else frame.atom_ids
+    rows = tuple(parent.source_rows[i] for i in inputs) if parent else inputs
+    inventory = parent.inventory if parent else None
+    if inventory:
+        inventory = inventory.model_copy(
+            update={"symbols": tuple(result.atoms.get_chemical_symbols())}
+        )
     forces = result.forces_ev_per_a
     if (
         result.energy_hartree is None
@@ -335,16 +460,21 @@ def _verify_one(
     ):
         raise ValueError(f"Missing energy or forces for structure {seed.id}")
     output_digest = _digest(native)
-    return Evaluation(
-        evaluation_id=_digest(f"{proof.request_id}:{seed.id}:{attempts}{output_digest}".encode()),
-        structure_id=seed.id,
-        atom_ids=tuple(frame.atom_ids[i] for i in rows),
-        source_rows=rows,
-        positions_angstrom=tuple(map(tuple, result.atoms.positions.tolist())),
-        energy_hartree=result.energy_hartree,
-        forces_ev_per_a=None if forces is None else tuple(map(tuple, forces.tolist())),
-        xyz_sha256=_digest(xyz),
-        output_sha256=output_digest,
+    return (
+        Evaluation(
+            evaluation_id=_digest(
+                f"{proof.request_id}:{seed.id}:{attempts}{output_digest}".encode()
+            ),
+            structure_id=seed.id,
+            atom_ids=tuple(labels[i] for i in inputs),
+            source_rows=rows,
+            positions_angstrom=tuple(map(tuple, result.atoms.positions.tolist())),
+            energy_hartree=result.energy_hartree,
+            forces_ev_per_a=None if forces is None else tuple(map(tuple, forces.tolist())),
+            xyz_sha256=_digest(xyz),
+            output_sha256=output_digest,
+            inventory=inventory,
+        ),
     )
 
 
@@ -388,22 +518,53 @@ class _Workflow:
             tuple(Structure(id=f.structure_id, atoms=f.as_atoms()) for f in self.frames)
         )
         self.initial = self.state
+        self.fragments: dict[int, Fragment] = {}
+        self.guest_symbols: tuple[str, ...] = ()
+        self.assembly_state: tuple[int, int] | None = None
         self.plan = tuple(self._intent(cfg) for cfg in config.steps)
         self.legacy = len(self.plan) == 1 and self.plan[0].kind == "engrad"
         if isinstance(saved, _Manifest) and not self.legacy:
             raise ValueError("Scientific settings changed. Use a fresh output directory.")
-        if isinstance(saved, _History) and self.plan != saved.plan:
+        if isinstance(saved, _History) and (
+            self.plan != saved.plan
+            or (saved.version == "chemrefine.scientific/3") != bool(self.fragments)
+        ):
             raise ValueError("Scientific workflow settings changed. Use a fresh output directory.")
 
     def _intent(self, cfg: StepConfig) -> _Intent:
         """Pin the template and settings against a constant seed before any step runs."""
         ctx, engine, route = _route(self.config, cfg, self.state)
+        if self.assembly_state:
+            charge, multiplicity = self.assembly_state
+            if (cfg.charge is None and charge != ctx.charge) or (
+                cfg.multiplicity is None and multiplicity != ctx.multiplicity
+            ):
+                raise ValueError(
+                    f"Step {cfg.step} must specify charge or multiplicity explicitly "
+                    f"after assembly produced charge {charge}, multiplicity {multiplicity}"
+                )
+            self.assembly_state = (ctx.charge, ctx.multiplicity)
         for frame in self.frames:
             if cfg.step == 1:
                 frame.require_isolated(charge=ctx.charge, multiplicity=ctx.multiplicity)
             else:
-                # A later step may evaluate a different charge or spin on the same nuclei.
-                check_electrons(frame.symbols, ctx.charge, ctx.multiplicity)
+                # Guests can change parity. Neutral singlet solvent copies cannot.
+                # Recheck the full, actual inventory at the step boundary.
+                check_electrons(frame.symbols + self.guest_symbols, ctx.charge, ctx.multiplicity)
+        if route.assembly:
+            fragment = prepare_fragment(route.assembly, ctx.charge, ctx.multiplicity)
+            self.fragments[cfg.step] = fragment
+            self.assembly_state = (fragment.charge, fragment.multiplicity)
+            if (
+                route.assembly.count > 1
+                and cfg.sample
+                and (cfg.sample.method == "boltzmann" or cfg.sample.window_kcalmol is not None)
+            ):
+                raise ValueError(
+                    "Solvent insertion stages cannot share a population or energy window"
+                )
+            if route.assembly.role == "guest" and fragment.template:
+                self.guest_symbols += fragment.template.symbols
         if cfg.step > len(self.proofs) and (
             cache.has_results(ctx.step_dir) or io.file_there(cache.manifest_path(ctx.step_dir))
         ):
@@ -446,7 +607,7 @@ class _Workflow:
             )
         else:
             history = _History(
-                version="chemrefine.scientific/2",
+                version="chemrefine.scientific/3" if self.fragments else "chemrefine.scientific/2",
                 chemrefine_version=self.version,
                 frames=self.frames,
                 plan=self.plan,
@@ -463,6 +624,19 @@ class _Workflow:
     ) -> tuple[StepContext, GeometryTracking | FixedGeometryForces, ScientificRoute, _Receipt]:
         """Bind the exact parent evaluations, ordered after filtering, to the next request."""
         ctx, engine, route = _route(self.config, cfg, state)
+        if self.fragments:
+            for seed in state.structures:
+                check_electrons(
+                    tuple(seed.atoms.get_chemical_symbols()), ctx.charge, ctx.multiplicity
+                )
+            if cfg.sample and (
+                cfg.sample.method == "boltzmann" or cfg.sample.window_kcalmol is not None
+            ):
+                compositions = {seed.atoms.get_chemical_formula() for seed in state.structures}
+                if len(compositions) > 1:
+                    raise ValueError(
+                        "Population and energy-window selection require equal inventories"
+                    )
         intent = self.plan[cfg.step - 1]
         reference = replace(ctx, prev_state=self.initial)
         if step.derive_step_key(reference, cfg, engine).fingerprint != intent.settings_id:
@@ -546,49 +720,52 @@ class _Workflow:
             stored is None
             or stored.fingerprint != proof.fingerprint
             or stored.parent_ids != tuple(s.id for s in self.state.structures)
-            or tuple(s.id for s in stored.results.structures) != stored.parent_ids
-            or any(
-                s.parent_id is not None or s.resolved_from is not None
-                for s in stored.results.structures
-            )
             or cache.load_failure_records(ctx.step_dir)
         ):
             raise ValueError("Expected one successful cached evaluation per source frame")
         previous = {r.structure_id: r for r in self.stages[-1].selected} if self.stages else {}
-        results = tuple(
-            _verify_one(
-                ctx,
-                engine,
-                route,
-                seed,
-                result,
-                proof,
-                i,
-                self.by_id[seed.id],
-                previous.get(seed.id),
+        cached = iter(stored.results.structures)
+        verified: list[Evaluation] = []
+        for i, seed in enumerate(self.state.structures):
+            parent = previous.get(seed.id)
+            root = parent.inventory.root_id if parent and parent.inventory else seed.id
+            verified.extend(
+                _verify_job(
+                    ctx,
+                    engine,
+                    route,
+                    seed,
+                    cached,
+                    proof,
+                    i,
+                    self.by_id[root],
+                    parent,
+                    self.fragments,
+                    self.source_id,
+                )
             )
-            for i, (seed, result) in enumerate(
-                zip(self.state.structures, stored.results.structures, strict=True)
-            )
-        )
+        if next(cached, None) is not None:
+            raise ValueError("Unmatched cached structure after the last native frame")
+        results = tuple(verified)
         if proof.evaluations is not None and proof.evaluations != results:
             raise ValueError("The scientific record and the verified evaluations disagree")
         by_id = {value.structure_id: value for value in results}
         survivors = filtering.apply(stored.results, cfg.sample)
         selected = tuple(by_id[s.id] for s in survivors.structures)
+        output = self.fragments.get(cfg.step, ctx)
         self.stages.append(
             Stage(
                 cfg.step,
                 cfg.name,
                 route.kind,
-                ctx.charge,
-                ctx.multiplicity,
+                output.charge,
+                output.multiplicity,
                 results,
                 selected,
                 cache_hit,
             )
         )
-        self.state = _state(self.by_id, selected, ctx.charge)
+        self.state = _state(self.by_id, selected, output.charge, cfg.step)
 
     def execute(self, *, read_only: bool) -> Run:
         """Replay completed steps without any writes, or resume through the locked executor."""
@@ -628,7 +805,7 @@ def load(config: Config) -> Run:
 
 
 def run(config: Config) -> Run:
-    """Run or resume a sequence of verified, fixed-inventory molecular steps.
+    """Run or resume a sequence of verified molecular steps.
 
     Every step validates the native geometry and atom correspondence before the next
     step is admitted. A completed run is rechecked without submitting work.

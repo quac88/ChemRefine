@@ -1,10 +1,9 @@
 # Verified energy and forces
 
-Use `chemrefine.scientific` to keep each atom's identity attached to its coordinates
-and any forces as a molecule relaxes. This opt-in Python API supports **native
-ORCA geometry optimizations, analytic gradients and single points**, alone or
-in sequence. The regular Python pipeline and CLI keep their existing behavior,
-file formats and cache rules.
+Use `chemrefine.scientific` to follow atom IDs through ORCA geometry optimizations,
+analytic gradients, single points, host–guest docking and explicit solvation.
+The opt-in Python API gives every inserted atom a new identity. The regular
+Python pipeline and CLI keep their existing behavior, file formats and cache rules.
 
 ## Try a water calculation
 
@@ -76,6 +75,7 @@ for value in saved.selected:
 
 The energy is in hartree. Each force is a Cartesian vector in eV/Å. For output
 row `i`, `source_rows[i]` gives the zero-based row in the imported frame.
+An atom added later has `None` in that column and a distinct entry in `atom_ids`.
 The rows of `atom_ids`, `positions_angstrom` and `forces_ev_per_a` always follow
 the **evaluated** order. The original coordinates and their original row order
 remain in `saved.frames`.
@@ -133,8 +133,9 @@ print(forces_by_id["H-left"])
 assert scientific.load(config).steps == run.steps
 ```
 
-Each stage reports its number, name, kind (`opt`, `engrad` or `sp`), effective
-charge and multiplicity, cache status, all evaluations and selected evaluations.
+Each stage reports its number, name, kind (`opt`, `engrad`, `sp`, `docker` or
+`solvator`), resulting charge and multiplicity, cache status, all evaluations
+and selected evaluations.
 The step number is one-based. Python tuple indices and atom row indices start
 at zero. A single optimization uses the same API with just the first step.
 
@@ -153,8 +154,8 @@ no forces. Pair the force array with the energy from `labels` for training.
    distance at **both** ends, allowing for rounding. Each match must be unique
    and preserve the element. These conservative limits apply per frame.
 3. ChemRefine composes these row maps across cycles, verified retries and
-   subsequent jobs. `source_rows` always points back to the **original imported
-   frame**. Results stay in the engine's output order. When a filter changes the
+   subsequent jobs. For retained source atoms, `source_rows` points back to the
+   **original imported frame**. Results stay in the engine's output order. When a filter changes the
    order of structures, each survivor keeps its own identity and provenance.
 
 For example, if one step returns rows `[1, 2, 0]` and the next applies that
@@ -166,8 +167,130 @@ formal charges and fragment origin describe the imported atoms.
 The continuity check assumes bounded motion. It cannot detect a hidden exchange
 between observations that looks exactly like a permutation. It does not fit
 rotated frames. Missing cycles, large jumps, collisions, ambiguous assignments
-or inventory changes prevent verification and stop downstream work. Native files
+or undeclared inventory changes prevent verification and stop downstream work. Native files
 remain available for inspection.
+
+## Dock a guest and add explicit solvent
+
+This example uses the same water host, ORCA 6.1.1 and a working xTB installation.
+Use a fresh directory with the `water.xyz` and `templates/cpu.slurm.header` from
+the first example. Create `templates/cl.xyz` with one chloride guest.
+
+```text
+1
+chloride
+Cl 0 0 0
+```
+
+Create `templates/step1.inp` for independent docking. The quoted guest path is
+relative to the template. Keeping the host fixed helps preserve correspondence.
+
+```text
+! XTB
+%DOCKER
+  GUEST "cl.xyz"
+  GuestCharge -1
+  DOCKLEVEL QUICK
+  FIXHOST TRUE
+END
+```
+
+Create `templates/step2.inp` for one explicit water per selected pose.
+
+```text
+! XTB ALPB(WATER)
+%solvator nsolv 1 end
+```
+
+Save this as `assembly.yaml` and replace the executable path. The input charge
+describes the host. The guest changes the complex charge to −1, which the
+solvation step must specify explicitly when the workflow default is zero.
+
+```yaml
+input: ./water.xyz
+template_dir: ./templates
+output_dir: ./assembled
+dispatch: local
+max_cores: 1
+executables: {orca: /path/to/orca}
+charge: 0
+multiplicity: 1
+steps:
+  - step: 1
+    name: dock
+    engine: orca
+    sample: {method: min, count: 2}
+  - step: 2
+    name: solvate
+    engine: orca
+    charge: -1
+```
+
+```python
+from chemrefine import scientific
+from chemrefine.config import load_config
+
+config = load_config("assembly.yaml")
+run = scientific.run(config)
+dock, solvate = run.steps
+host_ids = set(run.frames[0].atom_ids)
+for cluster in solvate.selected:
+    assert host_ids <= set(cluster.atom_ids)
+    assert len(set(cluster.atom_ids)) == 7
+    for addition in cluster.inventory.additions:
+        print(addition.role, addition.input_id, addition.ordinal, addition.atom_ids)
+
+assert scientific.load(config).steps == run.steps
+```
+
+Each pose inherits the three host IDs. Its chloride has a fresh ID even if the
+same guest template appears in every pose. Each inserted water receives three
+more IDs. A single output can retain its input structure ID even as the atom
+count grows. Use the atom IDs and `inventory.additions` to identify the changes.
+The ASE representation returned by `as_state()` includes both `atom_id` and
+`origin_group` arrays. You can follow the cluster with a verified energy,
+force or optimization step at the appropriate charge and spin.
+
+### What is verified
+
+- Each guest pose is independent. The verifier joins the native pose number
+  to the logged energy and checks every coordinate frame, including poses
+  that the energy filter later removes. It verifies the guest file contents,
+  composition and combined electronic state. Template atom labels are retained
+  as source evidence. They do not become copy IDs.
+- Within one solvation job, successive `NSOLV` frames are cumulative. For
+  example, `nsolv 2` above produces seven- and ten-atom stages for each pose.
+  The later stage retains the first water's IDs. The solute must match its
+  submitted coordinates at six-decimal precision. New atoms can occur anywhere
+  in the returned row order.
+- The verifier checks a mobile host or earlier solvent sites in the submitted
+  axes. A retained site must have a unique match within 0.50 Å and less than
+  half the closest same-element separation at both ends. For previously placed
+  waters it follows the oxygen and requires a unique assignment of the two
+  O–H directions, each turning less than 60°. A solvent hydrogen must have
+  a single oxygen partner within 1.2 Å. These are conservative checks for
+  this profile, not general definitions of a bond.
+  A hidden exchange that produces indistinguishable endpoints cannot be proved
+  from snapshots. Ambiguous assignments stop the next job.
+- `Addition.input_id` names the job's input structure. `ordinal` is the native
+  pose number or solvent iteration, independent of sorting. `instance_id` groups
+  the atoms of one copy. Its evidence includes the original ensemble digest.
+  A successful assembly does not imply a separately converged frequency or
+  gradient evaluation. Forces remain absent until explicitly computed.
+
+Use the independent single-guest [ORCA DOCKER](https://www.faccts.de/docs/orca/6.1/manual/contents/structurereactivity/docker.html)
+profile or docking-mode [SOLVATOR](https://www.faccts.de/docs/orca/6.1/manual/contents/structurereactivity/solvator.html)
+with a positive integer `NSOLV`. A quoted `SOLVENTFILE` can provide one neutral
+singlet solvent geometry. External files must start each atom row with element
+and Cartesian XYZ columns. Unsupported cases include repeated guests in a
+single request, stochastic placement scores, missing insertion records, ambiguous
+spin coupling and legacy ensemble formats without the required native evidence.
+
+Clusters with different solvent counts have different compositions. Their
+absolute energies alone cannot establish a population or solvation free energy.
+Population and energy-window selection require comparable inventories.
+For larger clusters, successive single-water steps keep the earlier cluster
+fixed and avoid relying on unobserved motion between insertions.
 
 ## Import rules
 
@@ -199,7 +322,9 @@ Use a fresh output directory on first opt-in. The versioned
 `outputs/scientific.json` records source identities and expected input digests
 before the job writes its coordinate file. A lone EnGrad retains the original
 version 1 record. Version 2 stores the imported frames once, the planned steps,
-and the parent evaluations and results at each boundary. The recorded ChemRefine
+and the parent evaluations and results at each boundary. Version 3 adds
+fragment occurrences and native ensemble evidence for assembly workflows.
+The recorded ChemRefine
 version identifies the original import. Status changes from `prepared` to
 `verified` after all results pass the checks. The ordinary files still exist.
 A plain XYZ export alone does not carry these bindings.
@@ -212,8 +337,9 @@ contribute its last evaluated geometry to a successful retry. The verifier
 checks the archived input, output and row correspondence before accepting
 that handoff. An incomplete or failed attempt cannot supply final force labels.
 
-- `scientific.load(config)` is read-only. Keep the original inputs, templates,
-  native job files, cache and companion record together. After moving a
+- `scientific.load(config)` is read-only. Keep original inputs, templates,
+  guest or solvent files, native outputs including ensemble files, the cache
+  and companion record together. After moving a
   completed project, load the configuration from the new location.
 - `scientific.run(config)` verifies a completed run before reuse. It can resume
   an interrupted preparation at the same location if the inputs still match.
@@ -226,7 +352,7 @@ that handoff. An incomplete or failed attempt cannot supply final force labels.
   identity. Existing projects remain readable through the
   [ordinary result and cache APIs](cache.md).
 - Keep the default `on_failure: stop`. Use one supported calculation per template.
-  Frequency jobs, transition-state searches, xTB, external optimizers, normal-mode
+  Frequency jobs, transition-state searches, standalone xTB, external optimizers, normal-mode
   sampling and thermal ranking are outside the current verification profile.
   Other workflows do not automatically inherit these IDs.
 
@@ -245,3 +371,7 @@ that handoff. An incomplete or failed attempt cannot supply final force labels.
 ::: chemrefine.scientific.workflow.Stage
 
 ::: chemrefine.scientific.workflow.Evaluation
+
+::: chemrefine.scientific.assembly.Inventory
+
+::: chemrefine.scientific.assembly.Addition

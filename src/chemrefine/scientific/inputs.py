@@ -90,6 +90,8 @@ class Frame(BaseModel):
                 raise ValueError("expected one entry per atom in every supplied column")
         if len(set(self.atom_ids)) != n or any(not a.strip() for a in self.atom_ids):
             raise ValueError("atom IDs must be nonblank and unique within a frame")
+        if any("\x00" in label for label in (*self.atom_ids, *(self.origin_groups or ()))):
+            raise ValueError("atom IDs and origin groups cannot contain NUL characters")
         if self.formal_charges is not None and sum(self.formal_charges) != self.charge:
             raise ValueError("formal charges must sum to the reported charge")
         if self.charge is not None and self.multiplicity is not None and not any(self.pbc):

@@ -190,6 +190,138 @@ def _keywords(decommented: str) -> set[str]:
     }
 
 
+@dataclass(frozen=True)
+class AssemblySettings:
+    """One opt-in assembly request, before resolving any auxiliary files.
+
+    The path retains the template's spelling. For docking, charge and multiplicity
+    describe the guest alone and remain absent when the template supplies neither.
+    The count refers to guest or solvent copies, independent of the number of poses.
+    The optional solvent is the lowercased ALPB name, even with a custom solvent file.
+    """
+
+    kind: str
+    file: str | None
+    charge: int | None
+    multiplicity: int | None
+    count: int
+    solvent: str | None = None
+
+
+# The ordinary inspector infers a parser even for mixed requests. Identity tracking
+# accepts only blocks whose effects on the inventory and energy are understood.
+_POSITIVE = r"[1-9][0-9]*"
+_FILE = r'"[^"\n\x00]+"'
+_TUNING = {"docklevel": "quick|normal|complete", "fixhost": "true|false", "nopt": _POSITIVE}
+_ASSEMBLY_BLOCKS = {
+    "%docker": {
+        **_TUNING,
+        "guest": _FILE,
+        "guestcharge": r"[+-]?[0-9]+",
+        "guestmult": _POSITIVE,
+        "nrepeatguest": "1",
+        "cumulative": "false",
+    },
+    "%solvator": {
+        "nsolv": _POSITIVE,
+        "solventfile": _FILE,
+        "clustermode": "docking",
+        "fixsolute": "true",
+    },
+    "%pal": {"nprocs": _POSITIVE},
+    "%output": {"jsonpropfile": "true|false"},
+}
+_ASSEMBLY_KEYWORDS = {
+    "method": r"xtb2?|gfn2-xtb",
+    "solvent": r"alpb\([a-z0-9][a-z0-9_-]*\)",
+    "parallel": rf"pal{_POSITIVE}",
+    "operation": "docker|solvator",
+}
+
+
+def _assembly_fields(text: str) -> tuple[dict[str, str], dict[str, dict[str, str]]]:
+    """Consume the entire flat request, keeping quoted paths and detecting duplicates."""
+    keywords: dict[str, str] = {}
+    blocks: dict[str, dict[str, str]] = {}
+    tokens = iter(re.findall(r'(?m)^[ \t]*![^\n]*|"[^"\n]*"(?=\s|$)|\S+', text))
+    for token in tokens:
+        name = token.strip().lower()
+        if name.startswith("!"):
+            for word in name[1:].split():
+                key = next(
+                    (k for k, p in _ASSEMBLY_KEYWORDS.items() if re.fullmatch(p, word)), None
+                )
+                if key is None or key in keywords:
+                    raise ValueError(f"Unsupported or duplicate ORCA assembly keyword {word}")
+                keywords[key] = word
+            continue
+        if name in blocks:
+            raise ValueError(f"Repeated ORCA assembly block {name}")
+        block: dict[str, str] = {}
+        blocks[name] = block
+        if name == "%maxcore":
+            if not re.fullmatch(_POSITIVE, next(tokens, "")):
+                raise ValueError("Expected a positive ORCA %maxcore value")
+            continue
+        if name not in _ASSEMBLY_BLOCKS:
+            raise ValueError(f"Unsupported ORCA assembly directive {name}")
+        while (key := next(tokens, "").lower()) != "end":
+            if key not in _ASSEMBLY_BLOCKS[name] or key in block:
+                raise ValueError(f"Unknown, repeated or incomplete ORCA {name} setting {key!r}")
+            value = next(tokens, "")
+            if not re.fullmatch(_ASSEMBLY_BLOCKS[name][key], value, re.IGNORECASE):
+                raise ValueError(f"Unsupported ORCA {name} value for {key}: {value!r}")
+            block[key] = value
+        if not block:
+            raise ValueError(f"Empty ORCA assembly block {name}")
+    return keywords, blocks
+
+
+def assembly_settings(template_text: str) -> AssemblySettings | None:
+    """Validate one independent DOCKER guest or one docking-mode SOLVATOR species.
+
+    A non-assembly template falls through to the existing scientific classifier.
+    A custom solvent file may coexist with ALPB, which then describes the continuum.
+    """
+    text = _strip_orca_comments(template_text)
+    directives = re.sub(r'"[^"\n]*"', '""', text)
+    if not (
+        _DOCKER_BLOCK_RE.search(directives)
+        or _SOLVATOR_BLOCK_RE.search(directives)
+        or _keywords(directives).intersection({"docker", "solvator"})
+    ):
+        return None
+    keywords, blocks = _assembly_fields(text)
+    kind = "solvator" if "%solvator" in blocks else "docker"
+    if "method" not in keywords or keywords.get("operation", kind) != kind:
+        raise ValueError("Expected a single ORCA xTB DOCKER or SOLVATOR request")
+    if "parallel" in keywords and "%pal" in blocks:
+        raise ValueError("Repeated ORCA assembly parallelism declaration")
+    solvent = keywords["solvent"][5:-1] if "solvent" in keywords else None
+    dock = blocks.get("%docker", {})
+    if kind == "docker":
+        guest = dock.get("guest", "")[1:-1]
+        if not guest.strip():
+            raise ValueError("DOCKER requires one quoted GUEST file")
+        return AssemblySettings(
+            kind,
+            guest,
+            int(dock["guestcharge"]) if "guestcharge" in dock else None,
+            int(dock["guestmult"]) if "guestmult" in dock else None,
+            1,
+            solvent,
+        )
+    if dock.keys() - _TUNING.keys() or dock.get("fixhost", "true").lower() != "true":
+        raise ValueError("SOLVATOR permits DOCKER tuning only, with a fixed solute")
+    solvate = blocks["%solvator"]
+    if "nsolv" not in solvate:
+        raise ValueError("SOLVATOR requires an explicit positive NSOLV count")
+    file = solvate["solventfile"][1:-1] if "solventfile" in solvate else None
+    if (file is None and solvent is None) or (file is not None and not file.strip()):
+        raise ValueError("SOLVATOR requires ALPB(solvent) or a quoted SOLVENTFILE")
+    return AssemblySettings(kind, file, None, None, int(solvate["nsolv"]), solvent)
+
+
 def is_single_gradient(template_text: str) -> bool:
     """Recognize a plain analytic EnGrad request with one generated geometry."""
     info = inspect_template(template_text)
