@@ -19,12 +19,15 @@ from chemrefine.step import StepMode
 
 
 def test_native_contract():
-    assert native.CONTRACT_VERSION == 3
+    assert native.CONTRACT_VERSION == 4
     assert all(
         inspect.isbuiltin(f)
         for f in (
             native.plan_v1,
             native.commit_v3,
+            native.jobs_v4,
+            native.batch_retries_v4,
+            native.parent_order_v4,
             native.mode_rules_v1,
             native.report_scope_v1,
             native.after_step_v1,

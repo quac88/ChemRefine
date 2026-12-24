@@ -4,6 +4,7 @@
 
 pub mod cache;
 pub mod commit;
+pub mod jobs;
 mod plan;
 pub mod provenance;
 pub mod retry;

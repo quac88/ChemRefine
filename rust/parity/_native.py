@@ -4,12 +4,16 @@ from inspect import isbuiltin
 from itertools import chain
 from types import ModuleType
 from typing import assert_never
+from weakref import WeakKeyDictionary
 
 from chemrefine import _decisions as d
-from chemrefine import _native, _workflow, cache
+from chemrefine import _workflow, cache
 from chemrefine.config import Config, StepConfig
 from chemrefine.errors import ChemRefineError
 from chemrefine.step import RunPlan, StepMode, step_dir_for
+
+# A partial upgrade can leave an old adapter next to a new binary and loader.
+CONTRACT_VERSION = 4
 
 
 def _step(number: int) -> int:
@@ -17,6 +21,30 @@ def _step(number: int) -> int:
     if type(number) is not int or number < 1:
         raise ValueError("invalid step number from planner")
     return number
+
+
+def _identity(value: str) -> bytes:
+    """Preserve even legacy IDs containing unpaired surrogates, without interpreting names."""
+    return value.encode("utf-8", "surrogatepass")
+
+
+def _indices(value):
+    """A bool compares equal to a frame index in a nested Python list."""
+    if type(value) is not list or any(type(i) is not int or i < 0 for i in value):
+        raise ValueError("invalid planner indices")
+    return value
+
+
+def _emission(rows):
+    """Check nested types before the executor compares the full decision by value."""
+    if type(rows) is not list:
+        raise ValueError("invalid job ledger")
+    for row in rows:
+        if row is not None:
+            if type(row) is not tuple or len(row) != 2 or type(row[1]) is not bool:
+                raise ValueError("invalid job verdict")
+            _indices(row[0])
+    return rows
 
 
 def _stored(value: object) -> str:
@@ -52,10 +80,8 @@ class NativePlanner:
 
     def __init__(self, native: ModuleType) -> None:
         self.binding = native
-        if (
-            type(native.CONTRACT_VERSION) is not int
-            or native.CONTRACT_VERSION != _native.CONTRACT_VERSION
-        ):
+        self._ledgers = WeakKeyDictionary()
+        if type(native.CONTRACT_VERSION) is not int or native.CONTRACT_VERSION != CONTRACT_VERSION:
             raise ValueError("unsupported planner contract")
         self.rules: dict[StepMode, tuple[bool, bool, bool]] = {}
         for mode in StepMode:
@@ -67,6 +93,17 @@ class NativePlanner:
 
     def _record(self, event: str, value: object) -> None:
         """Only the comparison harness collects traces."""
+
+    def _ledger(self, scope: d.JobScope):
+        """Keep one native ledger per live scope without retaining completed batches."""
+        if scope not in self._ledgers:
+            ledger = self.binding.jobs_v4(
+                [_identity(sid) for sid in scope.manifest], scope.writable
+            )
+            # Other callbacks may have accepted a report while we encoded
+            # the manifest. Keep the first ledger installed for this scope.
+            return self._ledgers.setdefault(scope, ledger)
+        return self._ledgers[scope]
 
     def prepare(
         self, steps: tuple[int, ...], action: str, target: int | None
@@ -128,6 +165,53 @@ class NativePlanner:
             case d.Retention():
                 self._record("decision", "policy")
                 return self.binding.policy_v2(fact.policy, fact.has_best, fact.has_input)
+            case d.JobWrite():
+                self._record("decision", "job-write")
+                return self._ledger(fact.scope).may_write(fact.has_frames)
+            case d.JobReport():
+                self._record("decision", "job-report")
+                return self._ledger(fact.scope).report(
+                    _identity(fact.origin), fact.flags, fact.failed
+                )
+            case d.JobEmit():
+                self._record("decision", "job-emit")
+                return _emission(self._ledger(fact.scope).emit())
+            case d.JobAction():
+                jobs = self._ledger(fact.scope)
+                origin = _identity(fact.origin)
+                match fact.action:
+                    case "restart":
+                        self._record("decision", "job-restart")
+                        return jobs.restart(origin)
+                    case "spent":
+                        self._record("decision", "retry-spent")
+                        return jobs.spent(origin)
+                    case "claim":
+                        self._record("decision", "retry-claim")
+                        return jobs.claim(origin)
+                    case "register-round":
+                        self._record("decision", "register-round")
+                        return jobs.register_round(origin)
+                    case _:
+                        assert_never(fact.action)
+            case d.ChildEligible():
+                self._record("decision", "child-round")
+                return self._ledger(fact.scope).eligible(_identity(fact.parent), fact.successful)
+            case d.BatchRetry():
+                self._record("decision", "batch-retry")
+                return _indices(self.binding.batch_retries_v4(fact.flags))
+            case d.ParentOrder():
+                self._record("decision", "parent-order")
+                parents = [_identity(sid) for sid in fact.parents]
+                frames = [
+                    (
+                        _identity(sid),
+                        None if parent is None else _identity(parent),
+                        "" if number < 0 else str(number),
+                    )
+                    for sid, parent, number in fact.frames
+                ]
+                return _indices(self.binding.parent_order_v4(parents, frames))
             case d.Commit():
                 self._record("decision", "commit")
                 return self.binding.commit_v3(fact.failures, fact.merged, fact.completed)
@@ -182,6 +266,9 @@ _REQUIRED = (
     "retry_v2",
     "policy_v2",
     "commit_v3",
+    "jobs_v4",
+    "batch_retries_v4",
+    "parent_order_v4",
 )
 
 
@@ -219,4 +306,19 @@ def attach(binding: ModuleType) -> NativePlanner:
     """Reject an incomplete binding before constructing a run-scoped planner."""
     if not all(isbuiltin(getattr(binding, name)) for name in _REQUIRED):
         raise ValueError("incomplete planner binding")
+    probe = binding.jobs_v4([], False)
+    methods = (
+        "restart",
+        "may_write",
+        "report",
+        "emit",
+        "spent",
+        "claim",
+        "eligible",
+        "register_round",
+    )
+    if not all(isbuiltin(getattr(probe, name)) for name in methods):
+        raise ValueError("incomplete job ledger")
+    if probe.emit() != [] or probe.may_write(True) is not False:
+        raise ValueError("invalid read-only job ledger")
     return _InstalledPlanner(binding)

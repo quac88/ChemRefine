@@ -13,7 +13,7 @@ from chemrefine import __version__
 if TYPE_CHECKING:
     from chemrefine._workflow import Planner
 
-CONTRACT_VERSION = 3
+CONTRACT_VERSION = 4
 
 
 def load() -> Planner | None:
@@ -38,6 +38,11 @@ def load() -> Planner | None:
         ):
             return None
         adapter = import_module("chemrefine._rust")
+        if (
+            type(adapter.CONTRACT_VERSION) is not int
+            or adapter.CONTRACT_VERSION != CONTRACT_VERSION
+        ):
+            return None
         return cast("Planner", adapter.attach(binding))
     except (ImportError, OSError, AttributeError, TypeError, ValueError, RuntimeError):
         # A missing or incompatible wheel component is safe to decline here.

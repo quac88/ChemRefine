@@ -23,7 +23,7 @@ compiler or first-run download is needed. The public release process stays separ
 
 ## Cache and recovery decisions
 
-Contract 3 adds commit sequencing to the planning and recovery decisions.
+Contract 4 adds scoped job accounting to the planning, recovery and commit decisions.
 
 | Input | Decision | Verification |
 | --- | --- | --- |
@@ -31,6 +31,7 @@ Contract 3 adds commit sequencing to the planning and recovery decisions.
 | [Result provenance](chemrefine-core/src/provenance.rs) | Compare row keys by parent ID, distinguish changed displacement searches from changed selection criteria, and check a whole product against the stamp and completion evidence. | [Row and NMS recovery](parity/recovery_cases.py) and [whole-product cases](parity/artifact_cases.py) |
 | [Failures and retries](chemrefine-core/src/retry.rs) | Decide whether to resubmit, retry from a geometry, or keep a failure. Choose the source of a backfill without importing energies from a previous step. | [Retry cases](parity/retry_cases.py), including mixed fan-out under both schedulers |
 | [Cache commit](chemrefine-core/src/commit.rs) | Check which write may happen next and whether the failure ledger can be cleared, replaced or left alone. | [Ordering](parity/commit_cases.py), [write failures](parity/commit_faults.py) and [driver exits](parity/commit_crashes.py) |
+| [Job accounting](chemrefine-core/src/jobs.rs) | Claim retries per origin, account for child rounds, and select successful frames in stable order. | [Ledger checks](parity/job_cases.py), [queue comparisons](parity/job_queue_cases.py) and [result comparisons](parity/job_result_cases.py) |
 
 The [Python guard](../src/chemrefine/_decisions.py) checks each native
 answer against the same observations the reference uses. A disagreement stops the run
@@ -38,7 +39,7 @@ before the corresponding action. A binding conversion error inside cache decodin
 must never become an ordinary miss. The fallback follows the Python answer alone.
 
 The pure crate has no external dependencies and forbids unsafe code. Python retains
-the cache format, file reads, digest computation, retry claims, geometry objects and
+the cache format, file reads, digest computation, reference decisions, geometry objects and
 all writes. The existing finalizer records failures before saving the cache and removes
 repaired rows only after a successful save. The tests interrupt recovery before and
 after stamping, between the two cache files and around ledger cleanup. They also check
@@ -65,6 +66,29 @@ check detects arrays from a different save. A new driver can use either planner.
 These checks cover interrupted drivers and refused writes. They do not make
 separate filesystem operations a single atomic transaction or guarantee
 durability across a machine power failure.
+
+### Which job owns a result
+
+Each batch gets a separate in-memory ledger. A root job with ID `5` can submit
+the failed frame `5-3` for a retry. The original job owns the retry allowance,
+and its successful frames stay in place. A full resubmission first removes all
+the earlier frames for that job. Each child round has its own allowance even
+when different parents use identical child IDs. The executor keeps the actual
+structures and performs all parsing, archiving, submission and file writes.
+
+The [adapter](parity/_native.py) keeps a native ledger only while its Python
+scope is live. A completion delivered on a worker thread uses the submitting
+queue's selection. Read-only parsing cannot write result records. A writable
+report is counted only after its required result files have been written.
+An empty report and a missing report remain distinct.
+
+For example, if jobs finish in reverse order, a batch still emits its successful
+frames and latest failures in manifest order. When preparing the cache, both
+planners independently order results by incoming parent, then by numeric frame
+number, preserving ties. Python normalizes decimal suffixes before crossing the
+binding so long frame numbers and Unicode digits retain their ordering.
+No job accounting state is stored in a workflow directory. Recovery uses the
+same manifests, outputs and failure records as before.
 
 ## Recorded workflows
 
@@ -123,6 +147,7 @@ python -m pytest -q rust/parity/compare_planner.py rust/parity/recorded_workflow
   rust/parity/scoped_replay.py rust/parity/cache_cases.py rust/parity/recovery_cases.py \
   rust/parity/artifact_cases.py rust/parity/retry_cases.py \
   rust/parity/commit_cases.py rust/parity/commit_faults.py rust/parity/commit_crashes.py \
+  rust/parity/job_cases.py rust/parity/job_queue_cases.py rust/parity/job_result_cases.py \
   rust/packaging/test_release_artifacts.py
 ```
 

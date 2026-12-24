@@ -11,6 +11,7 @@ from __future__ import annotations
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
+from dataclasses import dataclass
 from typing import Literal, NamedTuple, TypeAlias, TypeVar
 
 from chemrefine.config import FailurePolicy
@@ -103,6 +104,65 @@ class Retention(NamedTuple):
     has_input: bool
 
 
+@dataclass(frozen=True, eq=False)
+class JobScope:
+    """Identity of one ledger. Equal manifests in different rounds remain independent."""
+
+    manifest: tuple[str, ...]
+    writable: bool
+
+
+class JobWrite(NamedTuple):
+    """Permission to write the records of one parsed job."""
+
+    scope: JobScope
+    has_frames: bool
+
+
+class JobReport(NamedTuple):
+    """An accepted parse, with the two explicit failure flags of each frame."""
+
+    scope: JobScope
+    origin: str
+    flags: tuple[tuple[bool, bool], ...]
+    failed: bool
+
+
+class JobEmit(NamedTuple):
+    """A projection of accumulated frames and current failures in manifest order."""
+
+    scope: JobScope
+
+
+class JobAction(NamedTuple):
+    """An operation on one origin in its own job scope."""
+
+    scope: JobScope
+    action: Literal["restart", "spent", "claim", "register-round"]
+    origin: str
+
+
+class ChildEligible(NamedTuple):
+    """Whether a successful root frame can be offered to the child round."""
+
+    scope: JobScope
+    parent: str
+    successful: bool
+
+
+class BatchRetry(NamedTuple):
+    """Convergence failure and restart-geometry flags in the original batch order."""
+
+    flags: tuple[tuple[bool, bool], ...]
+
+
+class ParentOrder(NamedTuple):
+    """Incoming parent IDs and (result ID, parent ID, decimal frame) for cache storage."""
+
+    parents: tuple[str, ...]
+    frames: tuple[tuple[str, str | None, int], ...]
+
+
 class Commit(NamedTuple):
     """Counts and successfully completed operations for one step, never stored on disk."""
 
@@ -121,11 +181,23 @@ Observation: TypeAlias = (
     | Product
     | Retry
     | Retention
+    | JobWrite
+    | JobReport
+    | JobEmit
+    | JobAction
+    | ChildEligible
+    | BatchRetry
+    | ParentOrder
     | Commit
 )
 Recovery: TypeAlias = Callable[[Observation], object]
 _current: ContextVar[Recovery | None] = ContextVar("recovery_decisions", default=None)
 _T = TypeVar("_T")
+
+
+def current() -> Recovery | None:
+    """Capture the selected decisions for completions delivered on another thread."""
+    return _current.get()
 
 
 @contextmanager

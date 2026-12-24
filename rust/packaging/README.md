@@ -28,10 +28,10 @@ regenerates the wheel tags and RECORD.
 The supported test matrix is Linux x86-64, CPython 3.11–3.14. A resolver without a
 compatible platform wheel still has the universal wheel.
 
-The dispatcher checks the lock and outstanding jobs first. The bundled
-[adapter](../parity/_native.py) checks the interface version, entry points
-and mode permissions before the first
-discard. Missing, unloadable or incompatible bindings select Python. That selection
+The dispatcher checks the lock and outstanding jobs first. The executor,
+[adapter](../parity/_native.py) and extension must agree on contract 4. A
+read-only probe checks the job ledger interface and permissions before the
+first discard. Missing, unloadable or incompatible components select Python. That selection
 lasts for the entire action, including nested calls. Direct calls with an independent
 Python plan keep Python behavior.
 

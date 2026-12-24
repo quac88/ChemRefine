@@ -439,12 +439,20 @@ def retry_unconverged(
     bests: list[Structure] = []
     retried_sids: list[str] = []
     remaining: list[Failure] = []
-    for f in failures:
+    positions: list[int] = []
+    for i, f in enumerate(failures):
         if (best := _retry_geometry(f)) is not None:
+            positions.append(i)
             bests.append(best)
             retried_sids.append(f.sid)
         else:
             remaining.append(f)
+    # Compare positions before archiving anything. A retry can use a child ID
+    # and the same ID can occur in separate jobs.
+    batch = _decisions.BatchRetry(
+        tuple((f.kind is FailureKind.NOT_CONVERGED, f.best is not None) for f in failures)
+    )
+    _decisions.choose(batch, positions)
     if not bests:
         return list(successes), remaining
     logger.info(
@@ -513,9 +521,8 @@ class _ResultLedger:
         half-documented on disk, which no caller could want. :meth:`read_only` is the one
         case that does not own it.
         """
-        self._order = [sid for _inp, _out, sid in manifest.files]
+        self.scope = _decisions.JobScope(tuple(sid for _inp, _out, sid in manifest.files), records)
         self._by_sid: dict[str, tuple[list[Structure], Failure | None]] = {}
-        self._records = records
 
     @classmethod
     def read_only(cls, manifest: StepInputs) -> _ResultLedger:
@@ -534,6 +541,8 @@ class _ResultLedger:
         job, so every frame it produced is superseded. Without this, a resubmitted fan-out
         would emit both attempts' children — two structures wearing the same id.
         """
+        action = _decisions.JobAction(self.scope, "restart", origin_sid)
+        _decisions.choose(action, origin_sid in self._by_sid)
         self._by_sid.pop(origin_sid, None)
 
     def absorb(
@@ -556,10 +565,20 @@ class _ResultLedger:
         :meth:`_JobScope.ctx_for` explains when and why.
         """
         structures, failure = _parse_job(engine, job, ctx)
-        if self._records and structures:
+        write = _decisions.JobWrite(self.scope, bool(structures))
+        if _decisions.choose(write, self.scope.writable and bool(structures)):
             # Written for failures too: an unconverged result is still a parsed one.
             cache.save_result_records(structures, job[1].parent, ctx.step_cfg.step)
         kept, _previous = self._by_sid.get(origin_sid, ([], None))
+        # Record only after the result files succeeded. A failed write must
+        # leave both ledgers at their previous append position.
+        report = _decisions.JobReport(
+            self.scope,
+            origin_sid,
+            tuple((s.terminated_normally is False, s.converged is False) for s in structures),
+            failure is not None,
+        )
+        _decisions.choose(report, len(kept))
         self._by_sid[origin_sid] = ([*kept, *structures], failure)
         return structures, failure
 
@@ -581,15 +600,25 @@ class _ResultLedger:
         """
         successes: list[Structure] = []
         failures: list[Failure] = []
-        for sid in self._order:
-            if sid not in self._by_sid:
+        expected: list[tuple[list[int], bool] | None] = []
+        for sid in self.scope.manifest:
+            if sid in self._by_sid:
+                frames, pending = self._by_sid[sid]
+                expected.append(
+                    ([i for i, s in enumerate(frames) if succeeded(s)], pending is not None)
+                )
+            else:
+                expected.append(None)
+        rows = _decisions.choose(_decisions.JobEmit(self.scope), expected)
+        for sid, row in zip(self.scope.manifest, rows, strict=True):
+            if row is None:
                 # Unreachable: no scheduler returns while work is outstanding. Raising
                 # because the alternative is dropping a structure — which shrinks the
                 # survivor set and shifts every downstream fingerprint, with nothing to
                 # show for it.
                 raise ChemRefineError(f"structure {sid} was submitted but never reported")
             structures, failure = self._by_sid[sid]
-            successes.extend(s for s in structures if succeeded(s))
+            successes.extend(structures[i] for i in row[0])
             if failure is not None:
                 failures.append(failure)
         return successes, failures
@@ -682,7 +711,8 @@ class _JobScope:
         Test and set in one call, so "at most once" is one statement rather than a check here
         and an add three lines later, with a return in between.
         """
-        if origin_sid in self.attempted:
+        action = _decisions.JobAction(self.ledger.scope, "claim", origin_sid)
+        if not _decisions.choose(action, origin_sid not in self.attempted):
             return False
         self.attempted.add(origin_sid)
         return True
@@ -710,6 +740,7 @@ class _QueueSink:
         self._engine = engine
         self._root = root
         self._children = children
+        self._decide = _decisions.current()
         self._pending = {inp: _Pending(root, sid, None) for inp, _out, sid in inputs.files}
         self._rounds: dict[str, _JobScope] = {}
 
@@ -719,18 +750,23 @@ class _QueueSink:
         Both, not either: a fan-out job contributes good frames *and* a bad one, so the good
         frames' rounds start now while the bad frame goes round the queue again.
         """
-        pending = self._pending[job[0]]
-        scope = pending.scope
-        structures, failure = scope.ledger.absorb(
-            self._engine, scope.ctx_for(pending.structure), job, pending.origin_sid
-        )
-        return (*self._retry(pending, failure), *self._follow(pending, structures))
+        # A streaming engine can report on a worker thread with an empty
+        # context. The completion belongs to the submitting queue's ledger.
+        with _decisions.using(self._decide):
+            pending = self._pending[job[0]]
+            scope = pending.scope
+            structures, failure = scope.ledger.absorb(
+                self._engine, scope.ctx_for(pending.structure), job, pending.origin_sid
+            )
+            return (*self._retry(pending, failure), *self._follow(pending, structures))
 
     def _retry(self, pending: _Pending, failure: Failure | None) -> tuple[JobTriple, ...]:
         """The job's own re-run, from the best geometry it reached — at most once."""
         if failure is None:
             return ()
-        best = _retry_geometry(failure, spent=pending.origin_sid in pending.scope.attempted)
+        owner = _decisions.JobAction(pending.scope.ledger.scope, "spent", pending.origin_sid)
+        spent = _decisions.choose(owner, pending.origin_sid in pending.scope.attempted)
+        best = _retry_geometry(failure, spent=spent)
         if best is None or not pending.scope.claim_retry(pending.origin_sid):
             return ()
         logger.info("structure %s did not converge — retrying from its best geometry", failure.sid)
@@ -766,7 +802,11 @@ class _QueueSink:
         """
         out: list[JobTriple] = []
         for parent in parents:
-            if not succeeded(parent) or parent.id in self._rounds:
+            scope_id = self._root.ledger.scope
+            eligible = _decisions.ChildEligible(scope_id, parent.id, succeeded(parent))
+            if not _decisions.choose(
+                eligible, eligible.successful and parent.id not in self._rounds
+            ):
                 continue
             run = children.children_for(parent)
             if run is None:
@@ -778,6 +818,7 @@ class _QueueSink:
             )
             prepared = self._engine.prepare(child_ctx)
             scope = _JobScope(child_ctx, _ResultLedger(prepared))
+            _decisions.choose(_decisions.JobAction(scope_id, "register-round", parent.id), True)
             self._rounds[parent.id] = scope
             for triple in prepared.files:
                 self._pending[triple[0]] = _Pending(scope, triple[2], None)
@@ -1035,7 +1076,16 @@ def _in_parent_order(
         frame = sid[len(origin) + 1 :] if sid.startswith(f"{origin}-") else ""
         return (index.get(origin, len(index)), int(frame) if frame.isdecimal() else -1)
 
-    return tuple(sorted(structures, key=rank))
+    rows = tuple(structures)
+    ranks = [rank(s) for s in rows]
+    # Python handles Unicode decimal suffixes and arbitrary-precision frame
+    # numbers. The native planner independently resolves origins and stable ties.
+    order = _decisions.ParentOrder(
+        tuple(s.id for s in parents.structures),
+        tuple((s.id, s.parent_id, key[1]) for s, key in zip(rows, ranks, strict=True)),
+    )
+    indices = _decisions.choose(order, sorted(range(len(rows)), key=ranks.__getitem__))
+    return tuple(rows[i] for i in indices)
 
 
 def finalize(

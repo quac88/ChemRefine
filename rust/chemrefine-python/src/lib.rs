@@ -1,6 +1,7 @@
 //! Private bindings for the comparison suite and prebuilt candidate wheels.
 
 mod cache;
+mod jobs;
 mod provenance;
 mod retry;
 
@@ -146,11 +147,12 @@ fn after_step_v1(
 
 #[pymodule]
 fn _chemrefine_planner_test(module: &Bound<'_, PyModule>) -> PyResult<()> {
-    module.add("CONTRACT_VERSION", 3)?;
+    module.add("CONTRACT_VERSION", 4)?;
     // Only the isolated wheel builder supplies a release identity. A separately
     // installed test binding cannot enable native planning in a normal install.
     module.add("PACKAGE_VERSION", option_env!("CHEMREFINE_WHEEL_VERSION"))?;
     cache::register(module)?;
+    jobs::register(module)?;
     provenance::register(module)?;
     retry::register(module)?;
     module.add_function(wrap_pyfunction!(plan_v1, module)?)?;

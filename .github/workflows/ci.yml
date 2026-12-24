@@ -106,6 +106,7 @@ jobs:
             rust/parity/scoped_replay.py rust/parity/cache_cases.py rust/parity/recovery_cases.py \
             rust/parity/artifact_cases.py rust/parity/retry_cases.py \
             rust/parity/commit_cases.py rust/parity/commit_faults.py rust/parity/commit_crashes.py \
+            rust/parity/job_cases.py rust/parity/job_queue_cases.py rust/parity/job_result_cases.py \
             rust/packaging/test_release_artifacts.py --junitxml=planner.xml
           python - <<'PY'
           from xml.etree import ElementTree

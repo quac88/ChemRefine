@@ -224,6 +224,8 @@ def test_installed_selection_is_pinned_through_nested_calls_and_resets(monkeypat
         "noninteger-contract",
         "unloadable",
         "missing-adapter",
+        "older-adapter",
+        "unversioned-adapter",
         "incompatible",
     ],
 )
@@ -244,9 +246,11 @@ def test_default_requires_a_compatible_bundled_planner(tmp_path, monkeypatch, fa
     find = Mock(return_value=None if fault == "no-spec" else spec)
     monkeypatch.setattr(_native, "find_spec", find)
     binding = Mock(PACKAGE_VERSION="old" if fault == "version" else __version__)
-    binding.CONTRACT_VERSION = {"older-contract": 2, "noninteger-contract": 3.0}.get(fault, 3)
+    binding.CONTRACT_VERSION = {"older-contract": 3, "noninteger-contract": 4.0}.get(fault, 4)
     binding.__file__ = "elsewhere" if fault == "wrong-file" else str(binary)
-    adapter = Mock()
+    adapter = Mock(CONTRACT_VERSION=3 if fault == "older-adapter" else 4)
+    if fault == "unversioned-adapter":
+        del adapter.CONTRACT_VERSION
     if fault == "incompatible":
         adapter.attach.side_effect = ValueError("incompatible contract")
     imports = Mock(
@@ -265,6 +269,8 @@ def test_default_requires_a_compatible_bundled_planner(tmp_path, monkeypatch, fa
         imports.assert_not_called()
     if fault in ("older-contract", "noninteger-contract"):
         imports.assert_called_once_with("chemrefine._chemrefine_planner_test")
+    if fault in ("older-adapter", "unversioned-adapter"):
+        adapter.attach.assert_not_called()
     if fault is None:
         assert imports.call_args_list == [
             call("chemrefine._chemrefine_planner_test"),
