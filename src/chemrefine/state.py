@@ -230,6 +230,10 @@ class StepContext:
         default=None, repr=False, compare=False, kw_only=True
     )
     """Optional atom transfer check before archiving and submitting a convergence retry."""
+    verify_displacements: (
+        Callable[[Structure, tuple[Structure, ...], Path], tuple[Structure, ...]] | None
+    ) = field(default=None, repr=False, compare=False, kw_only=True)
+    """Optional verification and atom labeling before preparing displaced children."""
 
 
 JobTriple = tuple[Path, Path, str]

@@ -578,6 +578,19 @@ class AssemblyRoute:
 
 
 @dataclass(frozen=True)
+class NativeConformers:
+    """A relaxed reference in input order and the native conformers derived from it."""
+
+    reference: Atoms
+    frames: tuple[ParsedResult, ...]
+    sidecar_sha256: str
+
+
+ConformerReader = Callable[[str, str, Path, Atoms], NativeConformers]
+VibrationReader = Callable[[str, str, Atoms], tuple[ParsedResult, tuple[int, ...]]]
+
+
+@dataclass(frozen=True)
 class ScientificRoute:
     """One validated job type and the input and evidence readers that belong to it."""
 
@@ -586,6 +599,8 @@ class ScientificRoute:
     verify: Callable[[StepContext, str, str, Structure, Structure], tuple[int, ...]]
     restart: Callable[[str, str, Atoms], tuple[Atoms, tuple[int, ...]]] | None = None
     assembly: AssemblyRoute | None = None
+    conformers: ConformerReader | None = None
+    vibrations: VibrationReader | None = None
 
 
 @runtime_checkable

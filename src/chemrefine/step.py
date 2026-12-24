@@ -455,6 +455,8 @@ def run_step(
     engine: CalculationEngine | None = None,
     mode: StepMode = StepMode.RESUME,
     verify_retry: Callable[[Structure], Structure] | None = None,
+    verify_displacements: Callable[[Structure, tuple[Structure, ...], Path], tuple[Structure, ...]]
+    | None = None,
 ) -> StepOutcome:
     """Execute one step end-to-end and return its surviving state.
 
@@ -477,8 +479,8 @@ def run_step(
     """
     engine = engine if engine is not None else get_engine(step_cfg.engine)
     ctx = build_context(config, step_cfg, prev_state, engine)
-    if verify_retry is not None:
-        ctx = replace(ctx, verify_retry=verify_retry)
+    if verify_retry is not None or verify_displacements is not None:
+        ctx = replace(ctx, verify_retry=verify_retry, verify_displacements=verify_displacements)
     # Derived once, here, and passed down as a value: every route below needs the same
     # answer to "would this configuration have written the cache on disk". See
     # `cache.StepKey`.

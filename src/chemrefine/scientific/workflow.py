@@ -7,7 +7,6 @@ Loading never calls the scheduler, embeds a molecule or rewrites a report.
 
 from __future__ import annotations
 
-import hashlib
 from collections.abc import Iterator
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -29,15 +28,13 @@ from chemrefine.engines.api import (
 )
 from chemrefine.scientific.assembly import Fragment, Inventory, Placement, place, prepare_fragment
 from chemrefine.scientific.inputs import Frame, check_electrons, read_frames, source_digests
+from chemrefine.scientific.jobs import Job, Submission
+from chemrefine.scientific.jobs import digest as _digest
+from chemrefine.scientific.sampling import Sampling, displacement_jobs, verify_samples
 from chemrefine.state import PipelineState, StepContext, Structure
 
 _FILENAME = "scientific.json"
 _Vector = tuple[float, float, float]
-
-
-def _digest(data: bytes) -> str:
-    """Identify file contents independently of the location of the run tree."""
-    return hashlib.sha256(data).hexdigest()
 
 
 class _Record(BaseModel):
@@ -76,8 +73,10 @@ class Evaluation(_Record):
     forces_ev_per_a: tuple[_Vector, ...] | None
     xyz_sha256: str
     output_sha256: str
-    # No extra JSON field in v1/v2 records. Their content identities must remain stable.
+    # Omit absent fields in older records. Their content identities must remain stable.
     inventory: Inventory | None = Field(default=None, exclude_if=lambda value: value is None)
+
+    sampling: Sampling | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class _Manifest(_Record):
@@ -120,8 +119,9 @@ def _state(
     structures = []
     for result in selected:
         inventory = result.inventory
-        if inventory is None:
-            frame = frames[result.structure_id]
+        sample = result.sampling
+        if inventory is None or not inventory.additions:
+            frame = frames[inventory.root_id if inventory else result.structure_id]
             atoms = frame.as_atoms()[list(result.source_rows)]
             if frame.formal_charges is not None and frame.charge != charge:
                 atoms.arrays["source_formal_charge"] = atoms.arrays.pop("formal_charge")
@@ -138,7 +138,22 @@ def _state(
                 energy_hartree=result.energy_hartree,
                 forces_ev_per_a=None if forces is None else np.asarray(forces),
                 parent_id=inventory.parent_id if inventory else None,
-                converged=None if inventory and inventory.additions[-1].step == number else True,
+                converged=None
+                if (
+                    (inventory and inventory.additions and inventory.additions[-1].step == number)
+                    or (sample and sample.conformer_index is not None)
+                )
+                else True,
+                resolved_from=sample.resolved_from if sample else None,
+                frequencies=dict(sample.frequencies)
+                if sample and sample.frequencies is not None
+                else None,
+                imaginary_freqs=dict(sample.imaginary_freqs)
+                if sample and sample.imaginary_freqs is not None
+                else None,
+                gibbs_hartree=sample.gibbs_hartree if sample else None,
+                enthalpy_hartree=sample.enthalpy_hartree if sample else None,
+                energy_zpe_hartree=sample.energy_zpe_hartree if sample else None,
                 terminated_normally=True,
             )
         )
@@ -189,10 +204,13 @@ class _Receipt(_Record):
     evaluations: tuple[Evaluation, ...] | None
 
 
+_Version = Literal["chemrefine.scientific/2", "chemrefine.scientific/3", "chemrefine.scientific/4"]
+
+
 class _History(_Record):
     """One verified prefix with at most one outstanding set of jobs."""
 
-    version: Literal["chemrefine.scientific/2", "chemrefine.scientific/3"]
+    version: _Version
     chemrefine_version: str
     frames: tuple[Frame, ...] = Field(min_length=1)
     plan: tuple[_Intent, ...]
@@ -241,14 +259,17 @@ def _route(
 ) -> tuple[StepContext, GeometryTracking | FixedGeometryForces, ScientificRoute]:
     """Resolve the actual scientific task without importing a particular engine."""
     engine = get_engine(cfg.engine)
-    if cfg.nms or cfg.on_failure != "stop":
+    if cfg.on_failure != "stop":
         raise ValueError("Expected a fixed-geometry or optimization step with on_failure=stop")
-    if cfg.sample is not None and cfg.sample.energy_type != "electronic":
+    if cfg.sample is not None and cfg.sample.energy_type != "electronic" and not cfg.nms:
         raise ValueError("Scientific workflows support only electronic energy selection")
     ctx = step.build_context(config, cfg, state, engine)
     if isinstance(engine, GeometryTracking):
-        return ctx, engine, engine.scientific_route(ctx)
-    if isinstance(engine, FixedGeometryForces):
+        route = engine.scientific_route(ctx)
+        if cfg.nms != (route.vibrations is not None):
+            raise ValueError("Expected verified normal-mode sampling or a fixed-geometry step")
+        return ctx, engine, route
+    if not cfg.nms and isinstance(engine, FixedGeometryForces):
         return (
             ctx,
             engine,
@@ -265,49 +286,6 @@ def _rendered_digests(ctx: StepContext, route: ScientificRoute) -> tuple[str, ..
         )
         for s in ctx.prev_state.structures
     )
-
-
-def _retry_seed(
-    route: ScientificRoute,
-    paths: tuple[Path, Path, Path],
-    seed: Structure,
-    comment: str,
-    expected_input: str,
-    *,
-    include_current: bool = False,
-) -> tuple[Structure, tuple[int, ...], str]:
-    """Prove each archived optimization segment leading to a changed restart geometry."""
-    xyz, inp, out = paths
-    rows = tuple(range(len(seed.atoms)))
-    evidence = ""
-    if route.restart is not None:
-        # Equal coordinates need not mean equal identities after a series of
-        # movements and row permutations. Follow every completed segment.
-        folders = ids.attempt_dirs_newest_first(xyz.parent)
-        if include_current:
-            folders.insert(0, xyz.parent)
-        for folder in reversed(folders):
-            if folder != xyz.parent and not io.file_there(folder / out.name):
-                # Preparation interrupted before there was an evaluation.
-                # The next XYZ must still match the last proven geometry.
-                continue
-            submitted = (folder / xyz.name).read_bytes()
-            rendered = (folder / inp.name).read_bytes()
-            if (
-                submitted != io.plain_xyz_text(seed.atoms, comment=comment).encode()
-                or _digest(rendered) != expected_input
-            ):
-                raise ValueError(f"Changed optimization restart input in {folder.name}")
-            native = (folder / out.name).read_bytes()
-            atoms, order = route.restart(rendered.decode(), native.decode(), seed.atoms)
-            if sorted(order) != list(range(len(rows))) or not np.array_equal(
-                seed.atoms.numbers[list(order)], atoms.numbers
-            ):
-                raise ValueError("Incomplete atom correspondence at optimization restart")
-            rows = tuple(rows[i] for i in order)
-            seed = Structure(id=seed.id, atoms=atoms)
-            evidence += _digest(native)
-    return seed, rows, evidence
 
 
 def _verify_assembly(
@@ -402,21 +380,26 @@ def _verify_job(
 ) -> tuple[Evaluation, ...]:
     """Bind one job's full native result set to its exact input occurrence."""
     number = ctx.step_cfg.step
-    xyz_path = ids.input_geometry_path(ctx.step_dir, number, seed.id)
-    xyz = xyz_path.read_bytes()
-    inp, out = engine.artifact_paths(ctx, seed.id)
-    comment = f"step {number} {seed.id} input"
-    seed, submitted_rows, attempts = _retry_seed(
-        route, (xyz_path, inp, out), seed, comment, proof.rendered_sha256[index]
-    )
-    if xyz != io.plain_xyz_text(seed.atoms, comment=comment).encode():
-        raise ValueError(f"Submitted geometry changed for structure {seed.id}")
-    rendered = inp.read_bytes()
-    if _digest(rendered) != proof.rendered_sha256[index]:
-        raise ValueError(f"Rendered job input changed for structure {seed.id}")
-    native = out.read_bytes()
+    job = Job(ctx, engine, route, seed, proof.rendered_sha256[index])
+    if route.conformers or route.vibrations:
+        labels = {label: i for i, label in enumerate(seed.atoms.arrays["atom_id"])}
+        return tuple(
+            _evaluation(
+                job,
+                sample.submission,
+                sample.structure,
+                tuple(labels[label] for label in sample.structure.atoms.arrays["atom_id"]),
+                frame,
+                parent,
+                proof.request_id,
+                sample.sampling,
+            )
+            for sample in verify_samples(job, cached)
+        )
+    submission = job.read()
+    seed = submission.seed
     if route.assembly is not None:
-        series = route.assembly.read(rendered.decode(), native.decode(), out)
+        series = route.assembly.read(submission.rendered, submission.native, job.paths[2])
         return _verify_assembly(
             ctx,
             route.assembly,
@@ -427,8 +410,8 @@ def _verify_job(
             frame,
             parent,
             proof.request_id,
-            _digest(xyz),
-            _digest(native),
+            submission.xyz_sha256,
+            submission.output_sha256,
             scope,
         )
     result = next(cached, None)
@@ -439,42 +422,58 @@ def _verify_job(
         or result.resolved_from is not None
     ):
         raise ValueError("Expected one successful cached evaluation per source frame")
-    order = route.verify(ctx, rendered.decode(), native.decode(), seed, result)
+    order = route.verify(ctx, submission.rendered, submission.native, seed, result)
     if sorted(order) != list(range(len(seed.atoms))) or not np.array_equal(
         seed.atoms.numbers[list(order)], result.atoms.numbers
     ):
         raise ValueError(f"Incomplete atom correspondence for structure {seed.id}")
-    inputs = tuple(submitted_rows[i] for i in order)
+    inputs = tuple(submission.rows[i] for i in order)
+    return (_evaluation(job, submission, result, inputs, frame, parent, proof.request_id),)
+
+
+def _evaluation(
+    job: Job,
+    submission: Submission,
+    result: Structure,
+    inputs: tuple[int, ...],
+    frame: Frame,
+    parent: Evaluation | None,
+    request_id: str,
+    sampling: Sampling | None = None,
+) -> Evaluation:
+    """Compose evaluated rows through all upstream permutations and retained additions."""
     labels = parent.atom_ids if parent else frame.atom_ids
     rows = tuple(parent.source_rows[i] for i in inputs) if parent else inputs
     inventory = parent.inventory if parent else None
-    if inventory:
-        inventory = inventory.model_copy(
-            update={"symbols": tuple(result.atoms.get_chemical_symbols())}
+    evidence = submission.attempts + submission.output_sha256
+    if sampling:
+        evidence += sampling.evidence_sha256
+    if inventory or sampling:
+        inventory = Inventory(
+            root_id=frame.structure_id,
+            parent_id=result.parent_id,
+            symbols=tuple(result.atoms.get_chemical_symbols()),
+            additions=inventory.additions if inventory else (),
         )
     forces = result.forces_ev_per_a
     if (
         result.energy_hartree is None
-        or (route.kind == "engrad" and forces is None)
+        or (job.route.kind == "engrad" and forces is None)
         or (forces is not None and forces.shape != (len(rows), 3))
     ):
-        raise ValueError(f"Missing energy or forces for structure {seed.id}")
-    output_digest = _digest(native)
-    return (
-        Evaluation(
-            evaluation_id=_digest(
-                f"{proof.request_id}:{seed.id}:{attempts}{output_digest}".encode()
-            ),
-            structure_id=seed.id,
-            atom_ids=tuple(labels[i] for i in inputs),
-            source_rows=rows,
-            positions_angstrom=tuple(map(tuple, result.atoms.positions.tolist())),
-            energy_hartree=result.energy_hartree,
-            forces_ev_per_a=None if forces is None else tuple(map(tuple, forces.tolist())),
-            xyz_sha256=_digest(xyz),
-            output_sha256=output_digest,
-            inventory=inventory,
-        ),
+        raise ValueError(f"Missing energy or forces for structure {result.id}")
+    return Evaluation(
+        evaluation_id=_digest(f"{request_id}:{result.id}:{evidence}".encode()),
+        structure_id=result.id,
+        atom_ids=tuple(labels[i] for i in inputs),
+        source_rows=rows,
+        positions_angstrom=tuple(map(tuple, result.atoms.positions.tolist())),
+        energy_hartree=result.energy_hartree,
+        forces_ev_per_a=None if forces is None else tuple(map(tuple, forces.tolist())),
+        xyz_sha256=submission.xyz_sha256,
+        output_sha256=submission.output_sha256,
+        inventory=inventory,
+        sampling=sampling,
     )
 
 
@@ -521,13 +520,18 @@ class _Workflow:
         self.fragments: dict[int, Fragment] = {}
         self.guest_symbols: tuple[str, ...] = ()
         self.assembly_state: tuple[int, int] | None = None
+        self.jobs: dict[str, Job] = {}
         self.plan = tuple(self._intent(cfg) for cfg in config.steps)
+        self.schema: _Version = (
+            "chemrefine.scientific/3" if self.fragments else "chemrefine.scientific/2"
+        )
+        if any(item.kind in {"goat", "frequencies"} for item in self.plan):
+            self.schema = "chemrefine.scientific/4"
         self.legacy = len(self.plan) == 1 and self.plan[0].kind == "engrad"
         if isinstance(saved, _Manifest) and not self.legacy:
             raise ValueError("Scientific settings changed. Use a fresh output directory.")
         if isinstance(saved, _History) and (
-            self.plan != saved.plan
-            or (saved.version == "chemrefine.scientific/3") != bool(self.fragments)
+            self.plan != saved.plan or saved.version != self.schema
         ):
             raise ValueError("Scientific workflow settings changed. Use a fresh output directory.")
 
@@ -607,7 +611,7 @@ class _Workflow:
             )
         else:
             history = _History(
-                version="chemrefine.scientific/3" if self.fragments else "chemrefine.scientific/2",
+                version=self.schema,
                 chemrefine_version=self.version,
                 frames=self.frames,
                 plan=self.plan,
@@ -615,8 +619,8 @@ class _Workflow:
                 steps=tuple(self.proofs),
                 digest="",
             )
-            digest = _digest(history.model_dump_json(exclude={"digest"}).encode())
-            document = history.model_copy(update={"digest": digest})
+            checksum = _digest(history.model_dump_json(exclude={"digest"}).encode())
+            document = history.model_copy(update={"digest": checksum})
         io.write_tree_file(self.path, document.model_dump_json(indent=2), atomic=True)
 
     def _bind(
@@ -670,35 +674,28 @@ class _Workflow:
     def before_step(self, cfg: StepConfig, state: PipelineState) -> None:
         """Persist a new input boundary, or validate it before resuming an interrupted run."""
         self.state = state
-        ctx, _, route, proof = self._bind(cfg, state)
+        ctx, engine, route, proof = self._bind(cfg, state)
+        self.jobs = {
+            seed.id: Job(ctx, engine, route, seed, expected)
+            for seed, expected in zip(state.structures, proof.rendered_sha256, strict=True)
+        }
         if cfg.step > len(self.proofs):
             self.proofs.append(proof)
             self._save()
         elif proof.evaluations is None and _rendered_digests(ctx, route) != proof.rendered_sha256:
             raise ValueError("Pending job rendering changed. Use a fresh output directory.")
 
+    def verify_displacements(
+        self, parent: Structure, children: tuple[Structure, ...], attempt: Path
+    ) -> tuple[Structure, ...]:
+        """Require the actual transient tensor and attach IDs before writing any child."""
+        jobs = displacement_jobs(self.jobs[parent.id], parent, children, attempt)
+        self.jobs.update((job.seed.id, job) for job in jobs)
+        return tuple(job.seed for job in jobs)
+
     def verify_retry(self, best: Structure) -> Structure:
-        """Trace the exhausted job before the lifecycle moves its files or resubmits it."""
-        cfg = self.config.steps[len(self.stages)]
-        ctx, engine, route, proof = self._bind(cfg, self.state)
-        seed = self.state.by_id[best.id]
-        index = next(i for i, s in enumerate(self.state.structures) if s.id == best.id)
-        xyz = ids.input_geometry_path(ctx.step_dir, cfg.step, best.id)
-        last, rows, _ = _retry_seed(
-            route,
-            (xyz, *engine.artifact_paths(ctx, best.id)),
-            seed,
-            f"step {cfg.step} {best.id} input",
-            proof.rendered_sha256[index],
-            include_current=True,
-        )
-        if not np.array_equal(last.atoms.positions, best.atoms.positions) or not np.array_equal(
-            last.atoms.numbers, best.atoms.numbers
-        ):
-            raise ValueError(f"Cannot verify the retry geometry for {best.id}")
-        atoms = seed.atoms[list(rows)]
-        atoms.positions[:] = last.atoms.positions
-        return replace(best, atoms=atoms)
+        """Trace either a primary or displaced seed through its archived attempts."""
+        return self.jobs[best.id].retry(best)
 
     def after_step(self, cfg: StepConfig, outcome: step.StepOutcome) -> PipelineState:
         """Verify the whole result set before the next step receives a single survivor."""

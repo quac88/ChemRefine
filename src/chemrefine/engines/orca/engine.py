@@ -27,6 +27,7 @@ from chemrefine.engines._job import JobEngine
 from chemrefine.engines.api import (
     AssemblyRoute,
     NativeAssembly,
+    NativeConformers,
     NmsInputInfo,
     ParsedResult,
     RunBlock,
@@ -111,8 +112,15 @@ class OrcaEngine(JobEngine):
         """Choose the evidence contract from the template, independently of parser hints."""
         template = require_template(ctx.template, label=self.label)
         growth = inspect.assembly_settings(template.text)
-        kind = growth.kind if growth else inspect.scientific_kind(template.text)
-        expected = kind if growth else ("opt_sp" if kind == "opt" else "sp")
+        sampling = (
+            inspect.sampling_kind(template.text)
+            if ctx.step_cfg.nms or ctx.operation == "goat"
+            else None
+        )
+        if ctx.step_cfg.nms != (sampling == "frequencies"):
+            raise ValueError("Expected an ORCA Freq job for NMS, or a fixed-geometry or Opt step")
+        kind = growth.kind if growth else sampling or inspect.scientific_kind(template.text)
+        expected = inspect.inspect_template(template.text).operation
         if self.name != OrcaEngine.name or ctx.operation != expected:
             raise ValueError("Unsupported engine or parser for native ORCA EnGrad or geometry work")
 
@@ -126,6 +134,16 @@ class OrcaEngine(JobEngine):
             )
 
         def restart(rendered: str, text: str, submitted: Atoms) -> tuple[Atoms, tuple[int, ...]]:
+            if kind == "frequencies":
+                from chemrefine.engines.orca.output.vibrations import verify_frequency_restart
+
+                return verify_frequency_restart(
+                    rendered=rendered,
+                    text=text,
+                    submitted=submitted,
+                    charge=ctx.charge,
+                    multiplicity=ctx.multiplicity,
+                )
             from chemrefine.engines.orca.output.identity import verify_restart
 
             return verify_restart(
@@ -140,6 +158,33 @@ class OrcaEngine(JobEngine):
                 rendered=rendered,
                 text=text,
                 out_path=out_path,
+                charge=ctx.charge,
+                multiplicity=ctx.multiplicity,
+            )
+
+        def conformers(
+            rendered: str, text: str, out_path: Path, submitted: Atoms
+        ) -> NativeConformers:
+            from chemrefine.engines.orca.output.goat import verify_goat
+
+            return verify_goat(
+                rendered=rendered,
+                text=text,
+                out_path=out_path,
+                submitted=submitted,
+                charge=ctx.charge,
+                multiplicity=ctx.multiplicity,
+            )
+
+        def vibrations(
+            rendered: str, text: str, submitted: Atoms
+        ) -> tuple[ParsedResult, tuple[int, ...]]:
+            from chemrefine.engines.orca.output.vibrations import verify_vibrations
+
+            return verify_vibrations(
+                rendered=rendered,
+                text=text,
+                submitted=submitted,
                 charge=ctx.charge,
                 multiplicity=ctx.multiplicity,
             )
@@ -172,8 +217,10 @@ class OrcaEngine(JobEngine):
             kind,
             render,
             self.verify_force_rows if kind == "engrad" else self._verify_geometry,
-            restart if kind == "opt" else None,
+            restart if expected == "opt_sp" else None,
             assembly,
+            conformers if kind == "goat" else None,
+            vibrations if kind == "frequencies" else None,
         )
 
     def _verify_geometry(

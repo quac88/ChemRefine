@@ -787,6 +787,12 @@ class StepObserver(Protocol):
         """Check and label a moved seed before another attempt can be submitted."""
         ...
 
+    def verify_displacements(
+        self, parent: Structure, children: tuple[Structure, ...], attempt: Path
+    ) -> tuple[Structure, ...]:
+        """Match the parent's normal modes to its atoms before preparing children."""
+        ...
+
     def after_step(self, cfg: StepConfig, outcome: StepOutcome) -> PipelineState:
         """Verify and annotate the surviving state before a downstream step can use it."""
         ...
@@ -884,6 +890,9 @@ def run_from_frames(
                         state,
                         mode=mode,
                         verify_retry=observer.verify_retry if observer is not None else None,
+                        verify_displacements=observer.verify_displacements
+                        if observer is not None and step_cfg.nms
+                        else None,
                     )
                     if mode.runs_through_run_step()
                     else rebuild_cache_step(config, step_cfg, state)

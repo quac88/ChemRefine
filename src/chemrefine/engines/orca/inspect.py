@@ -239,7 +239,9 @@ _ASSEMBLY_KEYWORDS = {
 }
 
 
-def _assembly_fields(text: str) -> tuple[dict[str, str], dict[str, dict[str, str]]]:
+def _flat_fields(
+    text: str, allowed_keywords: dict[str, str], allowed_blocks: dict[str, dict[str, str]]
+) -> tuple[dict[str, str], dict[str, dict[str, str]]]:
     """Consume the entire flat request, keeping quoted paths and detecting duplicates."""
     keywords: dict[str, str] = {}
     blocks: dict[str, dict[str, str]] = {}
@@ -248,32 +250,30 @@ def _assembly_fields(text: str) -> tuple[dict[str, str], dict[str, dict[str, str
         name = token.strip().lower()
         if name.startswith("!"):
             for word in name[1:].split():
-                key = next(
-                    (k for k, p in _ASSEMBLY_KEYWORDS.items() if re.fullmatch(p, word)), None
-                )
+                key = next((k for k, p in allowed_keywords.items() if re.fullmatch(p, word)), None)
                 if key is None or key in keywords:
-                    raise ValueError(f"Unsupported or duplicate ORCA assembly keyword {word}")
+                    raise ValueError(f"Unsupported or duplicate ORCA keyword {word}")
                 keywords[key] = word
             continue
         if name in blocks:
-            raise ValueError(f"Repeated ORCA assembly block {name}")
+            raise ValueError(f"Repeated ORCA block {name}")
         block: dict[str, str] = {}
         blocks[name] = block
         if name == "%maxcore":
             if not re.fullmatch(_POSITIVE, next(tokens, "")):
                 raise ValueError("Expected a positive ORCA %maxcore value")
             continue
-        if name not in _ASSEMBLY_BLOCKS:
-            raise ValueError(f"Unsupported ORCA assembly directive {name}")
+        if name not in allowed_blocks:
+            raise ValueError(f"Unsupported ORCA directive {name}")
         while (key := next(tokens, "").lower()) != "end":
-            if key not in _ASSEMBLY_BLOCKS[name] or key in block:
+            if key not in allowed_blocks[name] or key in block:
                 raise ValueError(f"Unknown, repeated or incomplete ORCA {name} setting {key!r}")
             value = next(tokens, "")
-            if not re.fullmatch(_ASSEMBLY_BLOCKS[name][key], value, re.IGNORECASE):
+            if not re.fullmatch(allowed_blocks[name][key], value, re.IGNORECASE):
                 raise ValueError(f"Unsupported ORCA {name} value for {key}: {value!r}")
             block[key] = value
         if not block:
-            raise ValueError(f"Empty ORCA assembly block {name}")
+            raise ValueError(f"Empty ORCA block {name}")
     return keywords, blocks
 
 
@@ -291,7 +291,7 @@ def assembly_settings(template_text: str) -> AssemblySettings | None:
         or _keywords(directives).intersection({"docker", "solvator"})
     ):
         return None
-    keywords, blocks = _assembly_fields(text)
+    keywords, blocks = _flat_fields(text, _ASSEMBLY_KEYWORDS, _ASSEMBLY_BLOCKS)
     kind = "solvator" if "%solvator" in blocks else "docker"
     if "method" not in keywords or keywords.get("operation", kind) != kind:
         raise ValueError("Expected a single ORCA xTB DOCKER or SOLVATOR request")
@@ -320,6 +320,61 @@ def assembly_settings(template_text: str) -> AssemblySettings | None:
     if (file is None and solvent is None) or (file is not None and not file.strip()):
         raise ValueError("SOLVATOR requires ALPB(solvent) or a quoted SOLVENTFILE")
     return AssemblySettings(kind, file, None, None, int(solvate["nsolv"]), solvent)
+
+
+def uses_xtb(template_text: str) -> bool:
+    """Identify a supported native GFN2-xTB method in simple input."""
+    return bool(_keywords(_strip_orca_comments(template_text)) & {"xtb", "xtb2", "gfn2-xtb"})
+
+
+def sampling_kind(template_text: str) -> str | None:
+    """Admit one default GOAT search or one native frequency calculation.
+
+    Exclude additional coordinate sources, reactive searches and alternative
+    Hessians. Bare xTB Freq lacks a printed input geometry to bind to the modes.
+    """
+    text = _strip_orca_comments(template_text)
+    info = inspect_template(template_text)
+    if info.operation == "goat":
+        fields, blocks = _flat_fields(
+            text,
+            {
+                "method": _ASSEMBLY_KEYWORDS["method"],
+                "operation": "goat",
+                "parallel": _ASSEMBLY_KEYWORDS["parallel"],
+            },
+            {
+                "%pal": _ASSEMBLY_BLOCKS["%pal"],
+                "%output": _ASSEMBLY_BLOCKS["%output"],
+                "%goat": {
+                    "maxen": r"[0-9]+(?:\.[0-9]+)?",
+                    "minglobaliter": _POSITIVE,
+                    "maxglobaliter": _POSITIVE,
+                    "nworkers": _POSITIVE,
+                    "templist": r"[0-9]+(?:\.[0-9]+)?",
+                    "randomseed": "true|false",
+                },
+            },
+        )
+        if "method" not in fields or ("parallel" in fields and "%pal" in blocks):
+            raise ValueError("Expected one default GOAT calculation with GFN2-xTB")
+        return "goat"
+    if not info.has_freq:
+        return None
+    words = _keywords(text)
+    if (
+        "freq" not in words
+        or info.operation not in {"sp", "opt_sp"}
+        or info.has_extopt
+        or words.intersection({"engrad", "numfreq", "anfreq", "bohrs", "numgrad", "nms"})
+        or (info.is_ts and "optts" not in words)
+        or (any("xtb" in w for w in words) and (not uses_xtb(text) or info.operation == "sp"))
+        or re.search(
+            r"(?im)^\s*(?:\$|\*|%(?!pal\b|maxcore\b|geom\b|output\b))|\b(?:inhess|hessname)\b", text
+        )
+    ):
+        raise ValueError("Unsupported native ORCA Freq request for normal-mode sampling")
+    return "frequencies"
 
 
 def is_single_gradient(template_text: str) -> bool:

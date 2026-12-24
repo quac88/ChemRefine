@@ -1,8 +1,9 @@
 # Verified energy and forces
 
 Use `chemrefine.scientific` to follow atom IDs through ORCA geometry optimizations,
-analytic gradients, single points, host–guest docking and explicit solvation.
-The opt-in Python API gives every inserted atom a new identity. The regular
+analytic gradients, single points, host–guest docking, explicit solvation,
+GOAT conformer searches and normal-mode sampling. Each inserted atom gets
+a new identity. Conformers and displaced copies keep their atoms' IDs. The regular
 Python pipeline and CLI keep their existing behavior, file formats and cache rules.
 
 ## Try a water calculation
@@ -133,8 +134,8 @@ print(forces_by_id["H-left"])
 assert scientific.load(config).steps == run.steps
 ```
 
-Each stage reports its number, name, kind (`opt`, `engrad`, `sp`, `docker` or
-`solvator`), resulting charge and multiplicity, cache status, all evaluations
+Each stage reports its number, name, kind (`opt`, `engrad`, `sp`, `docker`,
+`solvator`, `goat` or `frequencies`), resulting charge and multiplicity, cache status, all evaluations
 and selected evaluations.
 The step number is one-based. Python tuple indices and atom row indices start
 at zero. A single optimization uses the same API with just the first step.
@@ -292,6 +293,117 @@ Population and energy-window selection require comparable inventories.
 For larger clusters, successive single-water steps keep the earlier cluster
 fixed and avoid relying on unobserved motion between insertions.
 
+## Sample conformers and normal modes
+
+Use the existing GOAT template and `nms: true` settings. For example, start
+in a fresh directory with the shell header from the water example, ORCA
+6.1.1 and xTB. Save this labeled formic acid as `acid.xyz`.
+
+```text
+5
+Properties=species:S:1:pos:R:3:atom_id:S:1
+C  0       0      0 C
+O  1.2000  0      0 O-carbonyl
+O -0.7686  1.0977 0 O-hydroxyl
+H -0.6151 -0.9119 0 H-carbon
+H -0.1714  1.8621 0 H-hydroxyl
+```
+
+Create `templates/step1.inp` for a short conformer search.
+
+```text
+! GOAT XTB
+%goat
+  MAXEN 10
+  MINGLOBALITER 1
+  MAXGLOBALITER 1
+  NWORKERS 1
+  TEMPLIST 2903.97
+  RANDOMSEED FALSE
+end
+```
+
+Use `! Opt Freq XTB2` in `templates/step2.inp` and `! HF STO-3G` in
+`templates/step3.inp`. Save the following as `sample.yaml` with your ORCA path.
+
+```yaml
+input: ./acid.xyz
+template_dir: ./templates
+output_dir: ./sampled
+dispatch: local
+max_cores: 1
+executables: {orca: /path/to/orca}
+charge: 0
+multiplicity: 1
+steps:
+  - step: 1
+    name: goat
+    engine: orca
+    sample: {method: boltzmann, percent_cumulative: 99}
+  - step: 2
+    name: kick
+    engine: orca
+    nms: true
+    options: {target: random, num_random_displacements: 1, displacement_value: 0.3, seed: 7}
+  - step: 3
+    name: ionise
+    engine: orca
+    charge: 1
+    multiplicity: 2
+    sample: {method: min, count: 1}
+```
+
+The two signs of a mode have distinct structure IDs. To follow the hydroxyl
+hydrogen, look it up independently in the displaced input and relaxed result.
+
+```python
+from chemrefine import scientific
+from chemrefine.config import load_config
+
+config = load_config("sample.yaml")
+goat, kick, ionise = scientific.run(config).steps
+for conformer in goat.evaluations:
+    print(conformer.structure_id, conformer.sampling.conformer_index)
+for result in kick.selected:
+    shift = result.sampling.displacement
+    before = shift.positions_angstrom[shift.atom_ids.index("H-hydroxyl")]
+    after = result.positions_angstrom[result.atom_ids.index("H-hydroxyl")]
+    print(result.structure_id, shift.mode_index, shift.direction, before, after)
+assert scientific.load(config).selected == ionise.selected
+```
+
+GOAT verification covers default GFN2-xTB searches of one intact covalent
+molecule. ChemRefine tracks the initial optimization, then matches each
+conformer independently by element and connectivity. It checks every frame
+in `.finalensemble.xyz`, including those removed by the filter. The conformer
+index starts at zero. Completing the requested search does not establish a
+global energy minimum.
+
+The connectivity check supports H, B, C, N, O, F, Si, P, S, Cl, Br and I.
+It treats distances between 0.65 and 1.20 times the sum of the ASE covalent
+radii as bonds and distances above 1.30 times that sum as nonbonds, allowing
+for rounding. It rejects uncertain contacts, disconnected fragments and
+changed connectivity. Equivalent sites also need a unique local match
+under the motion limits above. Two snapshots cannot rule out hidden
+exchanges or reactions that preserve the inferred graph.
+
+Normal-mode sampling checks the final frequency table and vector rows
+against the evaluated geometry before preparing children. It reproduces the
+signed displacements and verifies the submitted XYZ, any retries and the
+results of both signs on reload. Keep the `attempt*/` directories, including
+the other candidates and any `resolution.json`. An incomplete candidate
+prevents verification even if a different candidate won.
+
+- `random` keeps both signs of each sampled mode before filtering.
+- `minimum` and `ts` keep the parent's structure ID. A promoted child is
+  named in `result.sampling.resolved_from`. A parent already at its target
+  has no displacement or promotion.
+- Use `Freq`, `Opt Freq` or `OptTS Freq` with native evidence for the
+  geometry and modes. With GFN2-xTB use an optimization with frequencies.
+  Bare xTB `Freq` lacks the required geometry. Frequency steps support
+  thermal ranking when the corresponding energy is present. The frequency
+  table is retained on reload. The full mode tensor remains in the native output.
+
 ## Import rules
 
 - Read one XYZ or Extended XYZ file, a directory of naturally ordered
@@ -324,6 +436,8 @@ before the job writes its coordinate file. A lone EnGrad retains the original
 version 1 record. Version 2 stores the imported frames once, the planned steps,
 and the parent evaluations and results at each boundary. Version 3 adds
 fragment occurrences and native ensemble evidence for assembly workflows.
+Version 4 records sampling, displacement and promotion evidence on workflows
+that use GOAT or normal-mode sampling.
 The recorded ChemRefine
 version identifies the original import. Status changes from `prepared` to
 `verified` after all results pass the checks. The ordinary files still exist.
@@ -352,8 +466,8 @@ that handoff. An incomplete or failed attempt cannot supply final force labels.
   identity. Existing projects remain readable through the
   [ordinary result and cache APIs](cache.md).
 - Keep the default `on_failure: stop`. Use one supported calculation per template.
-  Frequency jobs, transition-state searches, standalone xTB, external optimizers, normal-mode
-  sampling and thermal ranking are outside the current verification profile.
+  Frequency and transition-state requests require a supported NMS step.
+  Reactive GOAT, standalone xTB and external optimizers remain outside this profile.
   Other workflows do not automatically inherit these IDs.
 
 ## Python reference
@@ -375,3 +489,7 @@ that handoff. An incomplete or failed attempt cannot supply final force labels.
 ::: chemrefine.scientific.assembly.Inventory
 
 ::: chemrefine.scientific.assembly.Addition
+
+::: chemrefine.scientific.sampling.Sampling
+
+::: chemrefine.scientific.sampling.Displacement

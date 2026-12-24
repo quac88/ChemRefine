@@ -466,7 +466,10 @@ class NmsRound:
             return None
         attempt = next_attempt_dir(self._ctx.step_dir / structure.id)
         self._attempts[structure.id] = attempt
-        return lifecycle.ChildRun(attempt, tuple(children))
+        prepared = tuple(children)
+        if self._ctx.verify_displacements is not None:
+            prepared = self._ctx.verify_displacements(structure, prepared, attempt)
+        return lifecycle.ChildRun(attempt, prepared)
 
     def settled(self, origin_sid: str, successes: list[Structure], failures: list[Failure]) -> None:
         """Take one parent's drained round 2; its failures are the loop's to judge.
@@ -794,6 +797,32 @@ def _children_for(structure: Structure, opts: NmsOptions) -> list[Structure]:
             rng_for(structure.id, opts.seed),
         ),
     )
+
+
+def planned_children(parent: Structure, opts: NmsOptions) -> tuple[Structure, ...]:
+    """Recreate the actual displacement plan without preparing any files."""
+    if _already_at_target(parent, target_imaginary_count(opts)):
+        return ()
+    return tuple(_children_for(parent, opts))
+
+
+def verified_survivors(
+    parent: Structure, children: list[Structure], ctx: StepContext, opts: NmsOptions
+) -> list[Structure]:
+    """Apply the coordinator's own acceptance and ranking rules to verified jobs."""
+    target = target_imaginary_count(opts)
+    if _already_at_target(parent, target):
+        return [replace(parent, converged=True)]
+    resolved = [c for c in children if _is_resolved(c, target)]
+    survivors, failures = _select_survivors(resolved, children, parent, ctx.step_cfg, target)
+    if failures:
+        raise ValueError(f"No verified displacement resolved {parent.id}")
+    return survivors
+
+
+def recorded_winner(structure_dir: Path, opts: NmsOptions) -> tuple[Path, str] | None:
+    """Read the same criterion-bound promotion record used by the coordinator."""
+    return _read_resolution(structure_dir, opts.criterion_key())
 
 
 def _resolve_all(
