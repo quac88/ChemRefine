@@ -785,14 +785,14 @@ _BUNDLED: tuple[Mutation, ...] = (
         id="finalize-orders-what-it-stores",
         path="src/chemrefine/lifecycle.py",
         old=(
-            "    kept = apply_failure_policy(successes, failures, ctx, step_cfg)\n"
-            "    results = StepResults(structures=_in_parent_order(kept, ctx.prev_state))\n"
+            "        kept = apply_failure_policy(successes, failures, ctx, step_cfg)\n"
+            "        results = StepResults(structures=_in_parent_order(kept, ctx.prev_state))\n"
         ),
         new=(
-            "    kept = apply_failure_policy(\n"
-            "        _in_parent_order(successes, ctx.prev_state), failures, ctx, step_cfg\n"
-            "    )\n"
-            "    results = StepResults(structures=kept)\n"
+            "        kept = apply_failure_policy(\n"
+            "            _in_parent_order(successes, ctx.prev_state), failures, ctx, step_cfg\n"
+            "        )\n"
+            "        results = StepResults(structures=kept)\n"
         ),
         tests="tests/test_lifecycle.py",
         breaks="`on_failure: best` stores its backfills after the survivors, in whatever "
@@ -802,31 +802,15 @@ _BUNDLED: tuple[Mutation, ...] = (
     Mutation(
         id="ledger-settles-after-the-cache",
         path="src/chemrefine/lifecycle.py",
-        old=(
-            "    cache.save(\n"
-            "        step_cfg=step_cfg,\n"
-            "        key=key,\n"
-            "        results=results,\n"
-            "        step_dir=ctx.step_dir,\n"
-            "        chemrefine_version=__version__,\n"
-            "    )\n"
-            "    if not records:\n"
-            "        cache.clear_failed_jobs(ctx.step_dir)\n"
-            "    elif ledgered != records:\n"
-            "        cache.save_failure_records(ctx.step_dir, records)\n"
-        ),
+        # Retire repaired rows before saving. The normal later cleanup cannot
+        # restore the evidence if the cache write fails.
+        old="    with sequence.saving(results):\n",
         new=(
             "    if not records:\n"
             "        cache.clear_failed_jobs(ctx.step_dir)\n"
             "    elif ledgered != records:\n"
             "        cache.save_failure_records(ctx.step_dir, records)\n"
-            "    cache.save(\n"
-            "        step_cfg=step_cfg,\n"
-            "        key=key,\n"
-            "        results=results,\n"
-            "        step_dir=ctx.step_dir,\n"
-            "        chemrefine_version=__version__,\n"
-            "    )\n"
+            "    with sequence.saving(results):\n"
         ),
         tests="tests/test_recovery.py",
         breaks="a resume stopped at its cache write has already taken what it repaired off "
