@@ -1,0 +1,113 @@
+"""Explicit pytest target for comparing the native planner with the live Python decisions.
+
+Collection must fail if the extension is absent. This file lives outside the
+ordinary Python suite, so running ChemRefine's tests never requires a Rust build.
+"""
+
+# ruff: noqa: S101 -- pytest assertions
+import inspect
+from typing import get_args
+
+import _chemrefine_planner_test as native
+import fake_engine  # noqa: F401 -- register the test engine outside tests/conftest.py
+import pytest
+from test_pipeline import capture_transition
+from test_recovery import capture_plan, plan_cases
+
+from chemrefine.config import Config, FailurePolicy
+from chemrefine.step import StepMode
+
+
+def test_native_contract():
+    assert native.CONTRACT_VERSION == 1
+    assert all(
+        inspect.isbuiltin(f)
+        for f in (
+            native.plan_v1,
+            native.mode_rules_v1,
+            native.report_scope_v1,
+            native.after_step_v1,
+        )
+    )
+
+
+@pytest.mark.parametrize(
+    ("cfg", "action", "target"),
+    list(plan_cases()),
+    ids=lambda value: f"{len(value.steps)}-steps" if isinstance(value, Config) else None,
+)
+def test_plan(cfg, action, target):
+    """Replay one normalized request without giving either planner a live executor."""
+    discarded, plan = capture_plan(cfg, action, target)
+    steps = [s.step for s in cfg.steps]
+    observed = native.plan_v1(steps, action.value, target)
+    assert observed == {
+        "discard": list(discarded),
+        "default": plan.default.value,
+        "overrides": [(k, v.value) for k, v in plan.overrides.items()],
+        "stop_after": plan.stop_after,
+    }
+    for step in steps:
+        scope = native.report_scope_v1(step, observed["stop_after"])
+        assert scope == ("best-effort" if plan.best_effort(step) else "required")
+
+
+@pytest.mark.parametrize("mode", list(StepMode))
+def test_permissions(mode):
+    assert native.mode_rules_v1(mode.value) == (
+        mode.may_submit(),
+        mode.runs_through_run_step(),
+        mode.can_halt(),
+    )
+
+
+@pytest.mark.parametrize("mode", list(StepMode))
+@pytest.mark.parametrize("policy", get_args(FailurePolicy))
+@pytest.mark.parametrize("survivors", [False, True])
+@pytest.mark.parametrize("pending", [False, True])
+def test_after_summary(tmp_path, monkeypatch, mode, policy, survivors, pending):
+    """Only disclose ledger contents if Rust asks for the same read as Python."""
+    monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "")
+    read, outcome = capture_transition(tmp_path, mode, policy, survivors, pending)
+    answer = native.after_step_v1(mode.value, policy, survivors, "not-read")
+    assert (answer == "read-ledger") is read
+    if read:
+        ledger = "pending" if pending else "empty"
+        answer = native.after_step_v1(mode.value, policy, survivors, ledger)
+    assert answer == outcome
+
+
+@pytest.mark.parametrize(
+    ("steps", "action", "target", "error"),
+    [
+        ([], "run", None, ValueError),
+        ([1, 1], "run", None, ValueError),
+        ([1, 3], "run", None, ValueError),
+        ([True], "run", None, TypeError),
+        ([1], "rerun", True, TypeError),
+        ([1], "rerun", 1.0, TypeError),
+        ([1], "rerun", 2**128, OverflowError),
+        ([1], "rerun", -1, OverflowError),
+        ([1], "rerun", 0, ValueError),
+        ([1], "rebuild-cache", 2, ValueError),
+        ([1], "rerun-errors", None, ValueError),
+        ([1], "resume", 1, ValueError),
+        ([1], "unknown", None, ValueError),
+    ],
+)
+def test_reject_invalid_requests(steps, action, target, error):
+    with pytest.raises(error):
+        native.plan_v1(steps, action, target)
+
+
+def test_reject_invalid_observations():
+    with pytest.raises(TypeError):
+        native.report_scope_v1(True, 1)
+    with pytest.raises(ValueError):
+        native.report_scope_v1(1, 0)
+    with pytest.raises(ValueError):
+        native.mode_rules_v1("unknown")
+    with pytest.raises(ValueError):
+        native.after_step_v1("resume", "unknown", True, "not-read")
+    with pytest.raises(ValueError):
+        native.after_step_v1("resume", "stop", True, "unknown")
