@@ -11,7 +11,7 @@ from ase import Atoms
 
 from chemrefine import _workflow, cache, io, pipeline, recovery
 from chemrefine.config import Config, StepConfig
-from chemrefine.errors import ChemRefineError
+from chemrefine.errors import CacheError, ChemRefineError
 from chemrefine.recovery import Action
 from chemrefine.step import RunPlan, StepMode
 
@@ -32,6 +32,7 @@ def _config(root: Path) -> Config:
 @contextmanager
 def _candidate(dispatch: _workflow.Dispatch):
     planner = Mock(spec=_workflow.Planner)
+    planner.recovery = None
     planner.prepare.return_value = dispatch
     planner.may_submit.side_effect = StepMode.may_submit
     planner.ordinary.side_effect = StepMode.runs_through_run_step
@@ -134,3 +135,56 @@ def test_concurrent_bindings_are_local_even_for_the_same_plan():
         futures = [pool.submit(check_binding) for _ in range(2)]
         for future in futures:
             future.result()
+
+
+@pytest.mark.parametrize(
+    "answer", [1, False, "repair", ValueError("test failure"), CacheError("bad")]
+)
+def test_bad_candidate_cannot_turn_a_cache_hit_into_new_work(tmp_path, answer):
+    """In particular, a conversion error during a sidecar check is not a corrupt cache."""
+    from chemrefine import _decisions
+
+    config = _config(tmp_path)
+    recovery.execute(config, Action.RUN)
+    files = [p for p in config.output_dir.rglob("*") if p.is_file()]
+    before = {p: p.read_bytes() for p in files}
+
+    def disagree(observation):
+        assert isinstance(observation, _decisions.Identity)
+        assert observation.source == "sidecar"
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    with _candidate(_workflow.Dispatch((), RunPlan())) as planner:
+        planner.recovery = disagree
+        with pytest.raises(ChemRefineError, match=r"workflow planner .*Identity"):
+            recovery.execute(config, Action.RESUME)
+    assert before == {p: p.read_bytes() for p in config.output_dir.rglob("*") if p.is_file()}
+    assert all(result.cache_hit for result in pipeline.run(config))
+
+
+def test_recovery_selection_is_restored_after_nested_runs(tmp_path):
+    """A direct call inside a trial must still use the ordinary Python policy."""
+    from chemrefine import _decisions
+
+    config = _config(tmp_path)
+    recovery.execute(config, Action.RUN)
+    observations = []
+
+    def serve(fact):
+        observations.append(fact)
+        if isinstance(fact, _decisions.Identity):
+            return True
+        assert isinstance(fact, _decisions.Cache)
+        return "serve"
+
+    with _decisions.using(serve):
+        assert all(result.cache_hit for result in pipeline.run(config))
+        assert not observations
+        with _candidate(_workflow.Dispatch((), RunPlan())) as planner:
+            planner.recovery = serve
+            assert recovery.execute(config, Action.RESUME) == 0
+        assert _decisions.choose(_decisions.Identity("fingerprint", "x", "x"), True)
+    assert len(observations) == 7
+    assert not _decisions.choose(_decisions.Identity("fingerprint", "x", "z"), False)

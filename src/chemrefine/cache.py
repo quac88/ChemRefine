@@ -74,7 +74,7 @@ import numpy as np
 from ase import Atoms
 from numpy.typing import NDArray
 
-from chemrefine import ids
+from chemrefine import _decisions, ids
 from chemrefine.config import STEP_OPTION_PATHS, StepConfig
 from chemrefine.errors import CacheError
 from chemrefine.io import remove_tree_file, write_tree_file
@@ -501,7 +501,9 @@ def _require_paired(arrays: Any, document: dict[str, Any], path: Path) -> None:
     misreads coordinates also indexes past the end of a shorter sidecar.
     """
     found = _arrays_digest(arrays)
-    if found != document["arrays_digest"]:
+    stored = document["arrays_digest"]
+    identity = _decisions.Identity("sidecar", stored, found)
+    if not _decisions.choose(identity, found == stored):
         raise CacheError(
             f"step.json and arrays.npz at {path.parent} are from different saves "
             f"(document expects {document['arrays_digest']}, sidecar holds {found}); "
@@ -1036,9 +1038,10 @@ def load_if_valid(*, key: StepKey, step_dir: Path) -> StepCache | None:
         cached = load(step_dir)
     except CacheError:
         return None
-    if cached is None or cached.fingerprint != key.fingerprint:
+    if cached is None:
         return None
-    return cached
+    identity = _decisions.Identity("fingerprint", cached.fingerprint, key.fingerprint)
+    return cached if _decisions.choose(identity, cached.fingerprint == key.fingerprint) else None
 
 
 def has_results(step_dir: Path) -> bool:

@@ -35,7 +35,7 @@ from typing import NamedTuple, NoReturn
 import numpy as np
 from ase import Atoms
 
-from chemrefine import _workflow, filtering, ids, io, slurm
+from chemrefine import _decisions, _workflow, filtering, ids, io, slurm
 from chemrefine.config import Config, StepConfig
 from chemrefine.engines import preflight_backends, preflight_steps
 from chemrefine.errors import ConfigError, NoUsableCacheError, OutputTreeError, RunLockError
@@ -775,7 +775,8 @@ def run(config: Config, plan: RunPlan | None = None) -> list[StepOutcome]:
     """
     plan = plan if plan is not None else RunPlan()
     planner = _workflow.for_plan(plan)
-    with run_lock(config.output_dir):
+    decisions = planner.recovery if planner is not None else None
+    with run_lock(config.output_dir), _decisions.using(decisions):
         # Lock first, fence second: the lock answers for live *drivers*, the fence for a
         # dead driver's live *jobs* — and it must run before anything mutates the tree.
         require_no_live_jobs(config)

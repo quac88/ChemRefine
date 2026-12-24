@@ -335,8 +335,8 @@ _BUNDLED: tuple[Mutation, ...] = (
     Mutation(
         id="best-backfills-best-not-seed",
         path="src/chemrefine/lifecycle.py",
-        old="    if failure.best is not None:\n        return failure.best\n",
-        new="    if failure.best is not None:\n        return prev_by_id.get(failure.sid)\n",
+        old='    if source == "best":\n        return failure.best\n',
+        new='    if source == "best":\n        return prev_by_id.get(failure.sid)\n',
         tests="tests/test_step.py",
         breaks="`on_failure: best` silently carries the submitted seed geometry downstream "
         "instead of the best geometry the failed run reached — ids and counts unchanged, "
@@ -402,7 +402,7 @@ _BUNDLED: tuple[Mutation, ...] = (
     Mutation(
         id="cache-pair-is-checked",
         path="src/chemrefine/cache.py",
-        old='if found != document["arrays_digest"]:',
+        old="if not _decisions.choose(identity, found == stored):",
         new="if False:",
         tests="tests/test_cache.py",
         breaks="a `step.json` left by one save is read with the `arrays.npz` of another, so "
@@ -604,8 +604,8 @@ _BUNDLED: tuple[Mutation, ...] = (
     Mutation(
         id="resume-artifact-adoption",
         path="src/chemrefine/step.py",
-        old="    if provenance.fingerprint != key.fingerprint:\n        return None\n",
-        new="    if False:\n        return None\n",
+        old='expected = "run" if provenance.fingerprint != key.fingerprint else "inspect"',
+        new='expected = "inspect"',
         tests="tests/test_step_artifact.py",
         breaks="resume adopts whatever trained model is on disk under any configuration, so "
         "a retuned training is never run and later steps compute with the previous model",

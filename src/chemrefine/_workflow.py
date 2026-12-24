@@ -12,6 +12,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from typing import NamedTuple, Protocol
 
+from chemrefine import _decisions
 from chemrefine.config import Config, StepConfig
 from chemrefine.step import RunPlan, StepMode
 
@@ -25,6 +26,8 @@ class Dispatch(NamedTuple):
 
 class Planner(Protocol):
     """Decisions used only while driving a resolved recovery action."""
+
+    recovery: _decisions.Recovery | None
 
     def prepare(self, steps: tuple[int, ...], action: str, target: int | None) -> Dispatch:
         """Produce a plan before the first invalidation."""

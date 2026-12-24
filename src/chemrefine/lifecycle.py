@@ -36,7 +36,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Protocol
 
-from chemrefine import __version__, attempts, cache, ids, io, job_log
+from chemrefine import __version__, _decisions, attempts, cache, ids, io, job_log
 from chemrefine.config import StepConfig
 from chemrefine.engines.api import CalculationEngine, StreamingSubmit, sweep
 from chemrefine.errors import (
@@ -328,7 +328,20 @@ def resubmit_unusable(
     ledger.absorb_all(engine, ctx, inputs)
     _successes, failures = ledger.emit()
 
-    unusable = {f.sid for f in failures if f.kind not in _NOT_RESUBMITTED} | condemned
+    # A stale row is recomputed even if parsing it produced no failure at all.
+    unusable = set(condemned)
+    for failure in failures:
+        stale_row = failure.sid in condemned
+        expected = "keep"
+        if stale_row or failure.kind not in _NOT_RESUBMITTED:
+            expected = "resubmit"
+        elif retryable_best(failure) is not None:
+            expected = "retry-best"
+        observation = _decisions.Retry(
+            "recover", failure.kind, failure.best is not None, stale=stale_row
+        )
+        if _decisions.choose(observation, expected) == "resubmit":
+            unusable.add(failure.sid)
     seeds = tuple(s for s in ctx.prev_state.structures if s.id in unusable)
     if not seeds:
         return ledger.emit()
@@ -364,6 +377,16 @@ def retryable_best(failure: Failure) -> Structure | None:
     if failure.kind is not FailureKind.NOT_CONVERGED or failure.best is None:
         return None
     return failure.best
+
+
+def _retry_geometry(failure: Failure, *, spent: bool = False) -> Structure | None:
+    """Select the existing best structure without transferring a geometry."""
+    best = retryable_best(failure)
+    observation = _decisions.Retry(
+        "retry" if spent else "fresh", failure.kind, failure.best is not None, spent=spent
+    )
+    expected = "retry-best" if best is not None and not spent else "keep"
+    return best if _decisions.choose(observation, expected) == "retry-best" else None
 
 
 def retry_unconverged(
@@ -417,7 +440,7 @@ def retry_unconverged(
     retried_sids: list[str] = []
     remaining: list[Failure] = []
     for f in failures:
-        if (best := retryable_best(f)) is not None:
+        if (best := _retry_geometry(f)) is not None:
             bests.append(best)
             retried_sids.append(f.sid)
         else:
@@ -707,7 +730,7 @@ class _QueueSink:
         """The job's own re-run, from the best geometry it reached — at most once."""
         if failure is None:
             return ()
-        best = retryable_best(failure)
+        best = _retry_geometry(failure, spent=pending.origin_sid in pending.scope.attempted)
         if best is None or not pending.scope.claim_retry(pending.origin_sid):
             return ()
         logger.info("structure %s did not converge — retrying from its best geometry", failure.sid)
@@ -935,6 +958,7 @@ def apply_failure_policy(
         case "skip" | "stop":
             # `stop` keeps the successes too; the run is halted afterwards by
             # `chemrefine.step.halt_if_pending`, once this cache is written.
+            _decisions.choose(_decisions.Retention(step_cfg.on_failure, False, False), "successes")
             return tuple(successes)
 
 
@@ -958,10 +982,17 @@ def _backfill_for(failure: Failure, prev_by_id: dict[str, Structure]) -> Structu
     result afresh; nothing recomputes a backfill. A field declared without a default is a
     type error here until this call names it.
     """
-    if failure.best is not None:
-        return failure.best
     submitted = prev_by_id.get(failure.sid)
-    if submitted is None:
+    observation = _decisions.Retention("best", failure.best is not None, submitted is not None)
+    expected = (
+        "best"
+        if failure.best is not None
+        else ("input" if submitted is not None else "unavailable")
+    )
+    source = _decisions.choose(observation, expected)
+    if source == "best":
+        return failure.best
+    if source == "unavailable" or submitted is None:
         return None
     return Structure(id=submitted.id, atoms=submitted.atoms, parent_id=submitted.parent_id)
 

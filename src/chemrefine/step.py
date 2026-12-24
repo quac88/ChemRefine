@@ -26,7 +26,18 @@ from enum import StrEnum
 from pathlib import Path
 from typing import assert_never
 
-from chemrefine import attempts, cache, filtering, ids, io, job_log, lifecycle, nms, slurm
+from chemrefine import (
+    _decisions,
+    attempts,
+    cache,
+    filtering,
+    ids,
+    io,
+    job_log,
+    lifecycle,
+    nms,
+    slurm,
+)
 from chemrefine.config import (
     STEP_OPTION_PATHS,
     Config,
@@ -600,11 +611,10 @@ def _attempts_foreign(
     refusal, and :func:`run_step`'s advice on which command to run next, which must
     never name a rebuild that this refusal would then turn away.
     """
-    return (
-        step_cfg.nms
-        and isinstance(engine, NmsCapableEngine)
-        and bool(provenance.search_key)
-        and provenance.search_key != key.search_key
+    enabled = step_cfg.nms and isinstance(engine, NmsCapableEngine)
+    search = _decisions.Search(enabled, provenance.search_key, key.search_key)
+    return _decisions.choose(
+        search, enabled and bool(provenance.search_key) and provenance.search_key != key.search_key
     )
 
 
@@ -633,13 +643,27 @@ def _cached_outcome(
     rather than serving the wrong survivor set.
     """
     cached = cache.load_if_valid(key=key, step_dir=ctx.step_dir)
+    # A miss is decided without consulting the ledger. A failed ledger read on a
+    # hit must propagate, rather than becoming permission to run the step again.
     if cached is None:
+        observation = _decisions.Cache(may_submit, False, None, step_cfg.on_failure, False)
+        expected = "manifest" if may_submit else "refuse"
+    else:
+        failed = bool(cache.load_failure_records(ctx.step_dir))
+        observation = _decisions.Cache(
+            may_submit, True, cached.on_failure, step_cfg.on_failure, failed
+        )
+        stale_policy = _policy_conflict(cached.on_failure, step_cfg)
+        if failed and stale_policy and not may_submit:
+            expected = "refuse"
+        elif failed and (step_cfg.leaves_failures_pending or stale_policy) and may_submit:
+            expected = "repair"
+        else:
+            expected = "serve"
+    route = _decisions.choose(observation, expected)
+    if cached is None or route == "refuse":
         return None
-    failed = cache.load_failure_records(ctx.step_dir)
-    stale_policy = _policy_conflict(cached.on_failure, step_cfg)
-    if failed and stale_policy and not may_submit:
-        return None
-    if failed and (step_cfg.leaves_failures_pending or stale_policy) and may_submit:
+    if route == "repair":
         results = (
             nms.reattempt_nms(nms_engine, ctx, step_cfg, cached, key)
             if nms_engine is not None
@@ -790,9 +814,14 @@ def _incremental_step_outcome(
         return None
     manifest = cache.load_manifest(ctx.step_dir)
     if manifest is None or not manifest.files:
+        empty = _decisions.Manifest("resume", "absent" if manifest is None else "empty")
+        _decisions.choose(empty, "full-run")
         return None
     provenance = cache.load_manifest_provenance(ctx.step_dir)
-    if not (provenance.fingerprint if artifact_engine is not None else provenance.rows):
+    stamped = bool(provenance.fingerprint if artifact_engine is not None else provenance.rows)
+    state = _decisions.Manifest("resume", "stamped" if stamped else "legacy")
+    route = _decisions.choose(state, "inspect" if stamped else "refuse-unstamped")
+    if route == "refuse-unstamped":
         raise CacheError(
             f"step {step_cfg.step}: its manifest carries no provenance — a tree from before "
             f"the current cache rules, whose outputs resume can neither prove right nor "
@@ -808,6 +837,7 @@ def _incremental_step_outcome(
         for sid in current
         if sid not in provenance.rows or provenance.rows[sid][0] != current[sid][0]
     )
+    changed = _decisions.choose(_decisions.Rows("resume", current, provenance.rows), changed)
     logger.info(
         "step %d: continuing from disk — %d row(s) adopted, %d to compute (changed or new)",
         step_cfg.step,
@@ -881,9 +911,14 @@ def _adopt_product(
     upstream ensemble. A product its job never finished is a file a later step must not
     load. :func:`_run_artifact_step` moves both aside, into the next ``attemptK/``.
     """
-    if provenance.fingerprint != key.fingerprint:
+    stamp = _decisions.ArtifactStamp("resume", provenance.fingerprint, key.fingerprint)
+    expected = "run" if provenance.fingerprint != key.fingerprint else "inspect"
+    if _decisions.choose(stamp, expected) == "run":
         return None
-    if (unfinished := _unfinished(engine, ctx, manifest)) is not None:
+    unfinished = _unfinished(engine, ctx, manifest)
+    product = _decisions.Product("resume", _product_evidence(unfinished))
+    route = _decisions.choose(product, "run" if unfinished is not None else "adopt")
+    if unfinished is not None and route == "run":
         logger.warning("step %d: %s — running the job again", step_cfg.step, unfinished.why)
         return None
     logger.info("step %d: adopting the product its finished job left", step_cfg.step)
@@ -1034,6 +1069,13 @@ def _unfinished(engine: ArtifactEngine, ctx: StepContext, inputs: StepInputs) ->
     return unvouched
 
 
+def _product_evidence(unfinished: _Unfinished | None) -> _decisions.Evidence:
+    """Describe the existing completion check without reading its files again."""
+    if unfinished is None:
+        return "complete"
+    return "unverified" if unfinished.adoptable else "failed"
+
+
 def _finish_artifact_step(
     ctx: StepContext,
     step_cfg: StepConfig,
@@ -1064,7 +1106,14 @@ def _finish_artifact_step(
     product (:func:`_adopt_product`) and the job does not run again.
     """
     unfinished = _unfinished(engine, ctx, inputs)
-    if unfinished is not None and not (on_the_callers_word and unfinished.adoptable):
+    product = _decisions.Product(
+        "rebuild" if on_the_callers_word else "execute", _product_evidence(unfinished)
+    )
+    expected = "adopt"
+    if unfinished is not None:
+        expected = "warn" if on_the_callers_word and unfinished.adoptable else "refuse"
+    route = _decisions.choose(product, expected)
+    if unfinished is not None and route == "refuse":
         raise JobFailureError(
             f"step {step_cfg.step} ({step_cfg.engine}): {unfinished.why}. Nothing was "
             f"cached; its log is under {ctx.step_dir}. `chemrefine resume` runs the job "
@@ -1076,7 +1125,7 @@ def _finish_artifact_step(
                 else ", so fix the cause first."
             )
         )
-    if unfinished is not None:
+    if unfinished is not None and route == "warn":
         logger.warning(
             "step %d: %s — adopting the product on this command's word",
             step_cfg.step,
@@ -1179,6 +1228,7 @@ def rebuild_cache_step(
     key = derive_step_key(ctx, step_cfg, engine)
     manifest = cache.load_manifest(ctx.step_dir)
     if manifest is None:
+        _decisions.choose(_decisions.Manifest("rebuild", "absent"), "refuse-absent")
         # Named for what is missing rather than for the command that asked: `rebuild-cache`
         # and `rebuild-nms` both arrive here.
         raise CacheError(
@@ -1186,6 +1236,13 @@ def rebuild_cache_step(
             f"is no record of which output belongs to which structure"
         )
     provenance = cache.load_manifest_provenance(ctx.step_dir)
+    stamped = bool(
+        provenance.fingerprint if isinstance(engine, ArtifactEngine) else provenance.rows
+    )
+    state = _decisions.Manifest(
+        "rebuild", "empty" if not manifest.files else ("stamped" if stamped else "legacy")
+    )
+    _decisions.choose(state, "inspect")
     if provenance.rows:
         current = key.manifest_rows()
         foreign = sorted(
@@ -1194,6 +1251,9 @@ def rebuild_cache_step(
             if sid not in current or current[sid][0] != stored_row
         )
         unproven = sorted(sid for sid in current if sid not in provenance.rows)
+        foreign, unproven = _decisions.choose(
+            _decisions.Rows("rebuild", current, provenance.rows), (foreign, unproven)
+        )
         if foreign or unproven:
             raise CacheError(
                 f"step {step_cfg.step}: the outputs on disk were produced for a different "
@@ -1218,7 +1278,10 @@ def rebuild_cache_step(
         # step stamp is the right grain for its provenance — the row doctrine above can
         # never see it. A stamp that disagrees is proven wrong exactly as a foreign row
         # is; an absent one is unprovable and proceeds under the explicit command.
-        if provenance.fingerprint and provenance.fingerprint != key.fingerprint:
+        stamp = _decisions.ArtifactStamp("rebuild", provenance.fingerprint, key.fingerprint)
+        mismatch = bool(provenance.fingerprint) and provenance.fingerprint != key.fingerprint
+        route = _decisions.choose(stamp, "refuse-mismatch" if mismatch else "inspect")
+        if route == "refuse-mismatch":
             raise CacheError(
                 f"step {step_cfg.step}: the product on disk was produced for a different "
                 f"configuration, so re-caching it would describe a training that never "

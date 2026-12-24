@@ -2,9 +2,11 @@
 
 from collections.abc import Iterator
 from contextlib import contextmanager
+from typing import assert_never
 
 import _chemrefine_planner_test as native
 
+from chemrefine import _decisions as d
 from chemrefine import _workflow, cache
 from chemrefine.config import Config, StepConfig
 from chemrefine.step import RunPlan, StepMode, _pending_failure_error, step_dir_for
@@ -17,13 +19,23 @@ def _step(number: int) -> int:
     return number
 
 
+def _stored(value: object) -> str:
+    """A malformed historical token cannot equal a generated ASCII key or policy.
+
+    JSON also admits escaped lone surrogates that cannot cross a UTF-8 boundary.
+    Keep an actual empty stamp empty. An unrecognized stamp is still present.
+    """
+    return value if isinstance(value, str) and value.isascii() else "<invalid>"
+
+
 class NativePlanner:
     """Validate native decisions and hand the decoded plan to the normal executor."""
 
     def __init__(self) -> None:
-        if type(native.CONTRACT_VERSION) is not int or native.CONTRACT_VERSION != 1:
+        if type(native.CONTRACT_VERSION) is not int or native.CONTRACT_VERSION != 2:
             raise ValueError("unsupported planner contract")
         self.actions: list[str] = []
+        self.decisions: list[str] = []
         self.transitions: list[tuple[int, str]] = []
         self.rules: dict[StepMode, tuple[bool, bool, bool]] = {}
         for mode in StepMode:
@@ -50,6 +62,52 @@ class NativePlanner:
         )
         self.actions.append(action)
         return _workflow.Dispatch(tuple(map(_step, raw["discard"])), plan)
+
+    def recovery(self, fact: d.Observation) -> object:
+        """Pass only already-observed evidence across the native boundary."""
+        match fact:
+            case d.Identity():
+                self.decisions.append(fact.source)
+                return native.fingerprint_v2(_stored(fact.stored), fact.expected)
+            case d.Cache():
+                self.decisions.append("cache")
+                # None means a miss. An unknown policy on a hit only matters
+                # when a failure ledger makes stored backfills observable.
+                return native.cache_v2(
+                    "resume" if fact.may_submit else "cache-only",
+                    _stored(fact.stored) if fact.hit else None,
+                    fact.current,
+                    fact.failed,
+                )
+            case d.Manifest():
+                self.decisions.append("manifest")
+                return native.manifest_v2(fact.mode, fact.state)
+            case d.Rows():
+                self.decisions.append("rows")
+                changed, foreign, missing = native.rows_v2(
+                    {sid: row for sid, (row, _) in fact.current.items()},
+                    {sid: _stored(row) for sid, (row, _) in fact.stored.items()},
+                )
+                return changed if fact.mode == "resume" else (foreign, missing)
+            case d.Search():
+                self.decisions.append("search")
+                return native.search_conflict_v2(fact.enabled, _stored(fact.stored), fact.current)
+            case d.ArtifactStamp():
+                self.decisions.append("artifact-stamp")
+                return native.artifact_stamp_v2(fact.mode, _stored(fact.stored), fact.current)
+            case d.Product():
+                self.decisions.append("product")
+                return native.product_v2(fact.mode, fact.evidence)
+            case d.Retry():
+                self.decisions.append("retry")
+                return native.retry_v2(
+                    fact.stage, fact.kind.name, fact.has_best, fact.stale, fact.spent
+                )
+            case d.Retention():
+                self.decisions.append("policy")
+                return native.policy_v2(fact.policy, fact.has_best, fact.has_input)
+            case _:
+                assert_never(fact)
 
     def may_submit(self, mode: StepMode) -> bool:
         return self.rules[mode][0]

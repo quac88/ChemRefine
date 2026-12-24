@@ -1,5 +1,9 @@
 //! Private test adapter. The installed ChemRefine package never imports this module.
 
+mod cache;
+mod provenance;
+mod retry;
+
 use std::num::NonZeroUsize;
 
 use chemrefine_core::{
@@ -106,6 +110,15 @@ fn report_scope_v1(
     })
 }
 
+fn failure_policy(policy: &str) -> PyResult<FailurePolicy> {
+    match policy {
+        "stop" => Ok(FailurePolicy::Stop),
+        "skip" => Ok(FailurePolicy::Skip),
+        "best" => Ok(FailurePolicy::Best),
+        _ => Err(PyValueError::new_err("unknown failure policy")),
+    }
+}
+
 /// Decide whether to read the ledger, stop or proceed after the summary.
 #[pyfunction]
 fn after_step_v1(
@@ -114,12 +127,7 @@ fn after_step_v1(
     has_survivors: bool,
     ledger: &str,
 ) -> PyResult<&'static str> {
-    let policy = match policy {
-        "stop" => FailurePolicy::Stop,
-        "skip" => FailurePolicy::Skip,
-        "best" => FailurePolicy::Best,
-        _ => return Err(PyValueError::new_err("unknown failure policy")),
-    };
+    let policy = failure_policy(policy)?;
     let ledger = match ledger {
         "not-read" => Ledger::NotRead,
         "empty" => Ledger::Empty,
@@ -138,7 +146,10 @@ fn after_step_v1(
 
 #[pymodule]
 fn _chemrefine_planner_test(module: &Bound<'_, PyModule>) -> PyResult<()> {
-    module.add("CONTRACT_VERSION", 1)?;
+    module.add("CONTRACT_VERSION", 2)?;
+    cache::register(module)?;
+    provenance::register(module)?;
+    retry::register(module)?;
     module.add_function(wrap_pyfunction!(plan_v1, module)?)?;
     module.add_function(wrap_pyfunction!(mode_rules_v1, module)?)?;
     module.add_function(wrap_pyfunction!(report_scope_v1, module)?)?;
