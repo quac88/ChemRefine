@@ -1,0 +1,17 @@
+[package]
+name = "chemrefine-planner-test"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+rust-version = "1.85"
+
+[lib]
+name = "_chemrefine_planner_test"
+crate-type = ["cdylib"]
+test = false
+doctest = false
+
+[dependencies]
+chemrefine-core = { path = "../chemrefine-core" }
+pyo3 = "0.30.1"
