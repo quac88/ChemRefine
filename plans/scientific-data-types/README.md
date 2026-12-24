@@ -11,6 +11,7 @@ Consider the question *Can I take the output of a geometry optimization and trai
 | Decision | Guide |
 | --- | --- |
 | What lives on a structure, what gets its own record and how references work | [Record design and directory](records.md) |
+| What can go wrong when two tasks exchange data | [Two real examples from the archived water and HCN runs](worked-examples.md) |
 | What each task needs, what it can return and when a connection fails | [All 61 task interfaces](tasks.md) |
 | How PROMap can be built as a reusable workflow | [Reaction preparation, mapping and ranking](promap.md) |
 | How an electronic solver, trained model or circuit can be reused safely | [Handoffs across engines and tasks](handoffs.md) |

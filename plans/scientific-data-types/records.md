@@ -35,6 +35,23 @@ A chemistry program can center, rotate or reorder a submitted frame. Retain the 
 
 **Store everything else by reference.** A molecular graph, charges, electronic root, energy, Hessian, thermochemistry, parent history, scores and log files have their own meanings and revision histories. A creation-state hint on a frame never overrides an evaluation's D10. Several graphs and several spin states can refer to one D01. An atom's origin in a solvent fragment survives even if its current covalent component changes.
 
+### Where the existing structure fields go
+
+The [fork's Structure](../../src/chemrefine/state.py#L36-L135) is a useful view of one result. A future implementation could preserve that view for existing callers and resolve the following scientific owners underneath it. This is a read mapping, not a request to migrate old runs.
+
+| Current fields | Proposed owner | Important qualification |
+| --- | --- | --- |
+| `id`, `parent_id` | D01 lineage and D02 member occurrence | A parent can have many children. A merged structure needs D32 references to all source occurrences. |
+| `atoms` | D01 plus D09 source and D32 row evidence | Preserve symbols and coordinates in order. Retain supplied isotope, masses, cell and periodic axes where available. |
+| `energy_hartree` | D03 | An old number can be displayed even if its effective state or reference cannot be reconstructed. Restrict comparisons accordingly. |
+| `forces_ev_per_a` | D04 | Require the geometry, state, axes, row mapping and matching evaluation for a training join. |
+| `converged`, `terminated_normally` | Evaluation and attempt status | Neither flag substitutes for the other. Neither alone assigns a stationary point. |
+| `gibbs_hartree`, `enthalpy_hartree`, `energy_zpe_hartree` | D06 | These fields are totals. Preserve missing conditions explicitly rather than inferring a temperature or standard state. |
+| `imaginary_freqs`, `frequencies`, `normal_modes` | D05 | Tables can survive without the vectors. Keep an empty imaginary subset distinct from a missing table. |
+| `resolved_from` | D18 selection and D02 occurrence history | Link to the accepted child's evidence. Do not create an extra scientific observation for the promotion. |
+
+The [current serializer](../../src/chemrefine/cache.py#L530-L579) retains only symbols and positions from the atom object and omits mode-vector arrays. A reader cannot infer that an old result had no isotope labels or periodic boundaries merely because those fields are absent. Keep unknown context explicit. Let a future opt-in record preserve it at import, before a simpler representation is written.
+
 ### Shared header
 
 Each record identifies a type, definition version, optional narrower variant, its immutable revision, producer or import, direct source revisions with roles and production status. Calculations also bind the exact effective settings and evaluation. An imported value can name a source document, frame and location. Future workflow releases should additionally identify the release and the fully scoped invocation within its parent.

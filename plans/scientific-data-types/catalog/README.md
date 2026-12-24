@@ -63,7 +63,7 @@ Compare **J13** and **P05**. A single unresolved permutation cannot drive an aut
 - **Reaction** adds T55–T61, building on T49–T54. The design keeps PROMap as a composition of operations. No implementation or benchmark validation is implied.
 - **Extension** covers additional checks and proposals such as structured NMR and typed endpoint inputs. **Development** describes proposed quantum exports on a separate development line.
 
-This edition includes **40 record families, 296 field groups including the shared header, 478 input/output relationships and 245 example connections**. Of the connections, 194 come from the original task handbook. Of all 245, 26 are explicitly blocked uses. The input/output total reconciles with the companion topology plan as follows.
+This edition includes **40 record families, 296 field groups including the shared header, 478 input/output relationships and 245 example connections**. Of the connections, 194 come from the original task handbook. Of all 245, 26 are explicitly blocked uses. The 401 task, record, direction, role and condition combinations from the topology reference are preserved. The remaining 77 relationships describe proposed additions.
 
 | Contribution | Rows | Running total |
 | --- | ---: | ---: |

@@ -15,10 +15,11 @@ The planning work uses three evidence levels. Keep them separate when deciding w
 ### Inventory reconciliation
 
 - The earlier 102 inventory numbers occur once each under the original 48 task roles. T29, T33, T35 and T37 organize existing capabilities without an additional source number.
-- T01–T54 and D01–D37 preserve the task and record names in the companion topology tables. All 341 earlier input/output conditions were retained. The 60 input/output roles for T49–T54 match by task, type, direction and role.
-- The combined catalog adds explicit dependencies on the earlier tasks and the seven endpoint workflow operations. It has 61 tasks, 40 record families, 296 field groups with the common header, 478 task-to-record relationships and 245 example connections. See the [count reconciliation](catalog/README.md#coverage-and-provenance).
+- T01–T54 and D01–D37 preserve the task and record names in the companion topology tables. All 401 shared inputs and outputs match by task, type, direction, role and condition. They include the original 341 and the 60 topology relationships for T49–T54.
+- The combined catalog adds 77 relationships covering new checks on earlier tasks, development exports and the seven endpoint workflow operations. It has 61 tasks, 40 record families, 296 field groups with the common header, 478 task-to-record relationships and 245 example connections. See the [count reconciliation](catalog/README.md#coverage-and-provenance).
 - Every task has an input and an output role. Every listed task and record reference resolves. External sources and terminal reports are [identified separately](catalog/README.md#reading-inputs-and-outputs). Preserving a result does not make the current step its producer.
 - The 194 connections in the earlier handbook and 34 companion review situations are preserved. Thirty additional scenarios cover the proposed reaction workflow and other boundaries. The 64 review cases contain **18 proceed, 30 block and 16 withhold** decisions. These are expected decisions for future tests.
+- [All 14 existing Structure attributes](records.md#where-the-existing-structure-fields-go) are accounted for. The [worked examples](worked-examples.md) were checked directly against the archived water labels and HCN results, including the original and energy-sorted scan order, empty versus missing imaginary-mode data and the identity of the promoted child.
 - The [hydrogen permutation](promap.md#follow-one-candidate-through-the-row-conventions) covers all six positions and composing the two inverse views returns the identity in both directions. This is a row-order check only.
 
 ### Existing tests used as evidence
