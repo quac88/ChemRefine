@@ -1,9 +1,9 @@
 # ChemRefine recovery planner
 
 The offline suite runs ChemRefine's Python executor with plans from Rust and compares
-the results with ordinary Python runs. Production always uses Python planning. There
-is no user switch or native import in the installed package. The private test wheel
-stays outside the release build.
+the results with ordinary Python runs. Published artifacts keep Python planning and
+require no Rust installation. The [packaging rehearsal](packaging/README.md) exercises
+the same private adapter in an isolated platform wheel. There is no user switch.
 
 ## What is checked
 
@@ -44,7 +44,7 @@ that a finished result with a permission error survives without resubmission.
 
 ## Recorded workflows
 
-The [trial adapter](parity/native_planner.py) supplies a planner inside a scoped
+The [trial adapter](parity/_native.py) supplies a planner inside a scoped
 context. Python resolves the target, checks the whole plan against the requested
 action before any discard, and passes the decoded Rust plan to the same
 `pipeline.run` used by the CLI. The binding supplies the permissions, report
@@ -97,7 +97,7 @@ maturin build --release --locked --manifest-path rust/chemrefine-python/Cargo.to
 python -m pip install --no-deps --no-index --force-reinstall "$wheelhouse"/chemrefine_planner_test-*.whl
 python -m pytest -q rust/parity/compare_planner.py rust/parity/recorded_workflows.py \
   rust/parity/scoped_replay.py rust/parity/cache_cases.py rust/parity/recovery_cases.py \
-  rust/parity/artifact_cases.py rust/parity/retry_cases.py
+  rust/parity/artifact_cases.py rust/parity/retry_cases.py rust/packaging/test_release_artifacts.py
 ```
 
 When a decision changes, update the Python characterization and the Rust tests

@@ -1,0 +1,98 @@
+"""Exercise preselection fallback and postselection failures in an installed native wheel."""
+
+# ruff: noqa: S101 -- executable regression checks
+import logging
+import sys
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import Mock
+
+import pytest
+from typer.testing import CliRunner
+
+from chemrefine import __version__, _workflow, pipeline, recovery
+from chemrefine import _chemrefine_planner_test as binding
+from chemrefine.cli import app
+from chemrefine.config import load_config
+from chemrefine.errors import ChemRefineError
+
+# -I excludes the checkout. Only add the local test helpers after the installed imports.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from replay_install import _isolate, replay, snapshot
+
+
+def _resume(case, expected):
+    """Prove the CLI chose the expected planner and ran the pipeline exactly once."""
+    with pytest.MonkeyPatch.context() as patch:
+        _isolate(patch, case.root / "home", expected)
+        result = CliRunner().invoke(app, ["resume", str(case.config_path)])
+        assert result.exit_code == 0, (result.exception, result.output)
+
+
+def _fault(case, method):
+    """Break an operation only after the executor has received a valid native plan."""
+    config = load_config(case.config_path)
+    failure = Mock(side_effect=RuntimeError("injected planner failure"))
+    select = _workflow.for_plan
+    with pytest.MonkeyPatch.context() as patch:
+
+        def inject(plan):
+            planner = select(plan)
+            assert planner is not None
+            patch.setattr(binding, method, failure)
+            return planner
+
+        patch.setattr(_workflow, "for_plan", inject)
+        _isolate(patch, case.root / "home", "rust")
+        with pytest.raises(ChemRefineError) as caught:
+            recovery.execute(config, recovery.Action.RESUME)
+        assert caught.value.exit_code == 1, caught.value
+        failure.assert_called_once()
+    assert not (case.output_dir / pipeline.RUN_LOCK_NAME).exists()
+
+
+def main():
+    if not __debug__:
+        raise RuntimeError("fault checks require assertions")
+    # Avoid keeping a CliRunner capture stream after its invocation ends.
+    logging.basicConfig(handlers=[logging.NullHandler()])
+    assert __version__ == binding.PACKAGE_VERSION and binding.CONTRACT_VERSION == 2
+    with TemporaryDirectory() as tmp:
+        case = replay.extract_case(replay.recording("conformers"), Path(tmp))
+        replay.relocate(case)
+        _resume(case, "rust")
+        before = snapshot(case)
+        caches = [p for p in case.output_dir.glob("*/_cache/*") if p.is_file()]
+        assert caches
+        stamps = {p: (p.stat().st_ino, p.stat().st_mtime_ns) for p in caches}
+
+        for key, value in [
+            ("PACKAGE_VERSION", None),
+            ("PACKAGE_VERSION", "other"),
+            ("CONTRACT_VERSION", None),
+            ("CONTRACT_VERSION", 999),
+            ("CONTRACT_VERSION", 2.0),
+            ("plan_v1", None),
+            ("mode_rules_v1", len),  # Even a builtin must return valid permissions.
+        ]:
+            with pytest.MonkeyPatch.context() as patch:
+                if value is None:
+                    patch.delattr(binding, key)
+                else:
+                    patch.setattr(binding, key, value)
+                _resume(case, "python")
+                assert snapshot(case) == before, key
+        _resume(case, "rust")
+
+        for method in ("report_scope_v1", "fingerprint_v2", "after_step_v1"):
+            _fault(case, method)
+            # A transition failure may interrupt the CSV after its first row.
+            # The next resume must restore the report without rewriting a cache.
+            _resume(case, "rust")
+            assert snapshot(case) == before, method
+            assert {p: (p.stat().st_ino, p.stat().st_mtime_ns) for p in caches} == stamps
+    print("Verified fallback, failure without replay and clean recovery")
+
+
+if __name__ == "__main__":
+    main()

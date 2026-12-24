@@ -104,13 +104,53 @@ jobs:
           python -m pip install --no-deps --no-index "$RUNNER_TEMP"/planner/chemrefine_planner_test-*.whl
           python -m pytest -q rust/parity/compare_planner.py rust/parity/recorded_workflows.py \
             rust/parity/scoped_replay.py rust/parity/cache_cases.py rust/parity/recovery_cases.py \
-            rust/parity/artifact_cases.py rust/parity/retry_cases.py --junitxml=planner.xml
+            rust/parity/artifact_cases.py rust/parity/retry_cases.py \
+            rust/packaging/test_release_artifacts.py --junitxml=planner.xml
           python - <<'PY'
           from xml.etree import ElementTree
           skipped = ElementTree.parse("planner.xml").findall(".//skipped")
           if skipped:
               raise SystemExit(f"{len(skipped)} planner comparison(s) skipped")
           PY
+
+  # The consumer phase runs only against a local wheelhouse. Experimental
+  # binaries and simulated later releases stay in this runner's temporary tree.
+  planner-packaging:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.12", "3.13", "3.14"]
+    env:
+      RUSTUP_TOOLCHAIN: "1.87.0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+      - name: Stage Python and native candidates without publishing
+        run: |
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+          python -m pip install build 'hatchling>=1.27' 'wheel==0.48.0' 'maturin==1.17.0' abi3audit
+          python -I rust/packaging/build_candidate.py "$RUNNER_TEMP/packages"
+          python -I scripts/check_release_artifacts.py "$RUNNER_TEMP/packages/pure"
+          abi3audit --strict --summary "$RUNNER_TEMP"/packages/{candidate,upgrade}/*.whl
+      - name: Download dependencies for clean offline consumers
+        run: |
+          python - <<'PY' > "$RUNNER_TEMP/requirements.txt"
+          import tomllib
+          with open("pyproject.toml", "rb") as f:
+              project = tomllib.load(f)
+          for requirement in project["project"]["dependencies"] + project["build-system"]["requires"]:
+              print(requirement)
+          PY
+          python -m pip download --only-binary=:all: --dest "$RUNNER_TEMP/dependencies" \
+            -r "$RUNNER_TEMP/requirements.txt" editables 'pytest>=8'
+      - name: Verify clean installs, upgrade, downgrade and rollback without Rust
+        run: python -I rust/packaging/rehearse.py "$RUNNER_TEMP/packages" "$RUNNER_TEMP/dependencies"
 
   test:
     runs-on: ubuntu-latest
@@ -501,7 +541,8 @@ jobs:
       # prints the packaged introspection document, `engines --json` the registry.
       - name: Install the wheel and exercise the entry point
         run: |
-          pip install dist/*.whl
+          python -I scripts/check_release_artifacts.py dist
+          pip install dist/*-py3-none-any.whl
           chemrefine --version
           chemrefine --help > /dev/null
           chemrefine validate examples/first_run/input.yaml
@@ -519,7 +560,7 @@ jobs:
       - name: Describe what the wheel brings with it
         run: |
           python -m venv --without-pip "$RUNNER_TEMP/installed"
-          pip --python "$RUNNER_TEMP/installed/bin/python" install --quiet dist/*.whl
+          pip --python "$RUNNER_TEMP/installed/bin/python" install --quiet dist/*-py3-none-any.whl
           python -m venv "$RUNNER_TEMP/sbom-tool"
           "$RUNNER_TEMP/sbom-tool/bin/pip" install --quiet cyclonedx-bom
           "$RUNNER_TEMP/sbom-tool/bin/cyclonedx-py" environment \
@@ -606,6 +647,7 @@ jobs:
     needs:
       - pre-commit
       - rust-planner
+      - planner-packaging
       - test
       - extras-resolve
       - floors
