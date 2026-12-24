@@ -1,0 +1,136 @@
+"""Run the private planner boundary with the ordinary Python test dependencies."""
+
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
+from pathlib import Path
+from threading import Barrier
+from unittest.mock import Mock, call
+
+import pytest
+from ase import Atoms
+
+from chemrefine import _workflow, cache, io, pipeline, recovery
+from chemrefine.config import Config, StepConfig
+from chemrefine.errors import ChemRefineError
+from chemrefine.recovery import Action
+from chemrefine.step import RunPlan, StepMode
+
+
+def _config(root: Path) -> Config:
+    seed = root / "seed.xyz"
+    io.write_single_xyz(Atoms("H"), seed)
+    return Config(
+        input=seed,
+        output_dir=root / "outputs",
+        steps=[
+            StepConfig(step=i, name=name, engine="fake", operation="opt_sp")
+            for i, name in enumerate(("screen", "refine"), start=1)
+        ],
+    )
+
+
+@contextmanager
+def _candidate(dispatch: _workflow.Dispatch):
+    planner = Mock(spec=_workflow.Planner)
+    planner.prepare.return_value = dispatch
+    planner.may_submit.side_effect = StepMode.may_submit
+    planner.ordinary.side_effect = StepMode.runs_through_run_step
+    planner.best_effort.side_effect = lambda step, last: RunPlan(stop_after=last).best_effort(step)
+    planner.stop_after_summary.return_value = False
+    token = _workflow.candidate.set(planner)
+    try:
+        yield planner
+    finally:
+        _workflow.candidate.reset(token)
+
+
+def test_named_rerun_uses_the_candidate_for_the_whole_pipeline(tmp_path):
+    config = _config(tmp_path)
+    recovery.execute(config, Action.RUN)
+    plan = RunPlan()
+    with _candidate(_workflow.Dispatch((2,), plan)) as planner:
+        assert recovery.execute(config, Action.RERUN, "refine") == 0
+    planner.prepare.assert_called_once_with((1, 2), "rerun", 2)
+    assert planner.may_submit.call_args_list == [call(StepMode.RESUME)] * 2
+    assert planner.best_effort.call_args_list == [call(1, None), call(2, None)]
+    assert planner.ordinary.call_args_list == [call(StepMode.RESUME)] * 2
+    assert planner.stop_after_summary.call_args_list == [
+        call(config, step, StepMode.RESUME, True) for step in config.steps
+    ]
+    first, second = (config.step_dir(step) / "0" / "attempt1" for step in config.steps)
+    assert not first.exists()
+    assert second.is_dir()
+    assert _workflow.for_plan(plan) is None
+
+
+@pytest.mark.parametrize(
+    ("action", "target", "discard", "plan"),
+    [
+        (Action.RERUN, 2, (1,), RunPlan()),
+        (Action.RUN, None, (1, 2), RunPlan()),
+        (Action.REBUILD_CACHE, 1, (), RunPlan(default=StepMode.EXECUTE)),
+        (
+            Action.RERUN_ERRORS,
+            1,
+            (),
+            RunPlan(StepMode.CACHE_ONLY, {2: StepMode.RESUME, 1: StepMode.RESUME}),
+        ),
+    ],
+)
+def test_plan_mismatch_precedes_every_discard_and_submission(
+    tmp_path, monkeypatch, action, target, discard, plan
+):
+    config = _config(tmp_path)
+    monkeypatch.setattr(recovery, "invalidate_step", lambda *_: pytest.fail("discarded work"))
+    monkeypatch.setattr(pipeline, "run", lambda *_: pytest.fail("entered pipeline"))
+    with (
+        _candidate(_workflow.Dispatch(discard, plan)),
+        pytest.raises(ChemRefineError, match="planner disagrees"),
+    ):
+        recovery.execute(config, action, target)
+
+
+def test_executor_obeys_the_candidate_stop_instead_of_only_observing_it(tmp_path):
+    """A forced early stop distinguishes execution from a second shadow comparison."""
+    config = _config(tmp_path)
+    with _candidate(_workflow.Dispatch((), RunPlan())) as planner:
+        planner.stop_after_summary.return_value = True
+        assert recovery.execute(config, Action.RESUME) == 0
+    first, second = map(config.step_dir, config.steps)
+    assert cache.has_results(first)
+    assert not cache.has_results(second)
+
+
+def test_failing_inner_run_restores_the_outer_selection(tmp_path):
+    config = _config(tmp_path)
+    outer, inner = RunPlan(), RunPlan()
+    with _candidate(_workflow.Dispatch((), outer)) as enclosing, _workflow.bind(outer, enclosing):
+        # An equal plan passed directly must not inherit the enclosing planner.
+        assert len(pipeline.run(config, RunPlan())) == 2
+        enclosing.may_submit.assert_not_called()
+        with _candidate(_workflow.Dispatch((), inner)) as planner:
+            planner.stop_after_summary.side_effect = RuntimeError("planner fault")
+            with pytest.raises(RuntimeError, match="planner fault"):
+                recovery.execute(config, Action.RESUME)
+        assert _workflow.for_plan(outer) is enclosing
+        assert _workflow.for_plan(inner) is None
+    assert _workflow.for_plan(outer) is None
+    assert all(outcome.cache_hit for outcome in pipeline.run(config, inner))
+    planner.stop_after_summary.assert_called_once()
+
+
+def test_concurrent_bindings_are_local_even_for_the_same_plan():
+    plan = RunPlan()
+    both_bound = Barrier(2, timeout=10)
+
+    def check_binding():
+        with _candidate(_workflow.Dispatch((), plan)) as planner, _workflow.bind(plan, planner):
+            both_bound.wait()
+            isolated = _workflow.candidate.get() is _workflow.for_plan(plan) is planner
+            both_bound.wait()
+            assert isolated
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        futures = [pool.submit(check_binding) for _ in range(2)]
+        for future in futures:
+            future.result()

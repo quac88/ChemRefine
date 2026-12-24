@@ -1114,10 +1114,15 @@ def halt_if_pending(config: Config, step_cfg: StepConfig, mode: StepMode) -> Non
     if not mode.can_halt():
         return
     if cache.load_failure_records(step_dir_for(config, step_cfg)):
-        raise ChemRefineError(
-            f"step {step_cfg.step} halted (on_failure=stop); fix the failed "
-            f"job(s) and run `chemrefine resume` (or `rerun-errors {step_cfg.step}`)"
-        )
+        raise _pending_failure_error(step_cfg)
+
+
+def _pending_failure_error(step_cfg: StepConfig) -> ChemRefineError:
+    """The public refusal after a step's pending failures have been confirmed."""
+    return ChemRefineError(
+        f"step {step_cfg.step} halted (on_failure=stop); fix the failed "
+        f"job(s) and run `chemrefine resume` (or `rerun-errors {step_cfg.step}`)"
+    )
 
 
 def rebuild_cache_step(

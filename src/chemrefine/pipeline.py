@@ -35,7 +35,7 @@ from typing import NamedTuple, NoReturn
 import numpy as np
 from ase import Atoms
 
-from chemrefine import filtering, ids, io, slurm
+from chemrefine import _workflow, filtering, ids, io, slurm
 from chemrefine.config import Config, StepConfig
 from chemrefine.engines import preflight_backends, preflight_steps
 from chemrefine.errors import ConfigError, NoUsableCacheError, OutputTreeError, RunLockError
@@ -774,6 +774,7 @@ def run(config: Config, plan: RunPlan | None = None) -> list[StepOutcome]:
     archiving and resubmitting this one's in-flight work.
     """
     plan = plan if plan is not None else RunPlan()
+    planner = _workflow.for_plan(plan)
     with run_lock(config.output_dir):
         # Lock first, fence second: the lock answers for live *drivers*, the fence for a
         # dead driver's live *jobs* — and it must run before anything mutates the tree.
@@ -804,7 +805,15 @@ def run(config: Config, plan: RunPlan | None = None) -> list[StepOutcome]:
         # exemption: a step that cannot submit reaches `ChemRefineError` from `run_step` if
         # its cache is unusable, never the engine, so it never reaches the `prepare` this
         # walk stands before.
-        submittable = [cfg for cfg in config.steps if plan.for_step(cfg.step).may_submit()]
+        submittable = [
+            cfg
+            for cfg in config.steps
+            if (
+                planner.may_submit(plan.for_step(cfg.step))
+                if planner is not None
+                else plan.for_step(cfg.step).may_submit()
+            )
+        ]
         preflight_backends(submittable)
         preflight_steps(submittable, charge=config.charge, multiplicity=config.multiplicity)
         # A key no reader declares changes nothing, and the walk says so as `chemrefine
@@ -828,7 +837,12 @@ def run(config: Config, plan: RunPlan | None = None) -> list[StepOutcome]:
                 step_cfg.engine,
             )
             mode = plan.for_step(step_cfg.step)
-            if plan.best_effort(step_cfg.step):
+            best_effort = (
+                planner.best_effort(step_cfg.step, plan.stop_after)
+                if planner is not None
+                else plan.best_effort(step_cfg.step)
+            )
+            if best_effort:
                 # Past a scoped rebuild's target the walk is reporting, not computing:
                 # serve what the current configuration can vouch for — a cache *load*,
                 # never a re-parse and never a submission — and let the first cache it
@@ -841,9 +855,12 @@ def run(config: Config, plan: RunPlan | None = None) -> list[StepOutcome]:
                     logger.info("stopping the report at step %d: %s", step_cfg.step, e)
                     break
             else:
+                ordinary = (
+                    planner.ordinary(mode) if planner is not None else mode.runs_through_run_step()
+                )
                 outcome = (
                     run_step(config, step_cfg, state, mode=mode)
-                    if mode.runs_through_run_step()
+                    if ordinary
                     else rebuild_cache_step(config, step_cfg, state)
                 )
             outcomes.append(outcome)
@@ -855,8 +872,12 @@ def run(config: Config, plan: RunPlan | None = None) -> list[StepOutcome]:
             # Single halt point, reached by every mode: an on_failure=stop step with
             # pending failures stops the run here, after its successes are cached and
             # summarised. Which modes may halt is `StepMode.can_halt`.
-            halt_if_pending(config, step_cfg, mode)
-            if not state:
+            if planner is None:
+                halt_if_pending(config, step_cfg, mode)
+                stop = not state
+            else:
+                stop = planner.stop_after_summary(config, step_cfg, mode, bool(state))
+            if stop:
                 logger.warning(
                     "step %d produced no survivors; stopping pipeline early",
                     step_cfg.step,
