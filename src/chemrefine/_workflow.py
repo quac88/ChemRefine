@@ -1,15 +1,15 @@
 """Private decision boundary for exercising a candidate planner.
 
-Normal calls use the Python reference, even when a native test wheel is installed.
-The test harness supplies a planner explicitly and resets it when the run ends.
-Neither the executor nor this module imports a native binding.
+The universal package and source installs always select Python. An isolated candidate
+wheel may supply a matching planner. Resolve once, before the first action effect, and
+keep the selection through nested calls even when the choice was Python.
 """
 
 from __future__ import annotations
 
 from collections.abc import Iterator
 from contextlib import contextmanager
-from contextvars import ContextVar
+from contextvars import ContextVar, copy_context
 from typing import NamedTuple, Protocol
 
 from chemrefine import _decisions
@@ -49,6 +49,21 @@ class Planner(Protocol):
 
 candidate: ContextVar[Planner | None] = ContextVar("candidate", default=None)
 _active: ContextVar[tuple[RunPlan, Planner] | None] = ContextVar("active", default=None)
+
+
+@contextmanager
+def selection() -> Iterator[None]:
+    """Keep an explicit trial or enclosing selection, including a Python fallback."""
+    if candidate in copy_context():
+        yield
+        return
+    from chemrefine import _native
+
+    token = candidate.set(_native.load())
+    try:
+        yield
+    finally:
+        candidate.reset(token)
 
 
 @contextmanager

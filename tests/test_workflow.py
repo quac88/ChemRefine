@@ -188,3 +188,23 @@ def test_recovery_selection_is_restored_after_nested_runs(tmp_path):
         assert _decisions.choose(_decisions.Identity("fingerprint", "x", "x"), True)
     assert len(observations) == 7
     assert not _decisions.choose(_decisions.Identity("fingerprint", "x", "z"), False)
+
+
+@pytest.mark.parametrize("fallback", [True, False])
+def test_installed_selection_is_pinned_through_nested_calls_and_resets(monkeypatch, fallback):
+    """Resolve once, including a missing binding. Reconsider after a failed action."""
+    from chemrefine import _native
+
+    first = None if fallback else Mock(spec=_workflow.Planner)
+    second = Mock(spec=_workflow.Planner)
+    load = Mock(side_effect=[first, second])
+    monkeypatch.setattr(_native, "load", load)
+    with pytest.raises(RuntimeError, match="stop"), _workflow.selection(), _workflow.selection():
+        assert _workflow.candidate.get() is first
+        load.assert_called_once_with()
+        raise RuntimeError("stop")
+    assert _workflow.candidate.get() is None
+    with _workflow.selection():
+        assert _workflow.candidate.get() is second
+    assert _workflow.candidate.get() is None
+    assert load.call_count == 2

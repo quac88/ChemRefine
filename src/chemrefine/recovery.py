@@ -369,5 +369,6 @@ def execute(
         # manifest; the lease ledgers survive it, so the inner fence re-reads the same
         # evidence and finds it already swept.)
         pipeline.require_no_live_jobs(config)
-        handler(config, target)
+        with _workflow.selection():
+            handler(config, target)
     return 0

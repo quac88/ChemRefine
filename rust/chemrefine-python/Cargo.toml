@@ -12,6 +12,9 @@ crate-type = ["cdylib"]
 test = false
 doctest = false
 
+[features]
+bundled = ["pyo3/abi3-py311"]
+
 [dependencies]
 chemrefine-core = { path = "../chemrefine-core" }
 pyo3 = "0.30.1"

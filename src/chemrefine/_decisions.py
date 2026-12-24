@@ -18,6 +18,14 @@ from chemrefine.errors import ChemRefineError
 from chemrefine.state import FailureKind
 
 
+def pending_message(number: int) -> str:
+    """Give the Python executor and the bundled planner the same recovery advice."""
+    return (
+        f"step {number} halted (on_failure=stop); fix the failed "
+        f"job(s) and run `chemrefine resume` (or `rerun-errors {number}`)"
+    )
+
+
 class Identity(NamedTuple):
     """A stored cache or sidecar identity and the one required now."""
 
