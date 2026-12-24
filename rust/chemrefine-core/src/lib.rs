@@ -2,7 +2,10 @@
 #![forbid(unsafe_code)]
 #![deny(missing_docs)]
 
+pub mod cache;
 mod plan;
+pub mod provenance;
+pub mod retry;
 mod transition;
 
 pub use plan::{report_scope, Action, Plan, PlanError, ReportScope, StepMode};
