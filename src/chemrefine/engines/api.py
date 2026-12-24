@@ -66,6 +66,7 @@ from pathlib import Path
 from typing import Any, ClassVar, Protocol, runtime_checkable
 
 import numpy as np
+from ase import Atoms
 from numpy.typing import NDArray
 
 from chemrefine.config import StepConfig, fold_engine_name
@@ -549,6 +550,25 @@ class StructureArtifacts(Protocol):
         ...
 
 
+@dataclass(frozen=True)
+class ScientificRoute:
+    """One validated job type and the input and evidence readers that belong to it."""
+
+    kind: str
+    render: Callable[[Path], str]
+    verify: Callable[[StepContext, str, str, Structure, Structure], tuple[int, ...]]
+    restart: Callable[[str, str, Atoms], tuple[Atoms, tuple[int, ...]]] | None = None
+
+
+@runtime_checkable
+class GeometryTracking(CalculationEngine, StructureArtifacts, Protocol):
+    """A provider that can trace each output atom to an input, even after motion."""
+
+    def scientific_route(self, ctx: StepContext) -> ScientificRoute:
+        """Resolve the supported task from the actual input before submission."""
+        ...
+
+
 @runtime_checkable
 class FixedGeometryForces(CalculationEngine, StructureArtifacts, Protocol):
     """An adapter that can prove a one-to-one energy and force evaluation.
@@ -844,6 +864,7 @@ _CAPABILITIES: tuple[tuple[type, frozenset[str]], ...] = tuple(
         TemplateChecking,
         NmsCapableEngine,
         FixedGeometryForces,
+        GeometryTracking,
     )
 )
 """The capabilities an engine takes by declaring members, each with its own members — those

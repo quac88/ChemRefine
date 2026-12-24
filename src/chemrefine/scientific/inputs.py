@@ -26,7 +26,7 @@ from chemrefine import io
 _Vector = tuple[float, float, float]
 
 
-def _check_electrons(symbols: tuple[str, ...], charge: int, multiplicity: int) -> None:
+def check_electrons(symbols: tuple[str, ...], charge: int, multiplicity: int) -> None:
     """Check the spin range and parity for an isolated molecule's full electron count."""
     electrons = sum(atomic_numbers[s] for s in symbols) - charge
     if not 0 <= multiplicity - 1 <= electrons or (electrons - multiplicity + 1) % 2:
@@ -93,7 +93,7 @@ class Frame(BaseModel):
         if self.formal_charges is not None and sum(self.formal_charges) != self.charge:
             raise ValueError("formal charges must sum to the reported charge")
         if self.charge is not None and self.multiplicity is not None and not any(self.pbc):
-            _check_electrons(self.symbols, self.charge, self.multiplicity)
+            check_electrons(self.symbols, self.charge, self.multiplicity)
         if self.added_hydrogens and any(
             added and symbol != "H"
             for symbol, added in zip(self.symbols, self.added_hydrogens, strict=True)
@@ -150,7 +150,7 @@ class Frame(BaseModel):
             )
         if self.multiplicity is not None and multiplicity != self.multiplicity:
             raise ValueError(f"requested multiplicity conflicts with source {self.multiplicity}")
-        _check_electrons(self.symbols, charge, multiplicity)
+        check_electrons(self.symbols, charge, multiplicity)
         # Disconnected fragments can be embedded on top of one another. Use
         # the job writer's actual precision, including the signed-zero case.
         rows = io.plain_xyz_text(self.as_atoms()).splitlines()[2:]

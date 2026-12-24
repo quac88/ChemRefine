@@ -21,8 +21,10 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import ClassVar
 
+from ase import Atoms
+
 from chemrefine.engines._job import JobEngine
-from chemrefine.engines.api import NmsInputInfo, ParsedResult, RunBlock, register
+from chemrefine.engines.api import NmsInputInfo, ParsedResult, RunBlock, ScientificRoute, register
 from chemrefine.engines.orca import input as orca_input
 from chemrefine.engines.orca import inspect, output
 from chemrefine.ids import StepTemplate, require_template, step_relative
@@ -92,19 +94,49 @@ class OrcaEngine(JobEngine):
 
     def force_input_renderer(self, ctx: StepContext) -> Callable[[Path], str]:
         """Restrict identity transfer to a single native fixed-geometry gradient."""
-        template = require_template(ctx.template, label=self.label)
-        if (
-            self.name != OrcaEngine.name
-            or ctx.operation != "sp"
-            or not inspect.is_single_gradient(template.text)
-        ):
+        route = self.scientific_route(ctx)
+        if route.kind != "engrad":
             raise ValueError("Identity tracking requires a single native ORCA EnGrad calculation")
-        return lambda xyz_path: orca_input.render_input(
-            xyz_path=xyz_path,
-            template=template,
-            charge=ctx.charge,
-            multiplicity=ctx.multiplicity,
-            max_pal=ctx.max_cores,
+        return route.render
+
+    def scientific_route(self, ctx: StepContext) -> ScientificRoute:
+        """Choose the evidence contract from the template, independently of parser hints."""
+        template = require_template(ctx.template, label=self.label)
+        kind = inspect.scientific_kind(template.text)
+        if self.name != OrcaEngine.name or ctx.operation != ("opt_sp" if kind == "opt" else "sp"):
+            raise ValueError("Unsupported engine or parser for a native ORCA Opt, SP or EnGrad")
+
+        def render(xyz_path: Path) -> str:
+            return orca_input.render_input(
+                xyz_path=xyz_path,
+                template=template,
+                charge=ctx.charge,
+                multiplicity=ctx.multiplicity,
+                max_pal=ctx.max_cores,
+            )
+
+        def restart(rendered: str, text: str, submitted: Atoms) -> tuple[Atoms, tuple[int, ...]]:
+            from chemrefine.engines.orca.output.identity import verify_restart
+
+            return verify_restart(
+                rendered, text, submitted, charge=ctx.charge, multiplicity=ctx.multiplicity
+            )
+
+        return ScientificRoute(
+            kind,
+            render,
+            self.verify_force_rows if kind == "engrad" else self._verify_geometry,
+            restart if kind == "opt" else None,
+        )
+
+    def _verify_geometry(
+        self, ctx: StepContext, rendered: str, output: str, seed: Structure, result: Structure
+    ) -> tuple[int, ...]:
+        """Bind a single point or optimization to its specific submitted geometry."""
+        from chemrefine.engines.orca.output.identity import verify_calculation
+
+        return verify_calculation(
+            rendered, output, seed.atoms, result, charge=ctx.charge, multiplicity=ctx.multiplicity
         )
 
     def verify_force_rows(

@@ -1,4 +1,4 @@
-"""Verify atom correspondence for an opt-in fixed-geometry ORCA EnGrad calculation.
+"""Verify atom correspondence for an opt-in ORCA energy, gradient or optimization.
 
 The general output reader accepts the last usable evaluation from a multi-step job. To
 transfer atom identities we require stronger evidence, including the row labels that
@@ -9,13 +9,17 @@ from __future__ import annotations
 
 import math
 import re
+from collections.abc import Iterator
+from itertools import chain, pairwise
 from pathlib import PurePosixPath
 
 import numpy as np
 from ase import Atoms
 
-from chemrefine.engines.orca.inspect import is_single_gradient
-from chemrefine.engines.orca.output import parse_dft_from_text
+from chemrefine.correspondence import track_rows
+from chemrefine.engines.api import ParsedResult
+from chemrefine.engines.orca.inspect import is_single_gradient, scientific_kind
+from chemrefine.engines.orca.output import parse_dft_from_text, status
 from chemrefine.errors import OutputParseError
 from chemrefine.quantities import BOHR_TO_ANGSTROM
 from chemrefine.state import Structure
@@ -25,13 +29,17 @@ _BOHR = "CARTESIAN COORDINATES (A.U.)"
 _GRADIENT = "CARTESIAN GRADIENT"
 _ENERGY = "FINAL SINGLE POINT ENERGY"
 _ECHO_LINE = re.compile(r"^\|[ \t]*(\d+)> ?(.*)$", re.MULTILINE)
-_MARKERS = (
-    "Energy+Gradient Calculation",
-    _COORDINATES,
-    "SCF CONVERGED AFTER",
-    _ENERGY,
-    _GRADIENT,
-    "ORCA TERMINATED NORMALLY",
+_SCF = "SCF CONVERGED AFTER"
+_EXIT = "ORCA TERMINATED NORMALLY"
+_OPT = "Geometry Optimization Run"
+_CYCLE = "GEOMETRY OPTIMIZATION CYCLE"
+_CONVERGED = "THE OPTIMIZATION HAS CONVERGED"
+_FINAL = "FINAL ENERGY EVALUATION AT THE STATIONARY POINT"
+_DONE = "OPTIMIZATION RUN DONE"
+_PENDING = "The optimization has not yet converged"
+_LIMIT = re.compile(
+    r"The optimization did not converge but reached the maximum\s+number\s+of\s+"
+    r"optimization\s+cycles\."
 )
 
 
@@ -43,61 +51,58 @@ def _echo(text: str) -> str | None:
     if rows[-1][1].strip() != "****END OF INPUT****" or any(
         int(number) != i for i, (number, _) in enumerate(rows, 1)
     ):
-        raise ValueError("Incomplete or repeated ORCA input echo")
+        raise ValueError("Expected exactly one complete ORCA input echo")
     return "\n".join(line for _, line in rows[:-1])
 
 
 def _input_identity(request: str) -> tuple[list[str], int, int, str]:
-    """Identify the fixed-frame request, allowing relocation only of its XYZ file."""
+    """Identify the rendered request, allowing relocation only of its XYZ file."""
     lines = [line.rstrip() for line in request.rstrip().splitlines()]
     directive = re.fullmatch(
         r"\s*\*\s*xyzfile\s+([+-]?\d+)\s+(\d+)\s+(\S+)", lines[-1] if lines else "", re.I
     )
     if not directive:
         raise ValueError("Expected one final ORCA xyzfile directive")
-    if not is_single_gradient("\n".join(lines[:-1])):
-        raise ValueError("Expected a fixed-geometry ORCA EnGrad request")
     charge, multiplicity, path = directive.groups()
     return lines[:-1], int(charge), int(multiplicity), PurePosixPath(path).name
 
 
-def verify_input_echo(text: str, rendered_input: str) -> None:
-    """Reject output that did not echo the rendered EnGrad method, settings and seed.
-
-    ORCA echoes the original directory even after a run tree moves. Compare the
-    geometry basename, charge and multiplicity, and retain every other input line.
-    Blank final lines and trailing whitespace have no effect.
-    """
+def _verified_input(text: str, rendered: str) -> tuple[list[str], int, int, str]:
+    """Check every echoed setting against the expected input, including the XYZ basename."""
     echo = _echo(text)
-    if echo is None or _input_identity(echo) != _input_identity(rendered_input):
+    expected = _input_identity(rendered)
+    if echo is None or _input_identity(echo) != expected:
         raise ValueError("ORCA input echo is missing or disagrees with the rendered input")
+    return expected
 
 
-def _check_calculation(text: str, charge: int, multiplicity: int) -> None:
-    """Require one ordered evaluation with positive SCF and exit evidence."""
-    for marker in _MARKERS:
+def verify_input_echo(text: str, rendered_input: str) -> None:
+    """Require the same EnGrad request after relocation, allowing blank final lines."""
+    body, _, _, _ = _verified_input(text, rendered_input)
+    if not is_single_gradient("\n".join(body)):
+        raise ValueError("Expected a fixed-geometry ORCA EnGrad request")
+
+
+def _require_order(text: str, *markers: str) -> None:
+    """Require one occurrence of each marker, in the stated order."""
+    last = -1
+    for marker in markers:
         if text.count(marker) != 1:
-            raise ValueError(f"Expected exactly one ORCA EnGrad {marker} marker")
-    offsets = [text.index(marker) for marker in _MARKERS]
-    if offsets != sorted(offsets):
-        raise ValueError("ORCA EnGrad sections are out of order")
-    if "SCF NOT CONVERGED" in text or "ORCA finished by error termination" in text:
-        raise ValueError("ORCA EnGrad reports failed convergence or termination")
-    if not re.search(r"(?m)^[ \t]*\*[ \t]+SCF CONVERGED AFTER +\d+ CYCLES? +\*[ \t]*$", text):
-        raise ValueError("Incomplete ORCA SCF convergence banner")
-    if not re.search(r"(?m)^FINAL SINGLE POINT ENERGY[ \t]+-?\d+\.\d+[ \t]*$", text):
-        raise ValueError("Malformed ORCA final energy")
-    if not re.search(r"(?m)^[ \t]*\*{4}ORCA TERMINATED NORMALLY\*{4}[ \t]*$", text):
-        raise ValueError("Incomplete ORCA termination banner")
+            raise ValueError(f"Expected exactly one ORCA {marker} marker")
+        current = text.index(marker)
+        if current < last:
+            raise ValueError("ORCA sections are out of order")
+        last = current
 
-    # Read the applied charge and spin independently of the echoed request.
-    settings = text[offsets[1] : offsets[2]]
+
+def _check_state(text: str, charge: int, multiplicity: int, *, required: bool) -> None:
+    """Check the applied state, which ORCA may omit in interior optimization cycles."""
     for field, key, value in (
         ("Total Charge", "Charge", charge),
         ("Multiplicity", "Mult", multiplicity),
     ):
-        printed = re.findall(rf"(?m)^\s*{field}\s+{key}\s+\.+\s*([+-]?\d+)[ \t]*$", settings)
-        if len(printed) != 1 or int(printed[0]) != value:
+        printed = re.findall(rf"(?m)^\s*{field}\s+{key}\s+\.+\s*([+-]?\d+)[ \t]*$", text)
+        if (required or field in text) and (len(printed) != 1 or int(printed[0]) != value):
             raise ValueError(f"Missing or mismatched ORCA {field} in SCF settings")
 
 
@@ -142,6 +147,8 @@ def _check_rows(text: str, atoms: Atoms) -> None:
                 point, atoms.positions[index], rtol=0, atol=5e-7 * (1 + BOHR_TO_ANGSTROM)
             ):
                 raise ValueError("ORCA atomic-unit and angstrom coordinates disagree")
+    if _GRADIENT not in text:
+        return
     # ORCA follows the atom rows with optional translation/rotation and norm summaries.
     # Do not sort by label. A permutation of two hydrogen rows is also a mismatch.
     gradient = _block_rows(text, _GRADIENT)
@@ -154,63 +161,229 @@ def _check_rows(text: str, atoms: Atoms) -> None:
         raise ValueError("Extra ORCA gradient row")
 
 
-def _source_rows(submitted: Atoms, evaluated: Atoms) -> tuple[int, ...]:
-    """Invert the submitted table at the writer and EnGrad output's six decimal places."""
-    if len(submitted) != len(evaluated):
-        raise ValueError("ORCA atom count changed")
-    source = {}
-    for index, atom in enumerate(submitted):
-        # Format exactly as the XYZ writer does. Re-reading as float equates signed zeros.
-        key = (atom.symbol, *(float(f"{v:.6f}") for v in atom.position))
-        if key in source:
-            raise ValueError("Ambiguous submitted atoms at ORCA coordinate precision")
-        source[key] = index
-    result = []
-    for atom in evaluated:
-        row = source.pop((atom.symbol, *atom.position), None)
-        if row is None:
-            raise ValueError("ORCA geometry has a moved, repeated or unmatched atom")
-        result.append(row)
-    return tuple(result)
+def _cycle_starts(text: str) -> list[int]:
+    """Require a single optimization, with every cycle numbered consecutively."""
+    _require_order(text, _OPT, _EXIT)
+    cycles = list(
+        re.finditer(r"(?m)^[ \t]*\* +GEOMETRY OPTIMIZATION CYCLE +(\d+) +\*[ \t]*$", text)
+    )
+    count = len(cycles)
+    if (
+        not count
+        or count != text.count(_CYCLE)
+        or any(int(cycle[1]) != n for n, cycle in enumerate(cycles, 1))
+    ):
+        raise ValueError("Missing or out-of-order ORCA optimization cycle")
+    if not text.index(_OPT) < cycles[0].start() < text.find(_COORDINATES):
+        raise ValueError("ORCA optimization does not start with cycle one")
+    return [0, *(cycle.start() for cycle in cycles[1:])]
+
+
+def _cycle_boundaries(text: str) -> list[int]:
+    """Locate the numbered cycles and the separate final stationary-point evaluation."""
+    _require_order(text, _OPT, _CONVERGED, _FINAL, _DONE, _EXIT)
+    for marker in (_CONVERGED, _FINAL, _DONE):
+        if not re.search(rf"(?m)^[ \t]*\*{{3}} +{marker} +\*{{3}}[ \t]*$", text):
+            raise ValueError(f"Incomplete ORCA {marker} banner")
+    starts = _cycle_starts(text)
+    final = text.index(_FINAL)
+    if not re.search(rf"\(AFTER +{len(starts)} CYCLES?\)", text[final:]):
+        raise ValueError("ORCA optimization cycle count disagrees with final evaluation")
+    if starts[-1] >= text.index(_CONVERGED):
+        raise ValueError("ORCA cycle boundaries disagree with the optimization evidence")
+    return [*starts, final]
+
+
+def _check_result(parsed: ParsedResult, result: Structure) -> None:
+    """Compare stored labels with the terminal evaluation only, including gradient absence."""
+    if not (
+        parsed.converged
+        and parsed.terminated_normally
+        and result.converged
+        and result.terminated_normally
+    ):
+        raise ValueError("ORCA requires convergence and normal termination")
+    if parsed.symbols != tuple(result.atoms.get_chemical_symbols()) or not np.array_equal(
+        parsed.positions, result.atoms.positions
+    ):
+        raise ValueError("Stored geometry disagrees with ORCA output")
+    if parsed.energy_hartree != result.energy_hartree:
+        raise ValueError("Stored energy disagrees with ORCA output")
+    expected, saved = parsed.forces_ev_per_a, result.forces_ev_per_a
+    if (expected is None) != (saved is None) or (
+        expected is not None and saved is not None and not np.array_equal(expected, saved)
+    ):
+        raise ValueError("Missing or mismatched ORCA forces in eV/Å")
+
+
+def _evaluation(
+    text: str,
+    charge: int,
+    multiplicity: int,
+    *,
+    require_state: bool,
+    gradient: bool,
+    conclusion: str = "",
+) -> tuple[Atoms, ParsedResult]:
+    """Validate one SCF evaluation without borrowing evidence from adjacent cycles."""
+    markers = [_COORDINATES, _SCF, _ENERGY]
+    if gradient:
+        markers.append(_GRADIENT)
+    elif _GRADIENT in text:
+        raise ValueError("Unexpected ORCA gradient in a single-point energy")
+    if conclusion:
+        markers.append(conclusion)
+    _require_order(text, *markers)
+    if not re.search(r"(?m)^[ \t]*\*[ \t]+SCF CONVERGED AFTER +\d+ CYCLES? +\*[ \t]*$", text):
+        raise ValueError("Incomplete ORCA SCF convergence banner")
+    if not re.search(r"(?m)^FINAL SINGLE POINT ENERGY[ \t]+-?\d+\.\d+[ \t]*$", text):
+        raise ValueError("Malformed ORCA final energy")
+    _check_state(
+        text[text.index(_COORDINATES) : text.index(_SCF)],
+        charge,
+        multiplicity,
+        required=require_state,
+    )
+    try:
+        (parsed,) = parse_dft_from_text(text)
+        atoms = Atoms(parsed.symbols, positions=parsed.positions)
+    except (OutputParseError, KeyError) as exc:
+        raise ValueError(f"Unusable ORCA evaluation: {exc}") from exc
+    _check_rows(text, atoms)
+    if not math.isfinite(parsed.energy_hartree):
+        raise ValueError("Non-finite ORCA energy")
+    if gradient and (
+        parsed.forces_ev_per_a is None or not np.isfinite(parsed.forces_ev_per_a).all()
+    ):
+        raise ValueError("Missing or mismatched ORCA forces in eV/Å")
+    return atoms, parsed
+
+
+def _normal_output(text: str) -> str:
+    """Strip echoed comments and require clean SCF and exit evidence even for retries."""
+    output = _ECHO_LINE.sub("", text)
+    if "SCF NOT CONVERGED" in output or "ORCA finished by error termination" in output:
+        raise ValueError("ORCA reports failed convergence or termination")
+    if not re.search(r"(?m)^[ \t]*\*{4}ORCA TERMINATED NORMALLY\*{4}[ \t]*$", output):
+        raise ValueError("Incomplete ORCA termination banner")
+    if "VIBRATIONAL FREQUENCIES" in output:
+        raise ValueError("Unexpected frequencies in ORCA output")
+    return output
+
+
+def _cycles(
+    output: str, boundaries: list[int], charge: int, multiplicity: int, *, exhausted: bool
+) -> Iterator[Atoms]:
+    """Validate each complete cycle before a stationary-point or restart evaluation."""
+    for start, end in pairwise(boundaries):
+        conclusion = _CONVERGED if end == boundaries[-1] else ""
+        atoms, _ = _evaluation(
+            output[start:end],
+            charge,
+            multiplicity,
+            require_state=start == 0,
+            gradient=True,
+            conclusion=_PENDING if exhausted else conclusion,
+        )
+        yield atoms
+
+
+def _verified_frames(
+    kind: str, text: str, result: Structure, charge: int, multiplicity: int
+) -> Iterator[Atoms]:
+    """Stream all evaluated frames of one complete job, checking each block in isolation."""
+    output = _normal_output(text)
+    if _LIMIT.search(output) or not status.parse_converged(output):
+        raise ValueError("Unexpected frequencies or failed ORCA convergence")
+    if kind == "opt":
+        boundaries = _cycle_boundaries(output)
+        yield from _cycles(output, boundaries, charge, multiplicity, exhausted=False)
+        # Last cycle gradients precede the separate stationary-point evaluation.
+        terminal = output[boundaries[-1] :]
+        gradient = _GRADIENT in terminal
+        conclusion = _DONE
+    else:
+        gradient = kind == "engrad"
+        banner = "Energy+Gradient Calculation" if gradient else "Single Point Calculation"
+        _require_order(output, banner, _COORDINATES, _EXIT)
+        terminal = output
+        conclusion = _EXIT
+    atoms, parsed = _evaluation(
+        terminal, charge, multiplicity, require_state=True, gradient=gradient, conclusion=conclusion
+    )
+    _check_result(parsed, result)
+    yield atoms
+
+
+def _verified_kind(rendered: str, text: str, charge: int, multiplicity: int) -> str:
+    """Match the echoed request and its electronic state to the expected calculation."""
+    body, q, m, _ = _verified_input(text, rendered)
+    if (q, m) != (charge, multiplicity):
+        raise ValueError("ORCA input charge or multiplicity disagrees with submission")
+    return scientific_kind("\n".join(body))
+
+
+def verify_restart(
+    rendered: str, text: str, submitted: Atoms, *, charge: int, multiplicity: int
+) -> tuple[Atoms, tuple[int, ...]]:
+    """Return the last evaluated geometry of an exhausted Opt and its submitted row map.
+
+    This is evidence for identifying the next attempt's seed only. It never
+    certifies a completed optimization or transfers a failed attempt's labels.
+    """
+    if _verified_kind(rendered, text, charge, multiplicity) != "opt":
+        raise ValueError("Only an ORCA Opt can supply a restart geometry")
+    output = _normal_output(text)
+    if any(marker in output for marker in (_CONVERGED, _FINAL, _DONE)):
+        raise ValueError("A converged or completed ORCA Opt cannot be a restart prefix")
+    starts = _cycle_starts(output)
+    limits = re.findall(r"(?m)^Max\. no of cycles +MaxIter +\.+ +(\d+)[ \t]*$", output)
+    notices = list(_LIMIT.finditer(output))
+    if (
+        limits != [str(len(starts))]
+        or len(notices) != 1
+        or not starts[-1] < output.rfind(_PENDING) < notices[0].start() < output.index(_EXIT)
+    ):
+        raise ValueError("No consistent evidence of an exhausted ORCA optimization cycle limit")
+    earlier = _cycles(output, starts, charge, multiplicity, exhausted=True)
+    last, _ = _evaluation(
+        output[starts[-1] :],
+        charge,
+        multiplicity,
+        require_state=len(starts) == 1,
+        gradient=True,
+        conclusion=_PENDING,
+    )
+    return last, track_rows(submitted, chain(earlier, (last,)))
+
+
+def verify_calculation(
+    rendered: str, text: str, submitted: Atoms, result: Structure, *, charge: int, multiplicity: int
+) -> tuple[int, ...]:
+    """Return submitted row per final atom for a verified native SP, EnGrad or Opt.
+
+    For optimization, require every numbered cycle, the convergence verdict and
+    the terminal stationary-point evaluation. Only that last evaluation may supply
+    the reported energy and any force label. No trajectory is inferred from an
+    endpoint pair. A missing frame or ambiguous correspondence raises ValueError.
+    """
+    kind = _verified_kind(rendered, text, charge, multiplicity)
+    return track_rows(submitted, _verified_frames(kind, text, result, charge, multiplicity))
 
 
 def verify_engrad(
     text: str, submitted: Atoms, result: Structure, *, charge: int, multiplicity: int
 ) -> tuple[int, ...]:
-    """Return the zero-based submitted index of each evaluated atom, in output order.
+    """Return the submitted row for each atom in a single fixed-geometry EnGrad result.
 
-    This strict profile accepts one normally terminated EnGrad with the recorded
-    ORCA SCF settings, six-place Cartesian coordinates in angstroms and one-based
-    gradient labels. No alignment, inference from row number alone or nearest-neighbor
-    fallback is allowed. Raise ValueError unless the stored evaluation agrees with
-    the original output, including the force sign and conversion to eV/Å.
+    For outputs without an input echo the SCF settings still have to establish the
+    applied state. Use verify_calculation to require and match the rendered input.
     """
-    # A comment in the numbered input echo can name an output section. It supplies
-    # neither a second evaluation nor evidence for a missing section.
-    output = _ECHO_LINE.sub("", text)
-    _check_calculation(output, charge, multiplicity)
     echo = _echo(text)
-    if echo is not None and _input_identity(echo)[1:3] != (charge, multiplicity):
-        raise ValueError("ORCA input charge or multiplicity disagrees with submission")
-    try:
-        (parsed,) = parse_dft_from_text(output)
-    except OutputParseError as exc:
-        raise ValueError(f"Unusable ORCA EnGrad output: {exc}") from exc
-    if not (parsed.converged and result.converged and result.terminated_normally):
-        raise ValueError("ORCA EnGrad requires convergence and normal termination")
-    if parsed.symbols != tuple(result.atoms.get_chemical_symbols()) or not np.array_equal(
-        parsed.positions, result.atoms.positions
-    ):
-        raise ValueError("Stored geometry disagrees with ORCA output")
-    _check_rows(output, result.atoms)
-    if not math.isfinite(parsed.energy_hartree) or parsed.energy_hartree != result.energy_hartree:
-        raise ValueError("Stored energy disagrees with ORCA output")
-    forces = parsed.forces_ev_per_a
-    if (
-        result.forces_ev_per_a is None
-        or forces is None
-        or not np.isfinite(forces).all()
-        or not np.array_equal(forces, result.forces_ev_per_a)
-    ):
-        raise ValueError("Missing or mismatched ORCA forces in eV/Å")
-    return _source_rows(submitted, result.atoms)
+    if echo is not None:
+        body, q, m, _ = _input_identity(echo)
+        if not is_single_gradient("\n".join(body)):
+            raise ValueError("Expected a fixed-geometry ORCA EnGrad request")
+        if (q, m) != (charge, multiplicity):
+            raise ValueError("ORCA input charge or multiplicity disagrees with submission")
+    return track_rows(submitted, _verified_frames("engrad", text, result, charge, multiplicity))

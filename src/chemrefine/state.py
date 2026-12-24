@@ -21,6 +21,7 @@ the configuration vocabulary and on nothing above it.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from enum import StrEnum
 from functools import cached_property
@@ -225,6 +226,10 @@ class StepContext:
     ``None`` waits indefinitely."""
     dispatch: Dispatch = "auto"
     """Job dispatch mode (``Config.dispatch``): auto / local / slurm."""
+    verify_retry: Callable[[Structure], Structure] | None = field(
+        default=None, repr=False, compare=False, kw_only=True
+    )
+    """Optional atom transfer check before archiving and submitting a convergence retry."""
 
 
 JobTriple = tuple[Path, Path, str]

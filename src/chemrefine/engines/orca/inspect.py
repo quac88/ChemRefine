@@ -203,6 +203,36 @@ def is_single_gradient(template_text: str) -> bool:
     )
 
 
+def scientific_kind(template_text: str) -> str:
+    """Classify an opt-in native SP, EnGrad or single geometry optimization.
+
+    The ordinary parser selection intentionally treats unrecognized requests as
+    single points. That fallback alone cannot establish a scientific handoff.
+    Reject known incompatible routes here and require the corresponding native
+    calculation banner, state and complete SCF evidence when reading the result.
+    """
+    info = inspect_template(template_text)
+    text = _strip_orca_comments(template_text)
+    keywords = _keywords(text)
+    # xTB output omits the explicit SCF multiplicity and convergence evidence.
+    # A second job or another coordinate source breaks the link to the input XYZ.
+    if (
+        not keywords
+        or info.operation not in {"sp", "opt_sp"}
+        or info.has_freq
+        or info.is_ts
+        or info.has_extopt
+        or any("xtb" in word for word in keywords)
+        or keywords.intersection({"nms", "numgrad", "engradnum", "bohrs"})
+        or re.search(r"(?im)^\s*(?:\$|\*|%(?:coords|compound|neb|irc|nms)\b)", text)
+        or (info.operation == "opt_sp" and keywords.intersection({"sp", "engrad"}))
+    ):
+        raise ValueError("Unsupported ORCA request. Use a single native SP, EnGrad or Opt")
+    if info.operation == "opt_sp":
+        return "opt"
+    return "engrad" if "engrad" in keywords else "sp"
+
+
 def inspect_template(template_text: str) -> OrcaInputInfo:
     """Infer run type + PAL from an ORCA template's text.
 

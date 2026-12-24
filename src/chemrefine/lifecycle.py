@@ -418,6 +418,8 @@ def retry_unconverged(
     remaining: list[Failure] = []
     for f in failures:
         if (best := retryable_best(f)) is not None:
+            if ctx_for_prepare.verify_retry is not None:
+                best = ctx_for_prepare.verify_retry(best)
             bests.append(best)
             retried_sids.append(f.sid)
         else:
@@ -781,6 +783,8 @@ def _retry_input(
     Prepares but does not submit: the caller owns the queue, which is the whole point — the
     re-run goes in behind whatever is already waiting rather than jumping the batch.
     """
+    if ctx.verify_retry is not None:
+        best = ctx.verify_retry(best)
     attempts.archive_previous(ctx.step_dir, (best.id,))
     files = engine.prepare(replace(ctx, prev_state=PipelineState((best,)))).files
     if len(files) != 1:

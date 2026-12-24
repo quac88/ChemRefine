@@ -20,7 +20,7 @@ other run of a structure set goes through :func:`chemrefine.lifecycle.submit_and
 from __future__ import annotations
 
 import logging
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from enum import StrEnum
 from pathlib import Path
@@ -62,6 +62,7 @@ from chemrefine.state import (
     StepContext,
     StepInputs,
     StepResults,
+    Structure,
 )
 
 logger = logging.getLogger(__name__)
@@ -453,6 +454,7 @@ def run_step(
     *,
     engine: CalculationEngine | None = None,
     mode: StepMode = StepMode.RESUME,
+    verify_retry: Callable[[Structure], Structure] | None = None,
 ) -> StepOutcome:
     """Execute one step end-to-end and return its surviving state.
 
@@ -475,6 +477,8 @@ def run_step(
     """
     engine = engine if engine is not None else get_engine(step_cfg.engine)
     ctx = build_context(config, step_cfg, prev_state, engine)
+    if verify_retry is not None:
+        ctx = replace(ctx, verify_retry=verify_retry)
     # Derived once, here, and passed down as a value: every route below needs the same
     # answer to "would this configuration have written the cache on disk". See
     # `cache.StepKey`.

@@ -30,7 +30,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from types import FrameType
-from typing import NamedTuple, NoReturn
+from typing import NamedTuple, NoReturn, Protocol
 
 import numpy as np
 from ase import Atoms
@@ -776,8 +776,28 @@ def run(config: Config, plan: RunPlan | None = None) -> list[StepOutcome]:
     return run_from_frames(config, None, plan)
 
 
+class StepObserver(Protocol):
+    """Optional evidence checks at the boundaries of the locked step loop."""
+
+    def before_step(self, cfg: StepConfig, state: PipelineState) -> None:
+        """Bind actual selected inputs before any job can be prepared."""
+        ...
+
+    def verify_retry(self, best: Structure) -> Structure:
+        """Check and label a moved seed before another attempt can be submitted."""
+        ...
+
+    def after_step(self, cfg: StepConfig, outcome: StepOutcome) -> PipelineState:
+        """Verify and annotate the surviving state before a downstream step can use it."""
+        ...
+
+
 def run_from_frames(
-    config: Config, frames: Iterable[Atoms] | None, plan: RunPlan | None = None
+    config: Config,
+    frames: Iterable[Atoms] | None,
+    plan: RunPlan | None = None,
+    *,
+    observer: StepObserver | None = None,
 ) -> list[StepOutcome]:
     """Use the ordinary locked executor with prevalidated seeds or the configured import.
 
@@ -842,6 +862,8 @@ def run_from_frames(
                 step_cfg.engine,
             )
             mode = plan.for_step(step_cfg.step)
+            if observer is not None:
+                observer.before_step(step_cfg, state)
             if plan.best_effort(step_cfg.step):
                 # Past a scoped rebuild's target the walk is reporting, not computing:
                 # serve what the current configuration can vouch for — a cache *load*,
@@ -856,7 +878,13 @@ def run_from_frames(
                     break
             else:
                 outcome = (
-                    run_step(config, step_cfg, state, mode=mode)
+                    run_step(
+                        config,
+                        step_cfg,
+                        state,
+                        mode=mode,
+                        verify_retry=observer.verify_retry if observer is not None else None,
+                    )
                     if mode.runs_through_run_step()
                     else rebuild_cache_step(config, step_cfg, state)
                 )
@@ -870,6 +898,8 @@ def run_from_frames(
             # pending failures stops the run here, after its successes are cached and
             # summarised. Which modes may halt is `StepMode.can_halt`.
             halt_if_pending(config, step_cfg, mode)
+            if observer is not None:
+                state = observer.after_step(step_cfg, outcome)
             if not state:
                 logger.warning(
                     "step %d produced no survivors; stopping pipeline early",

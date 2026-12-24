@@ -83,6 +83,7 @@ def test_identity_round_trip_reordered_hydrogens_and_filter(case, monkeypatch):
     assert second.source_rows == (0, 1, 2)
     assert first.evaluation_id != second.evaluation_id
     assert first.energy_hartree == pytest.approx(-74.963012925724)
+    assert first.forces_ev_per_a is not None and second.forces_ev_per_a is not None
     assert first.forces_ev_per_a[0][0] == pytest.approx(-1.9150974)
     assert second.forces_ev_per_a[0][0] == pytest.approx(-1.0957127)
     assert result.frames[0].positions_angstrom[2][0] == 0.95800001
@@ -310,7 +311,7 @@ def test_incomplete_engine_proof_cannot_create_verified_results(case, monkeypatc
         ({"on_failure": "best"}, None),
         ({"nms": True}, None),
         ({"operation": "opt_sp"}, None),
-        ({}, "! HF STO-3G SP # EnGrad"),
+        ({}, "! HF STO-3G Freq # EnGrad"),
         ({}, "! HF STO-3G EnGrad Opt"),
         ({}, "! HF STO-3G EnGrad Freq"),
         ({}, "! HF STO-3G EnGrad\n$new_job\n! HF STO-3G EnGrad"),
@@ -330,7 +331,7 @@ def test_unsupported_routes_do_not_submit(case, monkeypatch, overrides, template
 def test_multiple_steps_and_unsupported_source_boundaries(case, monkeypatch):
     cfg, _ = case
     monkeypatch.setattr(_BATCH, forbid_run_batch)
-    with pytest.raises(ValueError, match="exactly one"):
+    with pytest.raises(ValueError, match="no verified fixed-geometry"):
         scientific.run(load_config(cfg.output_dir.parent / "input.yaml"))
     cfg.input.write_text(_WATERS.replace(_HEADER, _HEADER + ' Lattice="5 0 0 0 5 0 0 0 5"'))
     with pytest.raises(ValueError, match="periodic"):
