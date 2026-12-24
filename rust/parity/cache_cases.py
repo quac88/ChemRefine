@@ -74,6 +74,24 @@ def test_ordered_differences():
         assert native.rows_v2(current, stored) == (changed, foreign, missing)
 
 
+def test_unpaired_surrogates_preserve_row_identity_and_order():
+    """Damaged IDs must remain distinct from each other and from their encoded text."""
+    from native_planner import NativePlanner
+
+    from chemrefine import _decisions as d
+
+    first, second = chr(0xD800), chr(0xD801)
+    ids = [second, "eda080", "μ", first, chr(0x10000), chr(0xE000), "2"]
+    current = dict.fromkeys(ids, ("key", ""))
+    stored = {sid: ("other", "") for sid in ids if sid != first}
+    stored["eda080"] = current["eda080"]
+    expected = ["2", "μ", first, second, chr(0xE000), chr(0x10000)]
+    with d.using(NativePlanner().recovery):
+        assert d.choose(d.Rows("resume", current, stored), expected) == expected
+        differences = ([sid for sid in expected if sid != first], [first])
+        assert d.choose(d.Rows("rebuild", current, stored), differences) == differences
+
+
 def test_invalid_evidence():
     for mode in ("execute", "rebuild", "unknown"):
         with pytest.raises(ValueError):

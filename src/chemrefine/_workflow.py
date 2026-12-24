@@ -1,8 +1,7 @@
-"""Private decision boundary for exercising a candidate planner.
+"""Private decision boundary for recovery planning.
 
-The universal package and source installs always select Python. An isolated candidate
-wheel may supply a matching planner. Resolve once, before the first action effect, and
-keep the selection through nested calls even when the choice was Python.
+Use the bundled Rust planner when compatible, with Python as the fallback. Resolve
+once, before the first action effect, and keep the selection through nested calls.
 """
 
 from __future__ import annotations

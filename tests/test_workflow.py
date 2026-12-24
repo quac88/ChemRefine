@@ -208,3 +208,61 @@ def test_installed_selection_is_pinned_through_nested_calls_and_resets(monkeypat
         assert _workflow.candidate.get() is second
     assert _workflow.candidate.get() is None
     assert load.call_count == 2
+
+
+@pytest.mark.parametrize(
+    "fault",
+    [
+        None,
+        "absent",
+        "symlink",
+        "no-spec",
+        "wrong-origin",
+        "wrong-file",
+        "version",
+        "unloadable",
+        "missing-adapter",
+        "incompatible",
+    ],
+)
+def test_default_requires_a_compatible_bundled_planner(tmp_path, monkeypatch, fault):
+    """Do not import a stand-alone binding or replay work when selection fails."""
+    from chemrefine import __version__, _native
+
+    binary = tmp_path / "_chemrefine_planner_test.abi3.so"
+    monkeypatch.setattr(_native, "__file__", str(tmp_path / "_native.py"))
+    if fault == "symlink":
+        external = tmp_path / "external.so"
+        external.touch()
+        binary.symlink_to(external)
+    elif fault != "absent":
+        binary.touch()
+
+    spec = Mock(origin="elsewhere" if fault == "wrong-origin" else str(binary))
+    find = Mock(return_value=None if fault == "no-spec" else spec)
+    monkeypatch.setattr(_native, "find_spec", find)
+    binding = Mock(PACKAGE_VERSION="old" if fault == "version" else __version__)
+    binding.__file__ = "elsewhere" if fault == "wrong-file" else str(binary)
+    adapter = Mock()
+    if fault == "incompatible":
+        adapter.attach.side_effect = ValueError("incompatible contract")
+    imports = Mock(
+        side_effect=[
+            OSError("unloadable") if fault == "unloadable" else binding,
+            ImportError("missing adapter") if fault == "missing-adapter" else adapter,
+        ]
+    )
+    monkeypatch.setattr(_native, "import_module", imports)
+    with _workflow.selection():
+        expected = adapter.attach.return_value if fault is None else None
+        assert _workflow.candidate.get() is expected
+    if fault in ("absent", "symlink"):
+        find.assert_not_called()
+    if fault in ("absent", "symlink", "no-spec", "wrong-origin"):
+        imports.assert_not_called()
+    if fault is None:
+        assert imports.call_args_list == [
+            call("chemrefine._chemrefine_planner_test"),
+            call("chemrefine._rust"),
+        ]
+        adapter.attach.assert_called_once_with(binding)

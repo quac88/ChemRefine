@@ -1,28 +1,36 @@
-# Rehearsing the planner rollout
+# Rust planner on the fork
 
-**Release decision.** Keep the ordinary Python wheel and source archive as the
-public build. Only the candidate wheel selects Rust automatically. A successful
-rehearsal qualifies that particular build for evaluation. It does not authorize
-uploading a candidate, changing the public distribution or enabling native
-execution for existing installations.
+For a successful push run on `quac88/ChemRefine` branch `codex/chemrefine-core`,
+the [CI workflow](../../.github/workflows/ci.yml) produces **ChemRefine-fork-wheels**.
+It contains the same-version Linux x86-64 ABI3 wheel, the universal Python wheel
+and their SHA-256 checksums. Use a run whose installed-wheel tests passed on all
+four Python versions. These jobs resolve the same pair through pip, require a
+compiled planner and run the standard suite. The ordinary release artifacts and
+PyPI workflow remain separate. The fork build does not update existing installs.
+
+Pip prefers the compatible platform wheel when given both wheels in a fresh
+environment. An incompatible platform gets the universal wheel. Installing the
+source tree, including directly from Git, keeps Python planning. No installation
+downloads a planner at startup or asks the user to build one.
 
 ## How selection works
 
-The ordinary [Python package](../../src/chemrefine/_native.py) selects the existing
-Python implementation. It never searches for an optional planner, imports a
-separately installed test binding or runs a compiler. The source build, editable
-install, CLI, API, extras and backend environment markers have the same contract.
+Both wheels use the [same selector](../../src/chemrefine/_native.py). It only
+accepts a regular file beside the Python package with a matching import origin
+and package version. A separately installed test binding cannot enable Rust.
+The CLI, API, extras and backend environment markers have the same contract.
 
 The [builder](build_candidate.py) creates the ordinary pair first. It uses Maturin's
 CPython 3.11 stable ABI binary and its audited Linux platform tag to assemble a wheel
-of the same project and version. It changes only the private adapter and wheel
-metadata, adds the binary and its Cargo component inventory, and regenerates RECORD.
+of the same project and version. It preserves every Python file from the universal
+wheel, adds a private adapter, the binary and its Cargo component inventory, and
+regenerates the wheel tags and RECORD.
 The supported test matrix is Linux x86-64, CPython 3.11–3.14. A resolver without a
 compatible platform wheel still has the universal wheel.
 
-For a candidate run, the dispatcher checks the lock and outstanding jobs first.
-The [adapter](../parity/_native.py) checks the adjacent extension location, package
-version, interface version, entry points and mode permissions before the first
+The dispatcher checks the lock and outstanding jobs first. The bundled
+[adapter](../parity/_native.py) checks the interface version, entry points
+and mode permissions before the first
 discard. Missing, unloadable or incompatible bindings select Python. That selection
 lasts for the entire action, including nested calls. Direct calls with an independent
 Python plan keep Python behavior.
@@ -75,8 +83,9 @@ Python optimization so assertions are active.
 
 ## Release and rollback procedure
 
-1. Keep `candidate/`, `upgrade/` and `rollback/` in temporary staging only. The
-   last two use synthetic increasing post-release versions to exercise pip's
+1. Only copy the matching candidate and universal wheels from a verified build
+   into the fork artifact. Keep `upgrade/` and `rollback/` in temporary staging
+   only. These use synthetic increasing post-release versions to exercise pip's
    upgrade rules. Never tag or publish these versions. `SHA256SUMS` checks the local
    files against what the builder produced. It is not an external attestation.
 2. Before proposing a public rollout, assign maintainers for both implementations,

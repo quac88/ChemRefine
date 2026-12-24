@@ -19,7 +19,7 @@ from wheel.wheelfile import WheelFile
 
 ROOT = Path(__file__).resolve().parents[2]
 BINARY = "_chemrefine_planner_test.abi3.so"
-ADAPTER = "chemrefine/_native.py"
+ADAPTER = "chemrefine/_rust.py"
 
 
 def run(*args: str, cwd: Path = ROOT, **env: str) -> None:
@@ -54,7 +54,12 @@ def bundle(pure: Path, out: Path, work: Path) -> Path:
     (binding,) = work.glob("*.whl")
     _, _, _, tags = parse_wheel_filename(binding.name)
     (tag,) = tags
-    if tag.interpreter != "cp311" or tag.abi != "abi3" or not tag.platform.startswith("manylinux"):
+    if (
+        tag.interpreter != "cp311"
+        or tag.abi != "abi3"
+        or not tag.platform.startswith("manylinux")
+        or not tag.platform.endswith("_x86_64")
+    ):
         raise ValueError(f"unexpected native build target: {tag}")
     dest = out / f"{name}-{version}-{tag}.whl"
     info = f"{name}-{version}.dist-info"
@@ -77,15 +82,14 @@ def bundle(pure: Path, out: Path, work: Path) -> Path:
         # WheelFile verifies input records and regenerates RECORD for the new archive.
         with WheelFile(dest, "w") as result:
             for entry in package.namelist():
-                if entry == ADAPTER:
-                    data = (ROOT / "rust/parity/_native.py").read_bytes()
-                elif entry == f"{info}/WHEEL":
+                if entry == f"{info}/WHEEL":
                     data = compiled.read(header)
                 elif entry == f"{info}/RECORD":
                     continue
                 else:
                     data = package.read(entry)
                 result.writestr(entry, data)
+            result.writestr(ADAPTER, (ROOT / "rust/parity/_native.py").read_bytes())
             result.writestr(f"chemrefine/{BINARY}", binary)
             result.writestr(f"{info}/sboms/chemrefine-core.cyclonedx.json", inventory)
     return dest

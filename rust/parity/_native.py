@@ -1,14 +1,12 @@
 """Version-checked adapter shared by isolated wheels and the comparison suite."""
 
-from importlib import import_module
-from importlib.util import find_spec
 from inspect import isbuiltin
-from pathlib import Path
+from itertools import chain
 from types import ModuleType
 from typing import assert_never
 
-from chemrefine import __version__, _workflow, cache
 from chemrefine import _decisions as d
+from chemrefine import _workflow, cache
 from chemrefine.config import Config, StepConfig
 from chemrefine.errors import ChemRefineError
 from chemrefine.step import RunPlan, StepMode, step_dir_for
@@ -28,6 +26,25 @@ def _stored(value: object) -> str:
     Keep an actual empty stamp empty. An unrecognized stamp is still present.
     """
     return value if isinstance(value, str) and value.isascii() else "<invalid>"
+
+
+def _rows(binding: ModuleType, fact: d.Rows) -> tuple[list[str], list[str], list[str]]:
+    """Preserve Python ID equality and ordering even for escaped surrogates in JSON."""
+    current = {sid: row for sid, (row, _) in fact.current.items()}
+    stored = {sid: _stored(row) for sid, (row, _) in fact.stored.items()}
+    if all(sid.isascii() for sid in chain(current, stored)):
+        return binding.rows_v2(current, stored)
+
+    # Rust strings cannot hold lone surrogates. Hex of UTF-8 with surrogatepass
+    # preserves code point order. Encode both sides so literal hex IDs stay distinct.
+    def encode(rows: dict[str, str]) -> dict[str, str]:
+        return {sid.encode("utf-8", "surrogatepass").hex(): row for sid, row in rows.items()}
+
+    def decode(ids: list[str]) -> list[str]:
+        return [bytes.fromhex(sid).decode("utf-8", "surrogatepass") for sid in ids]
+
+    changed, foreign, missing = binding.rows_v2(encode(current), encode(stored))
+    return decode(changed), decode(foreign), decode(missing)
 
 
 class NativePlanner:
@@ -87,10 +104,7 @@ class NativePlanner:
                 return self.binding.manifest_v2(fact.mode, fact.state)
             case d.Rows():
                 self._record("decision", "rows")
-                changed, foreign, missing = self.binding.rows_v2(
-                    {sid: row for sid, (row, _) in fact.current.items()},
-                    {sid: _stored(row) for sid, (row, _) in fact.stored.items()},
-                )
+                changed, foreign, missing = _rows(self.binding, fact)
                 return changed if fact.mode == "resume" else (foreign, missing)
             case d.Search():
                 self._record("decision", "search")
@@ -194,21 +208,8 @@ class _InstalledPlanner(NativePlanner):
             raise ChemRefineError("workflow planner could not finish the step") from exc
 
 
-def load() -> NativePlanner | None:
-    """Use only the version-matched binary beside this adapter, before any discard."""
-    try:
-        name = "chemrefine._chemrefine_planner_test"
-        expected = Path(__file__).with_name("_chemrefine_planner_test.abi3.so")
-        spec = find_spec(name)
-        if spec is None or spec.origin != str(expected) or expected.is_symlink():
-            return None
-        module = import_module(name)
-        if module.__file__ != str(expected):
-            return None
-        if __version__ != module.PACKAGE_VERSION:
-            return None
-        if not all(isbuiltin(getattr(module, name)) for name in _REQUIRED):
-            return None
-        return _InstalledPlanner(module)
-    except (ImportError, OSError, AttributeError, TypeError, ValueError, RuntimeError):
-        return None
+def attach(binding: ModuleType) -> NativePlanner:
+    """Reject an incomplete binding before constructing a run-scoped planner."""
+    if not all(isbuiltin(getattr(binding, name)) for name in _REQUIRED):
+        raise ValueError("incomplete planner binding")
+    return _InstalledPlanner(binding)

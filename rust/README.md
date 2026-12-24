@@ -1,9 +1,10 @@
 # ChemRefine recovery planner
 
-The offline suite runs ChemRefine's Python executor with plans from Rust and compares
-the results with ordinary Python runs. Published artifacts keep Python planning and
-require no Rust installation. The [packaging rehearsal](packaging/README.md) exercises
-the same private adapter in an isolated platform wheel. There is no user switch.
+On `quac88/ChemRefine` branch `codex/chemrefine-core`, the [fork wheel
+pair](packaging/README.md) defaults to the Rust recovery planner on compatible
+Linux x86-64 CPython installations. Python remains the executor and the fallback
+planner. Source, editable and universal installations use Python. No user switch,
+compiler or first-run download is needed. The public release process stays separate.
 
 ## What is checked
 
@@ -30,10 +31,10 @@ Contract 2 keeps the planning functions and adds three sets of decisions.
 | [Result provenance](chemrefine-core/src/provenance.rs) | Compare row keys by parent ID, distinguish changed displacement searches from changed selection criteria, and check a whole product against the stamp and completion evidence. | [Row and NMS recovery](parity/recovery_cases.py) and [whole-product cases](parity/artifact_cases.py) |
 | [Failures and retries](chemrefine-core/src/retry.rs) | Decide whether to resubmit, retry from a geometry, or keep a failure. Choose the source of a backfill without importing energies from a previous step. | [Retry cases](parity/retry_cases.py), including mixed fan-out under both schedulers |
 
-During a trial the [Python guard](../src/chemrefine/_decisions.py) checks each candidate
+The [Python guard](../src/chemrefine/_decisions.py) checks each native
 answer against the same observations the reference uses. A disagreement stops the run
 before the corresponding action. A binding conversion error inside cache decoding
-must never become an ordinary miss. Production follows the Python answer alone.
+must never become an ordinary miss. The fallback follows the Python answer alone.
 
 The pure crate has no external dependencies and forbids unsafe code. Python retains
 the cache format, file reads, digest computation, retry claims, geometry objects and

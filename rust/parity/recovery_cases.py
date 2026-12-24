@@ -174,6 +174,26 @@ def test_changed_parent_set(compare, coords, changed):
     compare(scenario, "fingerprint", "rows")
 
 
+def test_manifest_with_unpaired_surrogate_id(compare):
+    """A damaged JSON ID makes only its row stale and keeps the cache error on rebuild."""
+
+    def scenario(root, patch):
+        case, config, step, jobs = _start(root, patch)
+        cache.invalidate(step)
+        manifest = cache.manifest_path(step)
+        data = json.loads(manifest.read_bytes())
+        data["files"][1]["id"] = chr(0xD800)
+        manifest.write_text(json.dumps(data, ensure_ascii=True), encoding="utf-8")
+        before = snapshot(case)
+        error = _refusal(config, Action.REBUILD_CACHE, CacheError)
+        assert error[1] == 7 and snapshot(case) == before and not jobs
+        assert recovery.execute(config, Action.RESUME) == 0
+        assert jobs == ["1"]
+        return jobs, error, snapshot(case)
+
+    compare(scenario, "rows")
+
+
 @pytest.mark.parametrize("interrupt", ["before-stamp", "after-stamp", "after-sidecar"])
 def test_interrupted_resume(compare, interrupt):
     """Interrupt one changed parent at a write boundary. Never adopt its old result."""

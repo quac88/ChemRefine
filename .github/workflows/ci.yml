@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, codex/chemrefine-core]
   pull_request:
     branches: [main]
   # Weekly, on what `main` holds. Every job below installs today's releases of what it
@@ -113,8 +113,8 @@ jobs:
               raise SystemExit(f"{len(skipped)} planner comparison(s) skipped")
           PY
 
-  # The consumer phase runs only against a local wheelhouse. Experimental
-  # binaries and simulated later releases stay in this runner's temporary tree.
+  # Offline consumers see no compiler. Only the two matching fork wheels may
+  # leave this job. The synthetic upgrade and rollback versions stay local.
   planner-packaging:
     runs-on: ubuntu-latest
     strategy:
@@ -151,6 +151,69 @@ jobs:
             -r "$RUNNER_TEMP/requirements.txt" editables 'pytest>=8'
       - name: Verify clean installs, upgrade, downgrade and rollback without Rust
         run: python -I rust/packaging/rehearse.py "$RUNNER_TEMP/packages" "$RUNNER_TEMP/dependencies"
+      - name: Stage the fork's matching wheels outside release packages
+        id: stage-fork
+        if: >-
+          github.repository == 'quac88/ChemRefine' && github.event_name == 'push' &&
+          github.ref == 'refs/heads/codex/chemrefine-core' && matrix.python-version == '3.12'
+        run: |
+          cd "$RUNNER_TEMP/packages"
+          sha256sum --check SHA256SUMS
+          mkdir "$RUNNER_TEMP/wheels"
+          cp pure/*-py3-none-any.whl candidate/*-cp311-abi3-manylinux*_x86_64.whl "$RUNNER_TEMP/wheels/"
+          cd "$RUNNER_TEMP/wheels"
+          sha256sum *.whl > SHA256SUMS
+      - name: Keep the fork wheels for installation checks
+        if: steps.stage-fork.outcome == 'success'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ChemRefine-fork-wheels
+          path: ${{ runner.temp }}/wheels
+          if-no-files-found: error
+
+  # Run the full suite against the exact same ABI3 wheel on every interpreter.
+  # The checkout's editable tests below independently exercise the Python path.
+  fork-installed:
+    if: >-
+      github.repository == 'quac88/ChemRefine' && github.event_name == 'push' &&
+      github.ref == 'refs/heads/codex/chemrefine-core'
+    needs: planner-packaging
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.12", "3.13", "3.14"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ChemRefine-fork-wheels
+          path: ${{ runner.temp }}/wheels
+      - name: Resolve locally and run all standard tests with the bundled planner
+        run: |
+          (cd "$RUNNER_TEMP/wheels" && sha256sum --check SHA256SUMS)
+          python -I -m pip download --no-index --no-deps --only-binary=:all: --pre \
+            --find-links "$RUNNER_TEMP/wheels" --dest "$RUNNER_TEMP/selected" chemrefine
+          selected=("$RUNNER_TEMP"/selected/*-cp311-abi3-manylinux*_x86_64.whl)
+          test -f "${selected[0]}"
+          python -I -m pip install "${selected[0]}[test]"
+          python -I - <<'PY'
+          import inspect
+          import sys
+          from pathlib import Path
+          from chemrefine import _native, _workflow
+          assert Path(_native.__file__).is_relative_to(sys.prefix)
+          with _workflow.selection():
+              planner = _workflow.candidate.get()
+              assert planner is not None and inspect.isbuiltin(planner.binding.plan_v1)
+          PY
+          python -I -m pytest -q
 
   test:
     runs-on: ubuntu-latest
@@ -648,6 +711,7 @@ jobs:
       - pre-commit
       - rust-planner
       - planner-packaging
+      - fork-installed
       - test
       - extras-resolve
       - floors
@@ -662,3 +726,6 @@ jobs:
         uses: re-actors/alls-green@b5b5b37504aa4183270bd3d855c52a67f212be35 # v1.3.0
         with:
           jobs: ${{ toJSON(needs) }}
+          allowed-skips: >-
+            ${{ github.repository == 'quac88/ChemRefine' && github.event_name == 'push' &&
+                github.ref == 'refs/heads/codex/chemrefine-core' && '[]' || 'fork-installed' }}
