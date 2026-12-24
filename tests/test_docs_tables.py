@@ -61,12 +61,30 @@ def _rows(table: str) -> list[str]:
     return [line for line in table.splitlines() if line.startswith("|")][2:]
 
 
-@pytest.mark.parametrize("directive", ["engines", "backends", "extras"])
+@pytest.mark.parametrize("directive", ["engines", "backends", "extras", "workflows"])
 def test_each_table_has_a_header_and_at_least_one_row(directive: str):
     """The empty-table failure the build itself cannot see."""
     table = _render(directive)
     assert table.startswith("| "), f"{directive} did not render a markdown table:\n{table}"
     assert _rows(table), f"{directive} rendered a header with no rows"
+
+
+def test_catalog_documents_each_bundled_workflow():
+    """Keep the published ID, revision, requirements and attribution aligned with the CLI."""
+    from chemrefine.workflows import search
+
+    page = _REPO_ROOT / "docs" / "tutorials" / "library.md"
+    assert "<!-- chemrefine:workflows -->" in page.read_text(encoding="utf-8")
+    rows = _rows(_render("workflows"))
+    for item, row in zip(search(), rows, strict=True):
+        assert f"`{item['id']}`" in row and item["version"] in row
+        assert item["title"] in row and item["system"] in row
+        assert all(f"`{engine}`" in row for engine in item["engines"])
+        assert ("| Yes |" in row) == item["gpu"]
+        if doi := item.get("doi"):
+            assert f"](https://doi.org/{doi})" in row and item["authors"] in row
+        else:
+            assert "| Example |" in row
 
 
 def test_every_registered_engine_is_in_the_engine_table():

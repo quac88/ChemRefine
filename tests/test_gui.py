@@ -107,10 +107,11 @@ def test_every_route_is_behind_the_gate(client: Any):
     rules = [r for r in client.application.url_map.iter_rules() if r.endpoint not in ungated]
     assert len(rules) > 10  # the walk really covers the API surface
     for rule in rules:
-        assert "<" not in rule.rule, f"{rule.endpoint}: a parameterized route needs its own probe"
-        method = "GET" if "GET" in rule.methods else "POST"
-        response = client.open(rule.rule, method=method)
-        assert response.status_code == 401, f"{rule.endpoint} answers {response.status_code} bare"
+        path = rule.rule.replace("/api/compute/<name>", "/api/compute/lab")
+        assert "<" not in path, f"{rule.endpoint}: a parameterized route needs its own probe"
+        for method in rule.methods - {"OPTIONS", "HEAD"}:
+            response = client.open(path, method=method)
+            assert response.status_code == 401, f"{rule.endpoint} answered {method} without a token"
 
 
 # ---------------------------------------------------------------------------
@@ -2614,3 +2615,20 @@ def test_a_session_with_no_browser_registered_at_all_opens_nothing(
         serve_mod, "webbrowser", types.SimpleNamespace(get=raise_error, Error=webbrowser.Error)
     )
     assert serve_mod._opens_a_window() is False
+
+
+def test_compute_selection_reaches_the_run_launcher(client, tmp_path, monkeypatch):
+    """A profile is distinct from the optional workflow step selector."""
+    import subprocess
+    from unittest.mock import Mock
+
+    spawn = Mock(return_value=Mock(pid=2026))
+    monkeypatch.setattr(subprocess, "Popen", spawn)
+    config = _reported_tree(tmp_path)
+    payload = {"config_path": str(config), "compute_profile": "here", "action": "resume"}
+    assert _post(client, "/api/run", payload).get_json()["pid"] == 2026
+    argv = spawn.call_args.args[0]
+    assert argv[argv.index("--compute") + 1] == "here"
+    rejected = _post(client, "/api/run", {**payload, "compute_profile": ["bad"]})
+    assert rejected.status_code == 400
+    spawn.assert_called_once()

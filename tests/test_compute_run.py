@@ -1,0 +1,169 @@
+"""Named targets bind dispatch and budgets before either launcher can start work."""
+
+from __future__ import annotations
+
+import subprocess
+from pathlib import Path
+from unittest.mock import Mock
+
+import pytest
+from typer.testing import CliRunner
+
+from chemrefine import agent_tools, cli, compute_run
+from chemrefine.compute import Target, add
+from chemrefine.config import Config, load_config
+from chemrefine.errors import ConfigError
+from chemrefine.recovery import Action
+from chemrefine.slurm import dispatch
+
+
+@pytest.fixture
+def workflow(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Isolate saved profiles from any developer configuration."""
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "profiles"))
+    path = tmp_path / "input.yaml"
+    path.write_text(
+        "max_cores: 8\nsteps: [{step: 1, name: screen, engine: fake}]\n", encoding="utf-8"
+    )
+    return path
+
+
+def _select(monkeypatch: pytest.MonkeyPatch, profile: Target) -> None:
+    """Arrange one selected profile and a machine with the Slurm client installed."""
+    add(profile.model_dump())
+    monkeypatch.setattr(dispatch, "sbatch_available", lambda **kwargs: True)
+
+
+@pytest.mark.parametrize("action", [Action.RUN, Action.RESUME, Action.RERUN, Action.RERUN_ERRORS])
+def test_compute_dry_run(action: Action, workflow: Path, monkeypatch: pytest.MonkeyPatch):
+    """Submittable CLI actions apply profile limits after explicit overrides."""
+    _select(monkeypatch, Target(name="desk", kind="local", max_cores=3, max_gpus=1))
+    command = [action.value, str(workflow)]
+    if action.takes_target:
+        command.append("screen")
+    result = CliRunner().invoke(
+        cli.app, [*command, "--compute", "desk", "--dry-run", "--maxcores", "12", "--maxgpus", "0"]
+    )
+    assert result.exit_code == 0, result.output
+    assert "compute=desk dispatch=local" in result.stdout
+    assert "max_cores=3" in result.stdout
+    assert "max_gpus=0" in result.stdout
+    assert ("target step: screen" in result.stdout) == action.takes_target
+    assert not (workflow.parent / "outputs").exists()
+
+
+@pytest.mark.parametrize("action", [Action.REBUILD_CACHE, Action.REBUILD_NMS])
+def test_rebuilds_do_not_bind_compute(
+    action: Action, workflow: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """Rebuilds must work off-site, regardless of an unavailable profile selected in the GUI."""
+    command = [action.value, str(workflow), "--dry-run"]
+    assert CliRunner().invoke(cli.app, command).exit_code == 0
+    assert CliRunner().invoke(cli.app, [*command, "--compute", "here"]).exit_code == 2
+    spawn = Mock()
+    spawn.return_value.pid = 54
+    monkeypatch.setattr(subprocess, "Popen", spawn)
+    agent_tools.start_run(str(workflow), action=action.value, compute_profile="unavailable")
+    assert spawn.call_args.args[0][3:] == [action.value, "--", str(workflow.resolve())]
+
+
+def test_slurm_profile_refuses_uncapped_arrays(workflow: Path, monkeypatch: pytest.MonkeyPatch):
+    """Only profile-based Slurm submissions need the temporary split-array guard."""
+    _select(monkeypatch, Target(name="campus", kind="slurm", max_cores=64))
+    config = load_config(workflow).model_copy(update={"slurm_array": True})
+    with pytest.raises(ConfigError, match="slurm_array: false"):
+        compute_run.bind_compute(config, "campus")
+    assert compute_run.bind_compute(config, "here").dispatch == "local"
+    workflow.write_text("slurm_array: true\nsteps: [{step: 1, engine: fake}]\n", encoding="utf-8")
+    result = CliRunner().invoke(cli.app, ["resume", str(workflow), "--dry-run"])
+    assert result.exit_code == 0, result.output
+
+
+def test_profile_tightens_without_mutating_config(workflow: Path, monkeypatch: pytest.MonkeyPatch):
+    """The Slurm profile sets only the effective run's dispatch and resource ceiling."""
+    _select(monkeypatch, Target(name="campus", kind="slurm", max_cores=64, max_gpus=2))
+    config = load_config(workflow)
+    selected = compute_run.bind_compute(config, "campus")
+    assert (selected.dispatch, selected.max_cores, selected.max_gpus) == ("slurm", 8, 2)
+    assert (config.dispatch, config.max_cores, config.max_gpus) == ("auto", 8, None)
+
+
+def test_local_profile_cannot_invent_gpus(workflow: Path, monkeypatch: pytest.MonkeyPatch):
+    """Exercise both local autodetection and the allocation inherited by a local worker."""
+    config = load_config(workflow)
+    _select(monkeypatch, Target(name="desk", kind="local", max_cores=2, max_gpus=3))
+    assert compute_run.bind_compute(config, "desk").max_gpus == 1
+    monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "")
+    assert compute_run.bind_compute(config, "desk").max_gpus == 0
+    monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "0,1,2,3")
+    assert compute_run.bind_compute(config, "desk").max_gpus == 3
+    _select(monkeypatch, Target(name="cpu", kind="local", max_cores=2, max_gpus=0))
+    assert compute_run.bind_compute(config, "cpu").max_gpus == 0
+
+
+def test_bound_run_reaches_executor(workflow: Path, monkeypatch: pytest.MonkeyPatch):
+    """Real CLI parsing resolves a built-in target before handing control to recovery."""
+    execute = Mock(return_value=0)
+    monkeypatch.setattr(cli, "execute", execute)
+    result = CliRunner().invoke(cli.app, ["resume", str(workflow), "--compute", "here"])
+    assert result.exit_code == 0, result.output
+    config, action = execute.call_args.args
+    assert isinstance(config, Config)
+    assert action is Action.RESUME
+    assert config.dispatch == "local"
+    assert 0 < config.max_cores <= 8
+    assert config.max_gpus is None
+
+
+def test_required_dispatch_cannot_be_overridden(workflow: Path, monkeypatch: pytest.MonkeyPatch):
+    """A concrete dispatch requirement in YAML conflicts with an incompatible profile."""
+    _select(monkeypatch, Target(name="lab", kind="local", max_cores=2))
+    config = load_config(workflow).model_copy(update={"dispatch": "slurm"})
+    with pytest.raises(ConfigError, match="requires dispatch: local"):
+        compute_run.bind_compute(config, "lab")
+
+
+@pytest.mark.parametrize("kind", ["ssh", "cloud", "slurm"])
+def test_unavailable_profile_never_launches(
+    workflow: Path, monkeypatch: pytest.MonkeyPatch, kind: str
+):
+    """Missing sbatch and unimplemented remote staging both fail before any launch or writes."""
+    host = None if kind == "slurm" else "remote-host"
+    _select(monkeypatch, Target(name="lab", kind=kind, host=host, max_cores=2))
+    monkeypatch.setattr(dispatch, "sbatch_available", lambda **kwargs: False)
+    spawn = Mock()
+    execute = Mock()
+    monkeypatch.setattr(subprocess, "Popen", spawn)
+    monkeypatch.setattr(cli, "execute", execute)
+    error = "sbatch" if kind == "slurm" else "remote staging"
+    with pytest.raises(ConfigError, match=error):
+        agent_tools.start_run(str(workflow), compute_profile="lab")
+    result = CliRunner().invoke(cli.app, ["run", str(workflow), "--compute", "lab"])
+    assert result.exit_code == 2
+    execute.assert_not_called()
+    spawn.assert_not_called()
+    assert not (workflow.parent / "outputs").exists()
+
+
+def test_profile_forwarded_to_detached_cli(workflow: Path, monkeypatch: pytest.MonkeyPatch):
+    """The detached child validates the selection again alongside its budget and step."""
+    spawn = Mock()
+    spawn.return_value.pid = 42
+    monkeypatch.setattr(subprocess, "Popen", spawn)
+    response = agent_tools.start_run(
+        str(workflow), action="rerun", target=1, max_cores=2, compute_profile="here"
+    )
+    assert response["pid"] == 42
+    assert spawn.call_args.args[0][3:] == [
+        "rerun",
+        "--maxcores",
+        "2",
+        "--compute",
+        "here",
+        "--",
+        str(workflow.resolve()),
+        "1",
+    ]
+    with pytest.raises(ConfigError):
+        agent_tools.start_run(str(workflow), compute_profile="--help")
+    spawn.assert_called_once()

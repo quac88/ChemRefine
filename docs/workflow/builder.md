@@ -1,14 +1,13 @@
 # GUI (workflow builder)
 
-`chemrefine gui` opens a click-through builder for the workflow YAML in your browser.
-Two columns, each with its own tabs: on the left **Builder** (workflow settings and steps
-as forms) or **Agent** (the chat); on the right **input.yaml** (the file being built,
-live) or **Structure** (a 3D view). The layout follows the IQmol submission window —
-select on the left, read the resulting input on the right — and the tabs mean the editor
-stays visible while the agent works in the other column.
+`chemrefine gui` opens the local application in your browser. Start in the
+[Workflow library](../tutorials/library.md) to copy an example, use **Builder** to
+edit steps and inspect the YAML and structures, then choose where to run in
+[Compute](../running/compute.md).
 
-The Run panel and the validation report sit below the right column's panels, so they
-stay visible whichever tab that column is showing.
+In **Builder**, the left column switches between step forms and **Agent** chat.
+The right column shows **input.yaml** or **Structure**, with the Run panel and
+validation report below.
 
 !!! tip "Try it online"
     The builder also runs on this site, no install needed: **[open the

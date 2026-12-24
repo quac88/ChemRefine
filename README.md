@@ -52,6 +52,21 @@ pip install "chemrefine[mlip]"
 The [install guide](https://sterling-group.github.io/ChemRefine/get-started/install/)
 lists every engine, backend and extra, and covers GPU setup.
 
+## Workflow library and compute
+
+From a checkout of this branch, install the builder and launch it on the machine
+where you want to run ChemRefine.
+
+```bash
+python -m pip install -e ".[gui]"
+chemrefine gui
+```
+
+The [workflow library](docs/tutorials/library.md) lets you search examples by molecule,
+method or engine and copy their inputs into a new directory. In [Compute](docs/running/compute.md),
+select local or Slurm limits, save remote addresses or link a named IBM Quantum account
+for read-only device discovery. API keys stay out of the workflow.
+
 ## Run
 
 ChemRefine is driven by a single YAML config. The smallest useful pipeline

@@ -1,8 +1,8 @@
 # CLI Reference
 
-ChemRefine is invoked as `chemrefine <command> CONFIG [TARGET] [flags]`. Every
-command takes the YAML config path; the recovery commands optionally take a step
-**target** (a step number or its `name:`, defaulting to the latest step).
+Run and recovery commands take the form `chemrefine <command> CONFIG [TARGET] [flags]`.
+`CONFIG` is the YAML file. Some recovery commands also take a step number or name as
+`TARGET`. For actions that can submit jobs, `--compute NAME` selects a machine or scheduler.
 
 ```bash
 chemrefine run input.yaml                    # full pipeline from step 1
@@ -25,6 +25,16 @@ chemrefine run input.yaml --dry-run          # validate + describe; submit nothi
 | `rerun` | `CONFIG [TARGET]` | Redo one whole step from scratch (default: latest); every other step resumes, so one whose fingerprint no longer holds runs again. |
 | `rebuild-cache` | `CONFIG [TARGET]` | Rebuild one step's cache from outputs already on disk (parse only, no submission). The steps after it are then re-reported from their caches, stopping quietly at the first one that no longer matches the configuration. |
 | `rebuild-nms` | `CONFIG [TARGET]` | Re-resolve the NMS step from outputs already on disk (parse only, no submission). With no TARGET it finds the step setting `nms: true` rather than the last one. Round 1 is re-parsed and its displaced children re-read from their `attemptK/`, so re-resolving costs a read rather than a re-run of the frequencies. The steps after it are re-reported from their caches, like `rebuild-cache`. |
+
+## Workflow library and compute profiles
+
+| Command | Purpose |
+| --- | --- |
+| `workflows list [--query TEXT] [--json]` | Search the [workflow library](../tutorials/library.md) that ships with this installation. |
+| `workflows copy ID DESTINATION` | Copy a workflow into a new directory. No jobs are launched. |
+| `compute list` | Show local capabilities and saved [profiles](compute.md) without contacting providers. |
+| `compute setup-ibm --account NAME --instance INSTANCE` | Save a new named IBM SDK account at a private terminal. [Read the storage warning first](compute.md#link-ibm-quantum). |
+| `compute test NAME` | Contact IBM using the named service profile and list available devices. |
 
 ## Config tooling (`validate`, `scaffold`, `schema`, `engines`)
 
@@ -61,6 +71,7 @@ resolved **by name** at run time (see
 |------|-----------|--------|
 | `--maxcores INT` | all run commands | Override `max_cores` from the YAML (≥ 1). Flag beats YAML. |
 | `--maxgpus INT` | all run commands | Override `max_gpus` from the YAML (≥ 0). Flag beats YAML; omit to keep the YAML value (`None` ⇒ auto-resolve). |
+| `--compute NAME` | `run`, `resume`, `rerun`, `rerun-errors` | Pin [local or Slurm dispatch](compute.md) and cap the resulting CPU and GPU budgets. |
 | `--dry-run` | all run commands | Load and validate the config and describe the would-be actions; submit nothing. |
 | `-v`, `--verbose` | global | Debug-level logging. |
 | `--version` | global | Print the ChemRefine version and exit. |

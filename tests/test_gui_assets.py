@@ -607,7 +607,7 @@ def _run_in_node(script: str) -> str:
     node = _node_or_skip("execute the GUI's pure form logic")
     source = (STATIC / "forms.js").read_text(encoding="utf-8") + "\n" + script
     result = subprocess.run(  # argv list, no shell
-        [node, "-e", source], capture_output=True, text=True, check=False, timeout=120
+        [node, "-"], input=source, capture_output=True, text=True, check=False, timeout=120
     )
     assert result.returncode == 0, result.stderr
     return result.stdout.strip()
@@ -648,7 +648,7 @@ def _run_component_in_node(script: str) -> str:
     # page's own load order is not something this has to reproduce.
     source = preamble + _component_source() + "\n" + script
     result = subprocess.run(  # argv list, no shell
-        [node, "-e", source], capture_output=True, text=True, check=False, timeout=120
+        [node, "-"], input=source, capture_output=True, text=True, check=False, timeout=120
     )
     assert result.returncode == 0, result.stderr
     return result.stdout.strip()
@@ -3533,3 +3533,89 @@ def test_the_run_summary_survives_an_unreadable_lock():
       ]));
     """)
     assert json.loads(out) == ["running (pid 42)", "running (unreadable lock)", "idle", ""]
+
+
+def test_profile_selection_is_explicit_and_rebuilds_are_independent():
+    """Only actions that can submit jobs should send a profile to the launcher."""
+    result = json.loads(
+        _run_component_in_node(
+            _RUN_HARNESS
+            + """
+      const disk = JSON.stringify(b.cfg);
+      b.selectCompute({name:"laptop"});
+      await b.launch("resume");
+      await b.launch("rebuild-cache");
+      b.selectCompute({name:"laptop"});
+      await b.launch("run");
+      console.log(JSON.stringify({posted,asked,unchanged:disk===JSON.stringify(b.cfg)}));
+    """
+        )
+    )
+    assert [p["compute_profile"] for p in result["posted"]] == ["laptop", None, None]
+    assert "compute profile laptop" in result["asked"][0]
+    assert "no jobs" in result["asked"][1]
+    assert result["unchanged"]
+
+
+def test_compute_editor_emits_only_fields_for_the_selected_kind():
+    """A stale SSH alias or account reference never transfers to a different form."""
+    result = json.loads(
+        _run_component_in_node("""
+      (async()=>{
+        const b = builder();
+        const calls=[];
+        b.api=async(m,u,payload)=>{
+          calls.push([m,u,payload]);
+          if(u.endsWith("/check")) return {backends:["example"]};
+          return {targets:[],services:[],machine:{slurm:false}};
+        };
+        Object.assign(b.connection,{name:"ibm-lab",account:"me",instance:"lab",host:"secret-host"});
+        await b.saveConnection();
+        await b.checkService({name:"ibm-lab"});
+        Object.assign(b.connection,{kind:"local",name:"cpu",cores:"2",gpus:"0",instance:"private"});
+        await b.saveConnection();
+        console.log(JSON.stringify({calls,canRun:b.canSelect({kind:"ssh",host:"remote"})}));
+      })()
+    """)
+    )
+    assert result["calls"] == [
+        [
+            "POST",
+            "/api/compute",
+            {"name": "ibm-lab", "kind": "ibm", "account": "me", "instance": "lab"},
+        ],
+        ["POST", "/api/compute/check", {"name": "ibm-lab"}],
+        ["POST", "/api/compute", {"name": "cpu", "kind": "local", "max_cores": 2, "max_gpus": 0}],
+    ]
+    assert result["canRun"] is False
+
+
+def test_workflow_search_does_not_match_coordinates_or_discard_edits():
+    """Narrow the list by source, text and engine. Declining a copy makes no call."""
+    result = json.loads(
+        _run_component_in_node("""
+      (async()=>{
+        const b = builder();
+        b.library.rows = [
+          {id:"a",engines:["one"],title:"Sample",doi:"example",gpu:true,xyz:"water"},
+          {id:"b",engines:["two"],title:"Water",gpu:false},
+        ];
+        b.library.query="water";
+        const first=b.chosenWorkflow().id;
+        b.library.query="";
+        b.library.scope="Paper examples";
+        const paper=b.chosenWorkflow().id;
+        b.library.engine="two";
+        const none=b.workflowMatches().length;
+        b.library.scope="CPU only";
+        b.library.destination="~/demo";
+        b.rawEdit=true;
+        let asked=false;
+        window.confirm=()=>{ asked=true; return false; };
+        b.api=()=>{throw Error("unexpected request")};
+        await b.copyExample();
+        console.log(JSON.stringify({first,paper,none,asked}));
+      })()
+    """)
+    )
+    assert result == {"first": "b", "paper": "a", "none": 0, "asked": True}

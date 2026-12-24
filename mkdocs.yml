@@ -63,7 +63,7 @@ exclude_docs: |
   _includes/
 
 # tables.py fills the `<!-- chemrefine:… -->` directives from the registry, so no page
-# hand-maintains a list of engines, backends or extras. viewers.py does the same for the
+# hand-maintains workflow, engine, backend or extra lists. viewers.py does the same for the
 # 3D panes: a structure or a normal mode is inlined from a file in this tree, so no figure
 # depends on a network fetch and no page hand-types a wavenumber. playground.py runs
 # post-build to copy the GUI assets to site/playground/ with a baked schema.json, so the
@@ -140,6 +140,7 @@ nav:
       - Upgrading from v1: get-started/upgrading-from-v1.md
   - Tutorials:
       - tutorials/index.md
+      - Workflow library: tutorials/library.md
       - Conformer sampling: tutorials/conformer_sampling.md
       - Transition states: tutorials/ts_finding.md
       - Host-guest docking: tutorials/host_guest.md
@@ -157,6 +158,7 @@ nav:
       - Installing engines & backends: engines/installing.md
   - Running a workflow:
       - Command line: running/cli.md
+      - Compute profiles: running/compute.md
       - Local & cluster (SLURM): running/clusters.md
       - Caching & resume: running/caching.md
       - When a run fails: running/when-a-run-fails.md

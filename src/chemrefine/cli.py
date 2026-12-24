@@ -41,7 +41,9 @@ Legacy v1.3.1 flag-style invocations (``chemrefine CONFIG --rebuild_cache N``,
 
 Every run command takes ``--maxcores INT`` / ``--maxgpus INT``, which override
 ``max_cores`` / ``max_gpus`` in the YAML, and ``--dry-run``, which loads and
-validates the config without executing. ``-v`` is the one global flag and goes
+validates the config without executing. For actions that may submit jobs,
+``--compute NAME`` selects a private target and caps the resulting budgets.
+``-v`` is the one global flag and goes
 before the subcommand; it turns on debug logging.
 """
 
@@ -55,6 +57,8 @@ import typer
 from typer.main import get_group
 
 from chemrefine import __version__, cli_legacy
+from chemrefine.compute_commands import app as compute_app
+from chemrefine.compute_commands import workflows_app
 from chemrefine.errors import ChemRefineError, refusal_text
 
 if TYPE_CHECKING:
@@ -146,6 +150,7 @@ def _dispatch(
     maxgpus: int | None,
     target: str | None,
     dry_run: bool,
+    compute: str | None = None,
 ) -> int:
     """Load the config, then either describe the would-be execution (``--dry-run``) or run it.
 
@@ -159,6 +164,10 @@ def _dispatch(
     """
     try:
         config = _load(config_path, maxcores=maxcores, maxgpus=maxgpus)
+        if compute is not None:
+            from chemrefine.compute_run import bind_compute
+
+            config = bind_compute(config, compute)
         if target is not None:
             # Resolved here, once, before the dry-run branch: `--dry-run` promises to
             # validate, and it echoed a target no step matched as though it would run —
@@ -169,6 +178,8 @@ def _dispatch(
             resolve_target(config, target)
         if dry_run:
             typer.echo(f"[dry-run] action={action_name}")
+            if compute is not None:
+                typer.echo(f"[dry-run] compute={compute} dispatch={config.dispatch}")
             typer.echo(f"[dry-run] output_dir={config.output_dir}")
             typer.echo(f"[dry-run] max_cores={config.max_cores}")
             typer.echo(
@@ -209,6 +220,10 @@ MaxGpusOpt = Annotated[
     # auto-resolve).
     typer.Option("--maxgpus", help="Override max_gpus from the YAML."),
 ]
+ComputeOpt = Annotated[
+    str | None,
+    typer.Option("--compute", help="Use a named local or Slurm target and its resource limits."),
+]
 DryRunOpt = Annotated[
     bool,
     typer.Option(
@@ -228,11 +243,18 @@ def run(
     maxcores: MaxCoresOpt = None,
     maxgpus: MaxGpusOpt = None,
     dry_run: DryRunOpt = False,
+    compute: ComputeOpt = None,
 ) -> None:
     """Run the full pipeline from step 1, invalidating any existing cache."""
     raise typer.Exit(
         _dispatch(
-            "run", config_path, maxcores=maxcores, maxgpus=maxgpus, target=None, dry_run=dry_run
+            "run",
+            config_path,
+            maxcores=maxcores,
+            maxgpus=maxgpus,
+            target=None,
+            dry_run=dry_run,
+            compute=compute,
         )
     )
 
@@ -243,11 +265,18 @@ def resume(
     maxcores: MaxCoresOpt = None,
     maxgpus: MaxGpusOpt = None,
     dry_run: DryRunOpt = False,
+    compute: ComputeOpt = None,
 ) -> None:
     """Resume the pipeline, hitting the on-disk cache for unchanged steps."""
     raise typer.Exit(
         _dispatch(
-            "resume", config_path, maxcores=maxcores, maxgpus=maxgpus, target=None, dry_run=dry_run
+            "resume",
+            config_path,
+            maxcores=maxcores,
+            maxgpus=maxgpus,
+            target=None,
+            dry_run=dry_run,
+            compute=compute,
         )
     )
 
@@ -311,11 +340,18 @@ def rerun(
     maxcores: MaxCoresOpt = None,
     maxgpus: MaxGpusOpt = None,
     dry_run: DryRunOpt = False,
+    compute: ComputeOpt = None,
 ) -> None:
     """Redo one whole step from scratch (default: latest); the others resume."""
     raise typer.Exit(
         _dispatch(
-            "rerun", config_path, maxcores=maxcores, maxgpus=maxgpus, target=target, dry_run=dry_run
+            "rerun",
+            config_path,
+            maxcores=maxcores,
+            maxgpus=maxgpus,
+            target=target,
+            dry_run=dry_run,
+            compute=compute,
         )
     )
 
@@ -327,6 +363,7 @@ def rerun_errors(
     maxcores: MaxCoresOpt = None,
     maxgpus: MaxGpusOpt = None,
     dry_run: DryRunOpt = False,
+    compute: ComputeOpt = None,
 ) -> None:
     """Re-attempt one step's pending failed jobs (default: latest), then continue the run."""
     raise typer.Exit(
@@ -337,6 +374,7 @@ def rerun_errors(
             maxgpus=maxgpus,
             target=target,
             dry_run=dry_run,
+            compute=compute,
         )
     )
 
@@ -595,6 +633,8 @@ backends_app = typer.Typer(
     help="Manage per-backend environments (one managed env per backend extra).",
 )
 app.add_typer(backends_app, name="backends")
+app.add_typer(compute_app, name="compute")
+app.add_typer(workflows_app, name="workflows")
 
 
 @backends_app.command("install")

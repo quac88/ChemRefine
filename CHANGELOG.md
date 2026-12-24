@@ -31,6 +31,11 @@ for those and the full map.
 
 ### Added
 
+- A searchable workflow library shared by the GUI, documentation, Python and
+  `chemrefine workflows`. Copies include the starting structures and templates.
+- Private local and Slurm profiles for the GUI and `--compute`, SSH and cloud VM
+  bookmarks, and named IBM Quantum connections with read-only device discovery.
+
 - **A per-step gradient timeout for the ExtOpt engines.** `gradient_timeout_seconds`
   (default `600`) bounds one call of the bridge ORCA invokes per geometry, where v1.3.1's
   wrapper waited on its server indefinitely. Expiry is recorded as a timeout that names

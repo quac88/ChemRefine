@@ -1,6 +1,7 @@
 # Tutorials Overview
 
-This section contains full examples of ChemRefine workflows:
+Use the [workflow library](library.md) to search and copy bundled examples into a new
+project. The tutorials below walk through the corresponding calculations.
 
 - [Conformer sampling](conformer_sampling.md) — a GOAT search funnelled through a
   Boltzmann filter into DFT.

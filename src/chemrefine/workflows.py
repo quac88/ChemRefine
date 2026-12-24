@@ -1,0 +1,154 @@
+"""Search the versioned workflow library and copy complete, unexecuted examples."""
+
+from __future__ import annotations
+
+import shutil
+import tomllib
+from pathlib import Path
+from typing import Annotated, Any
+
+import yaml
+from pydantic import BaseModel, ConfigDict, Field
+
+from chemrefine import io
+from chemrefine.config import Config
+from chemrefine.engines.api import OptionsDeclaring, get_engine
+from chemrefine.errors import ConfigError, WriteRefusedError
+
+_DATA = Path(__file__).resolve().with_name("data")
+_BUNDLED = _DATA / "examples"
+_Relative = Annotated[
+    str, Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]*(/[A-Za-z0-9][A-Za-z0-9_.-]*)*$")
+]
+
+
+class _Bundle(BaseModel):
+    """A curated entry. Restrict every path component before reading or copying."""
+
+    model_config = ConfigDict(strict=True, extra="forbid")
+
+    id: str
+    version: str
+    title: str
+    system: str
+    category: str
+    description: str
+    authors: str | None = None
+    doi: str | None = None
+    folder: _Relative
+    files: list[_Relative]
+
+
+def _read(path: Path) -> str:
+    """Read a regular library file, rejecting symlinks in any component."""
+    try:
+        if path.resolve(strict=True) != path or not io.file_there(path):
+            raise ConfigError("Workflow assets must be regular files without symlinks.")
+        return path.read_bytes().decode("utf-8")
+    except (OSError, RuntimeError, UnicodeError) as exc:
+        raise ConfigError(f"Cannot read bundled workflow file {path.name}.") from exc
+
+
+def _asset(folder: str, name: str) -> str:
+    """Use installed data in a wheel and source examples only in a src checkout."""
+    if io.dir_there(_BUNDLED):
+        return _read(_BUNDLED / folder / (name + ".txt"))
+    if _DATA.parent.parent.name != "src":
+        raise ConfigError("Workflow data is missing. Reinstall ChemRefine.")
+    return _read(_DATA.parents[2] / "examples" / folder / name)
+
+
+def _catalog() -> list[_Bundle]:
+    """Validate the manifest before using any folder, filename or revision."""
+    try:
+        catalog = tomllib.loads(_read(_DATA / "workflows.toml"))
+        rows = [_Bundle.model_validate(row) for row in catalog["workflow"]]
+        if not rows or len({row.id for row in rows}) != len(rows):
+            raise ValueError
+        for row in rows:
+            if "input.yaml" not in row.files or len(set(row.files)) != len(row.files):
+                raise ValueError
+    except (KeyError, TypeError, ValueError) as exc:
+        raise ConfigError("Invalid workflow catalog. Check the ChemRefine installation.") from exc
+    return rows
+
+
+def _describe(bundle: _Bundle) -> dict[str, Any]:
+    """Derive run requirements without resolving executables or opening external inputs."""
+    try:
+        config = Config.model_validate(yaml.safe_load(_asset(bundle.folder, "input.yaml")))
+    except (ValueError, yaml.YAMLError) as exc:
+        raise ConfigError(f"Invalid input.yaml for workflow {bundle.id}.") from exc
+    seed = str(config.input)
+    if seed not in bundle.files or not seed.endswith((".xyz", ".csv")):
+        raise ConfigError(f"Missing or invalid seed in workflow {bundle.id}.")
+    return {
+        **bundle.model_dump(exclude_none=True),
+        "engines": list(dict.fromkeys(step.engine for step in config.steps)),
+        "operations": [step.operation or step.engine for step in config.steps],
+        "gpu": any(
+            engine.options_cls.from_raw_lenient(step.options).gpu_demand > 0
+            for step in config.steps
+            if isinstance(engine := get_engine(step.engine), OptionsDeclaring)
+        ),
+        "input": seed,
+    }
+
+
+def search(query: str = "") -> list[dict[str, Any]]:
+    """Return fresh metadata for every workflow matching all search terms."""
+    words = query.casefold().split()
+    results = []
+    for bundle in _catalog():
+        row = _describe(bundle)
+        text = " ".join(map(str, row.values())).casefold()
+        if all(word in text for word in words):
+            results.append(row)
+    return results
+
+
+def load(identifier: str, *, version: str | None = None) -> dict[str, Any]:
+    """Select a bundled workflow by stable ID and optionally verify its revision."""
+    for bundle in _catalog():
+        if bundle.id == identifier and version in (None, bundle.version):
+            return _describe(bundle)
+    raise ConfigError("Unknown workflow ID or revision. Check 'chemrefine workflows list'.")
+
+
+def copy_workflow(identifier: str, destination: Path, *, version: str | None = None) -> Path:
+    """Check all inputs first, then write only declared files to a new private directory."""
+    row = load(identifier, version=version)
+    inputs = {name: _asset(row["folder"], name) for name in row["files"]}
+    directory = io.expand_user_path(str(destination))
+    try:
+        with io.user_write(directory):
+            directory.mkdir(mode=0o700)
+            try:
+                for name, contents in inputs.items():
+                    io.write_user_file(directory / name, contents)
+            except BaseException:
+                shutil.rmtree(directory, ignore_errors=True)
+                raise
+    except (WriteRefusedError, ValueError) as exc:
+        raise ConfigError(
+            "Cannot copy workflow. Choose a new folder inside a writable directory "
+            "and check free space."
+        ) from exc
+    return directory / "input.yaml"
+
+
+def preview_xyz(row: dict[str, Any]) -> str:
+    """Preview the first XYZ frame using only paths from the installed revision."""
+    saved = load(row.get("id", ""), version=row.get("version"))
+    if saved["input"] != row.get("input") or saved["folder"] != row.get("folder"):
+        raise ConfigError("Workflow inputs changed. Refresh the library.")
+    if not saved["input"].endswith(".xyz"):
+        return ""
+    lines = _asset(saved["folder"], saved["input"]).splitlines()
+    try:
+        count = int(lines[0])
+        if count < 1 or len(lines) < count + 2:
+            raise ValueError
+    except (IndexError, ValueError) as exc:
+        raise ConfigError("Invalid first frame in workflow XYZ file.") from exc
+    return "\n".join(lines[: count + 2])

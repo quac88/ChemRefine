@@ -20,7 +20,7 @@
 <script src="static/vendor/js-yaml.min.js"></script>
 <script src="static/vendor/alpine.min.js" defer></script>
 </head>
-<body x-data="builder()" x-init="init()">
+<body x-data="builder()">
 
 <header>
   <!-- The mark carries no alt text: the h1 beside it already says the name, and a
@@ -33,13 +33,18 @@
     <img src="static/brand/logo.svg" alt="" width="80" height="32">
     <h1>ChemRefine</h1>
   </div>
-  <span class="muted" x-show="!staticMode"
+  <div class="workspace-nav" x-show="ready && !staticMode" style="display:none">
+    <button type="button" @click="showPage('library')" :aria-pressed="page === 'library'">Workflow library</button>
+    <button type="button" @click="showPage('builder')" :aria-pressed="page === 'builder'">Builder</button>
+    <button type="button" @click="showPage('compute')" :aria-pressed="page === 'compute'">Compute</button>
+  </div>
+  <span class="muted current-file" x-show="!staticMode && page === 'builder'"
         x-text="savedPath ? savedPath : 'unsaved workflow'"></span>
   <span class="muted" x-show="staticMode" style="display:none">
     online playground — build and copy; validation, saving and templates need
     <code>chemrefine gui</code> locally
   </span>
-  <nav>
+  <nav x-show="page === 'builder'">
     <button type="button" @click="validateNow()" :disabled="staticMode"
             :title="staticMode ? 'needs the local chemrefine gui' : ''">Validate</button>
     <!-- Two destinations, not duplicates: Save… writes on the machine the server runs
@@ -59,7 +64,200 @@
      still be able to say why. -->
 <p id="fatal" x-show="fatal" style="display:none" x-text="fatal"></p>
 
-<main x-show="ready && !fatal" style="display:none">
+<div id="workspace" class="workspace" x-show="ready && !fatal && !staticMode && page !== 'builder'" style="display:none">
+  <section x-show="page === 'library'" aria-label="Workflow library">
+    <div class="workspace-title">
+      <div><h2>Workflow library</h2>
+        <p>Explore the chemistry, then open a working copy with its inputs and templates.</p>
+      </div>
+      <button type="button" class="secondary" @click="showPage('builder')"
+              x-text="savedPath ? 'Return to builder' : 'Open builder'"></button>
+    </div>
+    <div class="library-layout">
+      <div>
+        <div class="library-tools">
+          <label class="search-box">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
+            <input type="search" x-model="library.query" aria-label="Search workflows"
+                   placeholder="Method, molecule, author or DOI">
+          </label>
+          <select x-model="library.engine" aria-label="Filter by engine">
+            <option value="">All engines</option>
+            <template x-for="engine in libraryEngines()" :key="engine">
+              <option :value="engine" :selected="library.engine === engine" x-text="engine"></option>
+            </template>
+          </select>
+        </div>
+        <div class="catalog-scopes">
+          <template x-for="scope in ['All', 'Paper examples', 'CPU only']" :key="scope">
+            <button type="button" :aria-pressed="library.scope === scope"
+                    @click="library.scope = scope" x-text="scope"></button>
+          </template>
+          <span aria-live="polite" x-text="workflowMatches().length + ' of ' + library.rows.length"></span>
+        </div>
+        <div class="workflow-list">
+          <template x-for="entry in workflowMatches()" :key="entry.id">
+            <button type="button" class="workflow-item" :aria-pressed="chosenWorkflow()?.id === entry.id"
+                    @click="library.selected = entry.id">
+              <span class="catalog-icon" :class="entry.gpu ? 'gpu' : ''">
+                <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M9 7l6 3m-6 7 6-3M6 10v4"/><circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="12" r="3"/>
+                </svg>
+              </span>
+              <span class="item-main"><b x-text="entry.title"></b><span x-text="entry.system"></span></span>
+              <span class="item-meta"><span class="category-name" x-text="entry.category"></span>
+                <span x-text="entry.operations.length + (entry.operations.length === 1 ? ' step' : ' steps') + (entry.gpu ? ' · GPU' : ' · CPU')"></span></span>
+              <span aria-hidden="true" class="arrow">›</span>
+            </button>
+          </template>
+          <div class="empty-note" x-show="!workflowMatches().length" x-text="library.error || 'No matches. Change a filter or try a different search.'"></div>
+        </div>
+      </div>
+      <aside class="sheet preview-sheet" x-show="chosenWorkflow()">
+        <div class="preview-top">
+          <canvas width="880" height="340" x-ref="seed" x-show="chosenWorkflow()?.xyz"
+                  x-effect="drawSeed(chosenWorkflow()?.xyz)" aria-label="Projection of the first input geometry"></canvas>
+          <p x-show="!chosenWorkflow()?.xyz">SMILES dataset</p>
+          <small x-text="chosenWorkflow()?.xyz ? 'Input geometry' : 'CSV input'"></small>
+          <span x-text="'v' + chosenWorkflow()?.version"></span>
+        </div>
+        <div class="sheet-body">
+          <span class="eyebrow" x-text="chosenWorkflow()?.category"></span>
+          <h2 x-text="chosenWorkflow()?.title"></h2>
+          <p x-text="chosenWorkflow()?.description"></p>
+          <dl class="facts">
+            <dt>Input</dt><dd x-text="chosenWorkflow()?.input"></dd>
+            <dt>Engines</dt><dd x-text="chosenWorkflow()?.engines.join(', ')"></dd>
+            <dt>Compute</dt><dd x-text="chosenWorkflow()?.gpu ? 'CPU + CUDA GPU' : 'CPU'"></dd>
+            <dt>Source</dt><dd>
+              <!-- biome-ignore lint/a11y/useValidAnchor: Alpine binds the catalog DOI below. -->
+              <a x-show="chosenWorkflow()?.doi" :href="'https://doi.org/' + chosenWorkflow()?.doi" rel="noreferrer" target="_blank" x-text="chosenWorkflow()?.authors + ' ↗'"></a>
+              <span x-show="!chosenWorkflow()?.doi">ChemRefine example</span>
+            </dd>
+          </dl>
+          <details class="file-details">
+            <summary x-text="'View ' + chosenWorkflow()?.files.length + ' included files'"></summary>
+            <template x-for="file in chosenWorkflow()?.files || []" :key="file">
+              <code x-text="file"></code>
+            </template>
+          </details>
+          <form @submit.prevent="copyExample()">
+            <label>New folder on <span x-text="serverHost"></span>
+              <input type="text" required x-model="library.destination" :placeholder="'~/' + chosenWorkflow()?.id" autocomplete="off">
+            </label>
+            <button class="primary-wide" type="submit" :disabled="library.copying" x-text="library.copying ? 'Copying…' : 'Copy and open in builder  →'"></button>
+            <span class="feedback" role="alert" x-show="library.message" x-text="library.message"></span>
+          </form>
+        </div>
+      </aside>
+    </div>
+  </section>
+
+  <section x-show="page === 'compute'" aria-label="Compute">
+    <div class="workspace-title">
+      <div><h2>Compute</h2><p>Choose where jobs run and manage service connections on <b x-text="serverHost"></b>.</p></div>
+      <button type="button" class="secondary" @click="refreshCompute()" :disabled="compute.busy">Refresh</button>
+    </div>
+    <div class="library-layout">
+      <div>
+        <div class="group-title">Execution targets</div>
+        <div class="sheet">
+          <template x-for="machine in compute.targets" :key="machine.name">
+            <div class="resource">
+              <span class="catalog-icon">
+                <svg width="24" height="24" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.6" fill="none" aria-hidden="true"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M12 17v4M6 21h12"/></svg>
+              </span>
+              <div class="item-main">
+                <b x-text="targetName(machine)"></b>
+                <span x-text="targetSummary(machine)"></span>
+                <span x-show="machine.host">Saved address only · remote launch unavailable</span>
+                <span x-show="machine.kind === 'slurm' && !compute.machine.slurm">sbatch missing on this host</span>
+              </div>
+              <button type="button" class="secondary" x-show="!machine.host" :disabled="!canSelect(machine)"
+                      :aria-pressed="compute.selected === machine.name" @click="selectCompute(machine)"
+                      x-text="compute.selected === machine.name ? 'Selected' : 'Select'"></button>
+              <button type="button" class="text-action" x-show="machine.name !== 'here'" @click="unlink(machine)" :disabled="compute.busy">Remove</button>
+            </div>
+          </template>
+        </div>
+        <p class="help">Selection applies to this tab’s Run panel. Leaving it unset keeps the workflow’s dispatch settings.</p>
+        <div class="group-title">Service connections</div>
+        <div class="sheet">
+          <div class="empty-note" x-show="!compute.services.length">
+            <b>No services linked</b>
+            <p>Link an IBM Quantum account to check which devices it can access.</p>
+          </div>
+          <template x-for="service in compute.services" :key="service.name">
+            <div class="resource">
+              <div class="item-main"><b x-text="service.name"></b>
+                <span x-text="'IBM Quantum · ' + service.account"></span>
+                <span x-text="service.instance"></span>
+                <span x-show="compute.checked === service.name" x-text="compute.result"></span>
+              </div>
+              <button type="button" class="secondary" @click="checkService(service)" :disabled="compute.busy">Test access</button>
+              <button type="button" class="text-action" @click="unlink(service)" :disabled="compute.busy">Unlink</button>
+            </div>
+          </template>
+        </div>
+        <p class="help">Testing queries IBM for device names. Linking or testing never submits a quantum job.</p>
+      </div>
+      <div class="sheet sheet-body">
+        <h2>Add a connection</h2>
+        <form @submit.prevent="saveConnection()">
+          <label>Connection type
+            <select x-model="connection.kind" @change="compute.message = ''">
+              <option value="ibm">IBM Quantum</option>
+              <option value="local">Local CPU / GPU</option>
+              <option value="slurm">Slurm on this host</option>
+              <option value="ssh">Desktop via SSH · bookmark</option>
+              <option value="cloud">Cloud VM · bookmark</option>
+            </select>
+          </label>
+          <label>Profile name
+            <input required maxlength="64" pattern="[A-Za-z0-9][A-Za-z0-9_.\-]*" x-model="connection.name" placeholder="e.g. lab-compute" autocomplete="off">
+          </label>
+          <template x-if="connection.kind === 'ibm'">
+            <div>
+              <label>Saved Qiskit account name
+                <input required maxlength="128" pattern="[A-Za-z0-9][A-Za-z0-9_.\-]*" x-model="connection.account" placeholder="Account alias only" autocomplete="off">
+              </label>
+              <label>IBM instance name or CRN
+                <input required maxlength="512" x-model="connection.instance" placeholder="As saved in Qiskit" autocomplete="off">
+              </label>
+              <div class="help-panel">
+                <b>Have an API key?</b>
+                <p>Keep it out of this form. On a trusted personal host with IBM Runtime 0.50.x, save it from a terminal first.</p>
+                <code>chemrefine compute setup-ibm --account lab --instance INSTANCE</code>
+                <p>The SDK stores the key in plaintext on that host. Use the saved name and instance above.</p>
+              </div>
+            </div>
+          </template>
+          <template x-if="connection.kind !== 'ibm'">
+            <div>
+              <template x-if="['ssh', 'cloud'].includes(connection.kind)">
+                <label>SSH config alias
+                  <input required x-model="connection.host" placeholder="lab-station" autocomplete="off">
+                  <span class="help">Save an address for later. To run there now, start ChemRefine on that host.</span>
+                </label>
+              </template>
+              <div class="caps">
+                <label>CPU limit<input type="number" required min="1" step="1" x-model="connection.cores"></label>
+                <label>GPU limit<input type="number" min="0" step="1" x-model="connection.gpus" placeholder="Auto"></label>
+              </div>
+              <p class="help">Concurrent ceilings per run. Leave GPUs blank to keep the workflow setting.</p>
+              <p class="help" x-show="connection.kind === 'slurm'">The workflow’s Slurm header supplies the account, partition and time limit.</p>
+            </div>
+          </template>
+          <button type="submit" class="primary-wide" :disabled="compute.busy"
+                  x-text="connection.kind === 'ibm' ? 'Link saved account' : 'Save target'"></button>
+          <span role="status" class="feedback" x-text="compute.message"></span>
+        </form>
+      </div>
+    </div>
+  </section>
+</div>
+
+<main x-show="ready && !fatal && page === 'builder'" style="display:none">
 
   <!-- ============ LEFT: the click-through builder ============ -->
   <section id="left">
@@ -600,6 +798,17 @@
         <span class="muted" x-show="runStatus"
               x-text="runStatus ? (runStatus.running ? (runStatus.holder ? 'running (pid ' + runStatus.holder.pid + ')' : 'running (unreadable lock)') : 'idle') : ''"></span>
       </summary>
+      <div class="run-compute">
+        <label>Run on
+          <select x-model="compute.selected">
+            <option value="">Workflow settings</option>
+            <template x-for="machine in compute.targets" :key="machine.name">
+              <option :value="machine.name" :disabled="!canSelect(machine)" :selected="compute.selected === machine.name" x-text="targetName(machine)"></option>
+            </template>
+          </select>
+        </label>
+        <button type="button" class="mini" @click="showPage('compute')">Manage compute</button>
+      </div>
       <!-- The whole recovery vocabulary, rendered from the schema document's `actions`
            rather than written here: a tree whose cache predates a format, or whose NMS
            resolution needs redoing, is fixable from this panel. Each button's title is the

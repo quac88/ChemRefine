@@ -1,0 +1,251 @@
+"""Private compute profiles for one user, separate from projects and run outputs.
+
+Inventory is offline. A service names an account in the provider's own store.
+Only the explicit connection check needs to consult that account.
+"""
+
+from __future__ import annotations
+
+import fcntl
+import json
+import os
+import re
+import socket
+import stat
+from pathlib import Path
+from typing import Annotated, Any, Literal, Self
+
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError, model_validator
+
+from chemrefine import io, slurm
+from chemrefine.errors import ConfigError, WriteRefusedError
+
+_NAME = r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}"
+_RESERVED = "here"
+
+
+class _Record(BaseModel):
+    """Closed schema shared by the on-disk and HTTP representations."""
+
+    model_config = ConfigDict(frozen=True, strict=True, extra="forbid", hide_input_in_errors=True)
+
+
+class Target(_Record):
+    """A machine or scheduler and the run's resource ceilings."""
+
+    name: str = Field(pattern=rf"^{_NAME}$")
+    kind: Literal["local", "slurm", "ssh", "cloud"]
+    max_cores: int = Field(gt=0)
+    max_gpus: int | None = Field(default=None, ge=0)
+    host: str | None = Field(default=None, pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,252}$")
+
+    @model_validator(mode="after")
+    def _check_host(self) -> Self:
+        """Allow only a single SSH alias, and only for a remote machine."""
+        if (self.kind in ("ssh", "cloud")) != (self.host is not None):
+            raise ValueError("Only SSH and cloud targets require an SSH alias.")
+        return self
+
+
+class _IBMSelectors(_Record):
+    """The two references shared by provider setup and linked services."""
+
+    account: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$")
+    instance: str = Field(
+        pattern=r"^([A-Za-z0-9]([A-Za-z0-9_. -]{0,126}[A-Za-z0-9_.-])?|"
+        r"crn:v1:[A-Za-z0-9.\-_/+:]{1,505})$"
+    )
+
+    @model_validator(mode="after")
+    def _explicit_instance(self) -> Self:
+        """Require a specific instance for both setup and lookup."""
+        if self.instance.casefold() == "auto":
+            raise ValueError("Choose an explicit instance name or CRN.")
+        return self
+
+
+def validate_ibm_selectors(account: str, instance: str) -> None:
+    """Check the account and instance before setup using the saved service schema."""
+    try:
+        _IBMSelectors(account=account, instance=instance)
+    except ValidationError:
+        raise ConfigError(
+            "Provide an IBM account alias and an explicit instance name or CRN."
+        ) from None
+
+
+class Service(_IBMSelectors):
+    """A named provider account paired with one instance name or CRN."""
+
+    name: str = Field(pattern=rf"^{_NAME}$")
+    kind: Literal["ibm"]
+
+
+_Profile = Annotated[Target | Service, Field(discriminator="kind")]
+_PROFILE: TypeAdapter[Target | Service] = TypeAdapter(_Profile)
+
+
+class _Store(_Record):
+    """Require an explicit supported version even for an empty document."""
+
+    version: int = Field(ge=1, le=1)
+    profiles: list[_Profile]
+
+
+def decode_object(data: bytes) -> dict[str, Any]:
+    """Read a store or GUI request, rejecting duplicate keys and hiding parser inputs."""
+
+    def unique(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+        result = dict(pairs)
+        if len(result) != len(pairs):
+            raise ValueError
+        return result
+
+    try:
+        obj = json.loads(data.decode("utf-8"), object_pairs_hook=unique)
+        if not isinstance(obj, dict):
+            raise ValueError
+    except (ValueError, RecursionError):
+        raise ConfigError("Expected a JSON object with unique fields.") from None
+    return obj
+
+
+def _path() -> Path:
+    """Honor only an absolute XDG location, never a directory relative to the project."""
+    base = Path(os.environ.get("XDG_CONFIG_HOME", ""))
+    if not base.is_absolute():
+        base = Path.home() / ".config"
+    return base / "chemrefine" / "compute.json"
+
+
+def _check_directory(path: Path) -> None:
+    """Reject symlinks and directories another user could write to."""
+    info = path.lstat()
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o022:
+        raise ConfigError("Use a user-owned ChemRefine config directory writable only by you.")
+
+
+def _read(path: Path) -> dict[str, Target | Service]:
+    """Read a complete snapshot. Only a missing file permits starting from scratch."""
+    try:
+        _check_directory(path.parent)
+        info = path.lstat()
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o077:
+            raise ConfigError("Use a user-owned regular compute.json file with mode 0600.")
+        data = path.read_bytes()
+    except FileNotFoundError:
+        return {}
+    except OSError:
+        raise ConfigError("Cannot read compute.json. Check the config directory.") from None
+
+    try:
+        store = _Store.model_validate(decode_object(data))
+        profiles = {entry.name: entry for entry in store.profiles}
+        if len(profiles) != len(store.profiles) or _RESERVED in profiles:
+            raise ValueError
+    except (ValueError, ConfigError):
+        raise ConfigError("Invalid or unsupported compute.json. Check saved profiles.") from None
+    return profiles
+
+
+def _here() -> Target:
+    """Restrict the built-in CPU count to the process's affinity mask when available."""
+    try:
+        cpus = len(os.sched_getaffinity(0))
+    except (AttributeError, OSError):
+        cpus = os.cpu_count() or 1
+    return Target(name=_RESERVED, kind="local", max_cores=cpus)
+
+
+def _check_name(name: str) -> None:
+    """Validate names supplied separately from the profile, including deletions."""
+    if not isinstance(name, str) or not re.fullmatch(_NAME, name):
+        raise ConfigError("Invalid compute profile name.")
+
+
+def get_target(name: str) -> Target:
+    """Resolve a run target without consulting a provider or connecting to a host."""
+    _check_name(name)
+    if name == _RESERVED:
+        return _here()
+    entry = _read(_path()).get(name)
+    if not isinstance(entry, Target):
+        raise ConfigError("Unknown compute target. Choose a saved machine or scheduler.")
+    return entry
+
+
+def get_service(name: str) -> Service:
+    """Resolve an account reference, never its credentials."""
+    _check_name(name)
+    entry = _read(_path()).get(name)
+    if not isinstance(entry, Service):
+        raise ConfigError("Unknown compute service. Choose a saved IBM connection.")
+    return entry
+
+
+def _inventory(profiles: dict[str, Target | Service]) -> dict[str, Any]:
+    """Describe the exact snapshot read or written, keeping local detection separate."""
+    here = _here()
+    targets = [here.model_dump()]
+    services: list[dict[str, Any]] = []
+    for entry in profiles.values():
+        (targets if isinstance(entry, Target) else services).append(entry.model_dump())
+    return {
+        "targets": targets,
+        "services": services,
+        "machine": {
+            "hostname": socket.gethostname(),
+            "cpus": here.max_cores,
+            "slurm": slurm.sbatch_available(),
+        },
+    }
+
+
+def inventory() -> dict[str, Any]:
+    """Return local capabilities and saved connections without creating files."""
+    return _inventory(_read(_path()))
+
+
+def _update(name: str, entry: Target | Service | None) -> dict[str, Any]:
+    """Serialize edits across processes on a stable lock file, then replace atomically."""
+    if name == _RESERVED:
+        raise ConfigError("The built-in target cannot be changed.")
+    path = _path()
+    try:
+        with io.user_write(path):
+            path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+            _check_directory(path.parent)
+            flags = os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW
+            with os.fdopen(os.open(path.with_suffix(".lock"), flags, 0o600), "r+b") as lock:
+                fcntl.flock(lock, fcntl.LOCK_EX)
+                profiles = _read(path)
+                if entry is None:
+                    if profiles.pop(name, None) is None:
+                        raise ConfigError("Unknown compute profile. Refresh the list.")
+                else:
+                    if name in profiles:
+                        raise ConfigError("That profile name is already in use.")
+                    profiles[name] = entry
+                store = _Store(version=1, profiles=list(profiles.values()))
+                io.atomic_write(path, store.model_dump_json(indent=2).encode(), mode=0o600)
+    except WriteRefusedError:
+        raise ConfigError("Cannot save compute.json. Check permissions and free space.") from None
+    return _inventory(profiles)
+
+
+def add(payload: object) -> dict[str, Any]:
+    """Create a profile without replacing any existing binding or echoing invalid fields."""
+    try:
+        entry = _PROFILE.validate_python(payload)
+    except ValidationError:
+        raise ConfigError(
+            "Invalid compute profile. Check the name, required fields and limits. "
+            "Use saved account names only. Never enter a key or token."
+        ) from None
+    return _update(entry.name, entry)
+
+
+def remove(name: str) -> dict[str, Any]:
+    """Forget a local reference without changing any provider account or running job."""
+    _check_name(name)
+    return _update(name, None)

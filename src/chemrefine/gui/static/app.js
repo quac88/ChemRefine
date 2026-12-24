@@ -277,6 +277,250 @@ function builder() {
     _glLib: null, // the in-flight or settled load of the vendored bundle
     _timer: null,
 
+    // Library and compute settings stay outside the editable YAML.
+    page: "builder",
+    library: {
+      rows: [],
+      scope: "All",
+      query: "",
+      engine: "",
+      selected: "",
+      destination: "",
+      message: "",
+      error: "",
+      copying: false,
+      starter: "",
+    },
+    compute: {
+      machine: {},
+      targets: [],
+      services: [],
+      selected: "",
+      busy: false,
+      message: "",
+      checked: "",
+      result: "",
+    },
+    connection: {
+      kind: "ibm",
+      name: "",
+      account: "",
+      instance: "",
+      host: "",
+      cores: "4",
+      gpus: "",
+    },
+
+    async showPage(page) {
+      this.page = page;
+      if (page === "compute") await this.refreshCompute();
+      if (page === "library" && !this.library.rows.length) {
+        this.library.error = "Loading workflows…";
+        const catalog = await this.api("GET", "/api/workflows");
+        this.library.rows = catalog?.workflows || [];
+        this.library.error = catalog ? "" : this.flash;
+      }
+    },
+    libraryEngines() {
+      return Array.from(new Set(this.library.rows.flatMap((entry) => entry.engines))).sort();
+    },
+    workflowMatches() {
+      const { rows, engine, query, scope } = this.library;
+      const words = query.toLowerCase().trim().split(/\s+/);
+      return rows.filter(({ xyz: _xyz, ...item }) => {
+        if (engine && !item.engines.includes(engine)) return false;
+        if (scope === "Paper examples" && !item.doi) return false;
+        if (scope === "CPU only" && item.gpu) return false;
+        const text = Object.values(item).join(" ").toLowerCase();
+        return words.every((word) => text.includes(word));
+      });
+    },
+    chosenWorkflow() {
+      const found = this.workflowMatches();
+      return found.find((item) => item.id === this.library.selected) || found[0];
+    },
+    async copyExample() {
+      const row = this.chosenWorkflow();
+      const dir = this.library.destination.trim();
+      if (!row || this.library.copying || !dir) return;
+      const changed = this.savedPath
+        ? this.dirty()
+        : this.library.starter !== JSON.stringify(this.cfg);
+      if (
+        (changed || this.rawEdit) &&
+        !window.confirm("Replace unsaved builder edits with a new copy?")
+      )
+        return;
+      this.library.message = "";
+      this.library.copying = true;
+      try {
+        const result = await this.api("POST", "/api/workflows/copy", {
+          identifier: row.id,
+          version: row.version,
+          destination: dir,
+        });
+        if (!result) {
+          this.library.message = this.flash;
+          return;
+        }
+        if (await this.loadConfigFrom(result.path, { reason: "open", force: true })) {
+          this.library.destination = "";
+          this.page = "builder";
+          this.showTab("left", "builder");
+          this.showTab("right", "yaml");
+          this.flash = "Working copy opened. Review paths, software and templates before running.";
+        } else this.library.message = `Copy saved at ${result.path}. ${this.flash}`;
+      } finally {
+        this.library.copying = false;
+      }
+    },
+    // Non-interactive projection of the first seed. Bonds are illustrative distance
+    // hints only. The builder's 3D viewer remains the place to inspect individual frames.
+    drawSeed(xyz) {
+      if (!xyz) return;
+      const canvas = this.$refs.seed;
+      const ctx = canvas.getContext("2d");
+      const { width, height } = canvas;
+      ctx.clearRect(0, 0, width, height);
+      const colors = {
+        H: "#e7edf3",
+        O: "#db5056",
+        N: "#457ad7",
+        C: "#415970",
+        Cl: "#309665",
+        P: "#ed923d",
+        Fe: "#ad634d",
+      };
+      const radii = { H: 0.31, C: 0.76, N: 0.71, O: 0.66, Cl: 1.02, P: 1.07, Fe: 1.32, Pd: 1.39 };
+      const atoms = xyz
+        .split("\n")
+        .slice(2)
+        .map((line) => {
+          const [el, ...coords] = line.trim().split(/\s+/);
+          const [x, y, z] = coords.map(Number);
+          return {
+            el,
+            x: 0.8 * x + 0.6 * z,
+            y: 0.6 * y + 0.8 * (0.6 * x - 0.8 * z),
+            z: 0.8 * y - 0.6 * (0.6 * x - 0.8 * z),
+            radius: radii[el] || 0.8,
+          };
+        })
+        .sort((a, b) => a.z - b.z);
+      const bounds = (key) => {
+        const values = atoms.map((a) => a[key]);
+        const min = Math.min(...values);
+        const max = Math.max(...values);
+        return [(min + max) / 2, max - min + 1.1];
+      };
+      const [cx, w] = bounds("x");
+      const [cy, h] = bounds("y");
+      const scale = Math.min((width - 90) / w, (height - 24) / h);
+      const px = (a) => width / 2 + (a.x - cx) * scale;
+      const py = (a) => height / 2 - (a.y - cy) * scale;
+      ctx.lineCap = "round";
+      for (const [i, a] of atoms.entries()) {
+        for (const b of atoms.slice(i + 1)) {
+          if (Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z) > (a.radius + b.radius) * 1.18) continue;
+          ctx.beginPath();
+          ctx.moveTo(px(a), py(a));
+          ctx.lineTo(px(b), py(b));
+          ctx.strokeStyle = "#8399ac";
+          ctx.lineWidth = scale * 0.15;
+          ctx.stroke();
+        }
+        const r = scale * (a.el === "H" ? 0.205 : 0.32);
+        const x = px(a),
+          y = py(a);
+        const surface = ctx.createRadialGradient(x - r * 0.32, y - r * 0.4, 0, x, y, r);
+        surface.addColorStop(0, "#ffffff");
+        surface.addColorStop(0.48, colors[a.el] || "#7395ac");
+        surface.addColorStop(1, a.el === "H" ? "#9eb0c4" : "#273f56");
+        ctx.fillStyle = surface;
+        ctx.beginPath();
+        ctx.arc(x, y, r, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    },
+
+    async updateInventory(method, url, body) {
+      if (this.compute.busy) return false;
+      this.compute.busy = true;
+      this.compute.message = "";
+      try {
+        const reply = await this.api(method, url, body);
+        if (!reply) {
+          this.compute.message = this.flash;
+          return false;
+        }
+        Object.assign(this.compute, reply, { checked: "", result: "" });
+        if (this.compute.selected && !reply.targets.some((t) => t.name === this.compute.selected)) {
+          this.compute.selected = "";
+          this.compute.message =
+            "The selected profile was removed. Review dispatch before running.";
+        }
+        return true;
+      } finally {
+        this.compute.busy = false;
+      }
+    },
+    async refreshCompute() {
+      return this.updateInventory("GET", "/api/compute");
+    },
+    targetName(machine) {
+      const types = { local: "Local", slurm: "Slurm", ssh: "SSH", cloud: "Cloud VM" };
+      return machine.name === "here" ? "This computer" : `${machine.name} · ${types[machine.kind]}`;
+    },
+    targetSummary(machine) {
+      const gpu = machine.max_gpus === null ? "GPU auto" : `${machine.max_gpus} GPU limit`;
+      return `${machine.host || this.compute.machine.hostname} · ${machine.max_cores} CPUs · ${gpu}`;
+    },
+    canSelect(machine) {
+      return !machine.host && (machine.kind !== "slurm" || this.compute.machine.slurm);
+    },
+    selectCompute(machine) {
+      this.compute.selected = this.compute.selected === machine.name ? "" : machine.name;
+    },
+    async saveConnection() {
+      const { name, kind, host, cores, gpus, account, instance } = this.connection;
+      const profile = { name: name.trim(), kind };
+      if (kind === "ibm")
+        Object.assign(profile, { account: account.trim(), instance: instance.trim() });
+      else {
+        profile.max_cores = Number(cores);
+        profile.max_gpus = gpus === "" ? null : Number(gpus);
+        if (kind === "ssh" || kind === "cloud") profile.host = host.trim();
+      }
+      if (await this.updateInventory("POST", "/api/compute", profile)) {
+        Object.assign(this.connection, { name: "", account: "", instance: "", host: "" });
+        this.compute.message =
+          kind === "ibm" ? "Reference saved. Test access to verify it." : "Target saved.";
+      }
+    },
+    async unlink(item) {
+      const message =
+        item.kind === "ibm"
+          ? "The IBM account will remain in Qiskit."
+          : "Running jobs will continue.";
+      if (!window.confirm(`Remove ${item.name}? ${message}`)) return;
+      await this.updateInventory("DELETE", `/api/compute/${encodeURIComponent(item.name)}`);
+    },
+    async checkService(service) {
+      if (this.compute.busy) return;
+      this.compute.busy = true;
+      this.compute.message = "";
+      this.compute.checked = service.name;
+      this.compute.result = "Checking access…";
+      try {
+        const reply = await this.api("POST", "/api/compute/check", { name: service.name });
+        this.compute.result = reply
+          ? reply.backends.join(", ") || "No available devices"
+          : this.flash;
+      } finally {
+        this.compute.busy = false;
+      }
+    },
+
     // ---------------- boot ----------------
     async init() {
       // One page, three worlds, told apart by how the probe ends. Served by the local
@@ -337,6 +581,13 @@ function builder() {
         }
       }
       if (!adopted) this.refreshForm(); // adopt() has already done this for a loaded config
+      if (!this.staticMode) {
+        this.refreshCompute();
+        if (!data.initial) {
+          this.library.starter = JSON.stringify(this.cfg);
+          this.showPage("library");
+        }
+      }
       this.ready = true;
       if (this.savedPath) {
         // A launched config is on disk and the form now mirrors it, so record that —
@@ -437,6 +688,7 @@ function builder() {
 
     // ---------------- schema-derived field lists ----------------
     get topFields() {
+      if (!this.schema) return [];
       // Presentation order only (the emitted YAML uses the schema's canonical order):
       // where things live, what the molecule is, what resources it gets, how it runs.
       const curated = [
@@ -473,6 +725,7 @@ function builder() {
       return names;
     },
     get executableKeys() {
+      if (!this.schema) return [];
       // Every key a registered engine reads from `executables:`, for the name field's
       // suggestions: what the engines declare, not a list of program names kept here.
       const keys = Object.values(this.schema.engines ?? {}).flatMap((d) => d.executable_keys);
@@ -791,7 +1044,7 @@ function builder() {
     // page with no edit here. An action the document does not carry is described as
     // itself rather than as "undefined", and treated as targeted, which is the safe guess.
     actionSpec(name) {
-      const known = (this.schema && this.schema.actions) || [];
+      const known = this.schema?.actions || [];
       return (
         known.find((a) => a.name === name) || {
           name,
@@ -816,10 +1069,13 @@ function builder() {
       // Only the four that accept one, and only when a step is actually chosen.
       const target = this.takesTarget(action) && this.runTarget ? this.runTarget : null;
       const where = target ? ` step ${target} of ` : " on ";
+      const rebuild = action === "rebuild-cache" || action === "rebuild-nms";
+      const profile = rebuild ? null : this.compute.selected || null;
+      const dispatch = profile ? `compute profile ${profile}` : "workflow dispatch settings";
       if (
         !window.confirm(
           `${action}${where}${this.savedPath}?\nThis will ${this.actionSpec(action).blurb} — ` +
-            "real compute on this machine.",
+            (rebuild ? "no jobs will be submitted." : `${dispatch}.`),
         )
       ) {
         return;
@@ -828,6 +1084,7 @@ function builder() {
         config_path: this.savedPath,
         action,
         target,
+        compute_profile: profile,
       });
       if (started) {
         this.flash = `${action} started (pid ${started.pid}); log: ${started.log}`;

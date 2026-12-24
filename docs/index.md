@@ -56,6 +56,8 @@ pip install chemrefine
 | I want to… | Go to |
 |---|---|
 | install it, and run something | **[Get started](get-started/install.md)** |
+| find and copy a working example | **[Workflow library](tutorials/library.md)** |
+| select a machine or link an IBM account | **[Compute profiles](running/compute.md)** |
 | see a complete study, start to finish | **[Tutorials](tutorials/index.md)** |
 | know what can go in the YAML | **[Writing a workflow](workflow/configuration.md)** |
 | know which engines and backends there are | **[Engines & backends](engines/index.md)** |

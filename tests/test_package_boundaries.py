@@ -216,6 +216,8 @@ def _underscored_engine_imports(tree: ast.AST) -> list[str]:
 _CORE_MAY_NAME: dict[str, str] = {
     "config_legacy.py": "translates v1.3.1's spellings into the engines that replace them, "
     "which is naming them",
+    "data/workflows.toml": "catalog titles and descriptions identify the engines taught by "
+    "the bundled examples",
     "data/agent_guide.md": "tells an agent which shipped engine serves which job, which it "
     "cannot do without their names",
 }
@@ -283,6 +285,9 @@ def _core_files() -> Iterator[tuple[str, str]]:
         if not path.is_file() or "__pycache__" in rel.parts:
             continue
         if rel.parts[0] == "engines" and len(rel.parts) > 2 and not rel.parts[1].startswith("_"):
+            continue
+        # Wheels also contain the example inputs as text. These are workflow files.
+        if rel.parts[:2] == ("data", "examples") and path.suffix == ".txt":
             continue
         if rel.parts[:3] == ("gui", "static", "vendor"):
             continue

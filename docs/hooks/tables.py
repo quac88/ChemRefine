@@ -1,4 +1,4 @@
-"""MkDocs hook: the engine, backend and extras tables, generated from the code.
+"""MkDocs hook: workflow, engine, backend and extras tables generated from the code.
 
 The rosters these tables show already exist in the code — the engines in
 :data:`chemrefine.engines.api.ENGINES` with their capabilities detected by ``isinstance``,
@@ -58,6 +58,29 @@ def _table(header: tuple[str, ...], rows: list[tuple[str, ...]]) -> str:
     lines = ["| " + " | ".join(header) + " |", "|" + "---|" * len(header)]
     lines += ["| " + " | ".join(row) + " |" for row in rows]
     return "\n".join(lines)
+
+
+def _workflows_table() -> str:
+    """Show each bundled workflow's identifier, revision, ingredients and attribution."""
+    from chemrefine.workflows import search
+
+    rows = []
+    for item in search():
+        source = (
+            f"[{_cell(item['authors'])}](https://doi.org/{item['doi']})"
+            if item.get("doi")
+            else "Example"
+        )
+        rows.append(
+            (
+                f"{_cell(item['title'])}<br>`{_cell(item['id'])}` · {_cell(item['version'])}",
+                _cell(item["system"]),
+                _code_list(item["engines"], "—"),
+                "Yes" if item["gpu"] else "—",
+                source,
+            )
+        )
+    return _table(("Workflow, ID and version", "System", "Engines", "CUDA", "Source"), rows)
 
 
 def _engines_table() -> str:
@@ -196,6 +219,7 @@ def _aliases(extra: str) -> list[str]:
 
 #: Directive name -> the markdown it expands to. Adding a table means adding one entry.
 _TABLES: dict[str, Callable[[], str]] = {
+    "workflows": _workflows_table,
     "engines": _engines_table,
     "backends": _backends_table,
     "extras": _extras_table,
