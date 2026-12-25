@@ -84,6 +84,13 @@ links private and forward ports only to a trusted client.
   checks host capabilities before accepting execution actions. Installed
   tools alone do not establish account access, remote availability or
   permission to run a job.
+- The desktop IBM and cloud setup routes accept credentials only from the
+  authenticated local desktop origin. API keys stay out of browser storage,
+  workflow files, profile JSON, process arguments and server responses.
+  The operating system's credential store protects saved keys. IBM checks
+  and optional DigitalOcean and RunPod region lookups use fixed TLS endpoints.
+  Cloud worker launch identities are configured separately. Connecting a
+  provider does not grant permission to launch resources.
 - The chat panel's **API key is held in the page and nowhere else**. It is typed into
   the panel, sent with each agent request, and never written to `localStorage`, to a
   URL, or to a log — unlike the provider and model beside it, which are remembered.

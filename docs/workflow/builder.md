@@ -6,8 +6,8 @@ edit steps and inspect the YAML and structures, then choose where to run in
 [Compute](../running/compute.md).
 
 In **Builder**, the left column switches between step forms and **Agent** chat.
-The right column shows **input.yaml** or **Structure**, with the Run panel and
-validation report below.
+The right column starts on **Plan**. Use **input.yaml** for exact settings or **Structure**
+for geometry, with the Run panel and validation report below.
 
 !!! tip "Try it online"
     The builder also runs on this site, no install needed: **[open the
@@ -109,23 +109,40 @@ token, even if the port stayed the same. The page removes the token from
 the address bar and uses tab session storage when available. A bookmark
 of the open page cannot authorize a new session.
 
+## Build a workflow by task
+
+Choose **Builder** and enter the starting structure file, or open an example
+from the library. Pick a scientific task such as **Single-point energy** or
+**Potential energy scan**. The card shows the inputs you need and the intended
+result. Choose **Software** next. Each new task starts without a software
+selection, even if the last task used the same program.
+
+The list comes from the installed engine registry. It describes what each
+implementation understands. Check separately that the chosen worker has the
+software, license and resources for the run. For a script or training template,
+the task name is a label. The contents of the template determine the calculation.
+Choose **Use template or default** for a custom script or when the implementation
+should infer the operation. The editor leaves omitted operations out of the YAML.
+
+The **Plan** tab shows the order of the tasks and the settings for selecting
+structures at each step. Click a task in the plan to jump to its card. Use
+the arrows to reorder steps. Changing the task clears an incompatible software
+selection and keeps existing options and template overrides for review. **Reset
+settings…** asks for confirmation and clears the overrides, options and mode
+sampling on that step. It leaves template files on disk untouched.
+
 ## What the builder knows
 
-The forms are rendered from `chemrefine schema`'s document — the same schema the loader
-validates with — so every knob, enum and default is current by construction:
+The forms read the same schema as `chemrefine schema`. You can adjust these settings
+after choosing the task and software.
 
-- **Steps**: add/remove/reorder (numbering stays contiguous automatically), engine
-  dropdown from the live registry, operation, template override, `on_failure`,
-  per-step charge/multiplicity. A new step takes the previous step's engine, and the
-  first one waits for you to choose. An engine name is read in any case, as the config
-  reads it, so a loaded `ORCA` step shows `orca`'s operations and fields.
+- **Step settings** include the template override, failure policy, charge and spin multiplicity.
 - **Executables**: the program-name field suggests the keys the registered engines read
   from `executables:`, the ones the engine table lists.
-- **Engine options**: a subform from the engine's own declared options model. Engines
+- **Method settings** use the implementation’s declared options. Engines
   configured through their template (ORCA) say so instead of showing an invented form.
-- **Sampling**: method dropdown (`boltzmann` / `min` / `max`) with exactly that
-  method's fields.
-- **NMS**: toggling `nms` reveals the NMS knobs.
+- **Keep structures** selects all structures or filters by `boltzmann`, `min` or `max`.
+- **Sample modes** reveals the normal-mode sampling settings on compatible steps.
 - Unknown option keys in a loaded config are **kept untouched** (script templates may
   read them as placeholders); the step notes them.
 - **Muted values are defaults** (or, for per-step charge/multiplicity, the inherited
@@ -133,10 +150,9 @@ validates with — so every knob, enum and default is current by construction:
   the YAML until you change them — the file carries only your deviations. Setting a
   field back to its default removes it from the YAML again.
 
-## The right column is the file
+## Edit the YAML
 
-YAML is emitted and parsed **server-side only** — the browser never serializes YAML, so
-the form pane and the text pane cannot disagree. Tick *edit as text* to type YAML
+In the local GUI, open **input.yaml** and tick *edit as text* to type YAML
 directly, then *Apply to form* to continue clicking. *Copy* puts the current YAML on
 the clipboard — handy for pasting straight into an editor on a cluster.
 
@@ -320,6 +336,6 @@ agent is told about whichever file the builder currently has open, so *"add a fr
 to that"* means the one on your screen. If you have unsaved edits of your own, nothing is
 overwritten: a notice offers the agent's version and you choose.
 
-A first workflow, end to end: add steps → pick engines and options → Validate →
-Save… → Scaffold templates → edit the ORCA keywords in the template editor → **Run**
-(or `chemrefine run input.yaml` in your terminal — same thing).
+For a first workflow, choose a task and software, then review the plan. Select
+**Validate**, **Save…** and **Scaffold templates**. Edit the templates and check
+the settings before choosing **Run**.

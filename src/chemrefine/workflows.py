@@ -27,7 +27,7 @@ class _Bundle(BaseModel):
 
     model_config = ConfigDict(strict=True, extra="forbid")
 
-    id: str
+    id: Annotated[str, Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,79}$")]
     version: str
     title: str
     system: str
@@ -132,13 +132,44 @@ def files(identifier: str, *, version: str | None = None) -> dict[str, str]:
     return {name: _asset(row["folder"], name) for name in row["files"]}
 
 
+def suggested_folder(identifier: str) -> str:
+    """Suggest an unused direct child of home without creating or claiming anything."""
+    stem = "ChemRefine-" + identifier
+    home = Path.home()
+    for number in range(1, 101):
+        name = stem if number == 1 else f"{stem}-{number}"
+        try:
+            (home / name).lstat()
+        except FileNotFoundError:
+            return f"~/{name}"
+        except OSError:
+            break
+    return ""
+
+
 def copy_workflow(identifier: str, destination: Path, *, version: str | None = None) -> Path:
     """Check all inputs first, then write only declared files to a new private directory."""
     inputs = files(identifier, version=version)
     directory = io.expand_user_path(str(destination))
     try:
         with io.user_write(directory):
-            portable_files.mkdir_private(directory)
+            try:
+                portable_files.mkdir_private(directory)
+            except FileExistsError:
+                raise ConfigError(
+                    f"Cannot copy workflow. {directory} already exists. "
+                    "Choose a new folder name. The existing files were kept."
+                ) from None
+            except (FileNotFoundError, NotADirectoryError):
+                raise ConfigError(
+                    f"Cannot copy workflow. Choose an existing parent folder instead of "
+                    f"{directory.parent}."
+                ) from None
+            except PermissionError:
+                raise ConfigError(
+                    f"Cannot copy workflow. No permission to create {directory}. "
+                    "Choose a writable location in your home folder."
+                ) from None
             try:
                 for name, contents in inputs.items():
                     io.write_user_file(directory / name, contents)
@@ -146,10 +177,7 @@ def copy_workflow(identifier: str, destination: Path, *, version: str | None = N
                 shutil.rmtree(directory, ignore_errors=True)
                 raise
     except (WriteRefusedError, ValueError) as exc:
-        raise ConfigError(
-            "Cannot copy workflow. Choose a new folder inside a writable directory "
-            "and check free space."
-        ) from exc
+        raise ConfigError(f"Cannot copy workflow to {directory}. {exc}") from exc
     return directory / "input.yaml"
 
 

@@ -15,6 +15,41 @@ existing VM yourself, see [Compute profiles](compute.md) instead.
     Run only [trusted workflows, templates](../internals/security.md) and images.
     Keep secrets out of the entire input tree.
 
+## Connect from the desktop
+
+Open **Cloud → New cloud profile** and choose a provider. If you already have a
+machine to use, choose **Connect over SSH** to [link the existing host](remote.md).
+For new workers, ChemRefine checks two different kinds of access.
+
+| Provider | What the desktop can check | Identity used for worker provisioning |
+| --- | --- | --- |
+| DigitalOcean | [Available regions](https://docs.digitalocean.com/reference/api/reference/regions/) with a `dop_v1_` personal access token scoped to `regions:read` | The launch host’s doctl credentials |
+| RunPod | [Data centers](https://docs.runpod.io/api-reference-v2/catalog/list-data-centers) with an `rpa_` API key scoped to `catalog:read`, grouped by country code | The launch host’s RunPod configuration |
+| AWS | SkyPilot compute access | Configured AWS profile and role |
+| Google Compute Engine | SkyPilot compute access | Configured project and application default credentials |
+| Azure | SkyPilot compute access | Active Azure CLI subscription |
+| Oracle Cloud Infrastructure | SkyPilot compute access | Configured OCI profile and tenancy |
+
+**DigitalOcean and RunPod.** Paste the read-only key in the desktop app and choose
+**Load regions**. Select a region from the returned list. The desktop sends the
+key only to the selected provider’s catalog endpoint over HTTPS. The field clears
+on submission or provider change. Leave **Remember this key** off to use it once.
+Enabling it saves a verified key in the operating system credential store, replacing
+that provider’s previous ChemRefine catalog key. If storage is unavailable, the
+returned list remains usable. **Use saved key** checks the catalog again and
+**Forget key** removes the local copy. Revoke the key through the provider if needed.
+
+**All six providers.** On a configured Linux or macOS host choose **Check launch access**
+to verify SkyPilot’s current compute identity. A successful catalog check does not
+authorize provisioning. Cloud profiles contain resource settings only. The desktop
+never copies the pasted catalog key into a profile, a workflow, SkyPilot or a worker.
+Check the intended billing account independently before approving a plan.
+
+You can skip both checks to create a profile offline. Enter a profile name and region,
+select **Set worker limits**, choose resource and spending limits, and click
+**Save profile**. New profiles do not start workers. On Windows, use a Linux launch
+host or WSL2 for provisioning. Each launch host maintains its own profiles.
+
 ## Set up the launch host
 
 1. Install SSH, rsync and the **SkyPilot 0.15.x** CLI on the host running
@@ -29,7 +64,7 @@ existing VM yourself, see [Compute profiles](compute.md) instead.
 3. Open **Cloud** and choose a provider, region and per-worker resources. Specify
    the maximum workers, time per worker, hourly rate and total budget. For GPU
    jobs set both the accelerator model and count. RunPod requires a GPU.
-   Click **Save profile**. **Test access** contacts SkyPilot to check compute
+   Click **Save profile**. **Test launch access** contacts SkyPilot to check compute
    credentials. This can start its API server but provisions no worker. A successful
    check does not guarantee capacity, pricing, image compatibility or quota.
 

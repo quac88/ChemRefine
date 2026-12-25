@@ -554,7 +554,9 @@ def test_the_pages_hardcoded_vocabularies_match_the_models_that_own_them():
 
     # `sample`: an empty option means "keep everything" (no `sample:` block), then one per
     # variant — and app.js maps each method back to the $defs name whose fields it renders.
-    assert sorted(_options_after("<span>sample</span>")) == sorted(["", *variants.values()])
+    assert sorted(_options_after("<span>Keep structures</span>")) == sorted(
+        ["", *variants.values()]
+    )
     by_method = dict(
         re.findall(r'(\w+):\s*"(\w+Sample)"', (STATIC / "app.js").read_text(encoding="utf-8"))
     )
@@ -562,7 +564,7 @@ def test_the_pages_hardcoded_vocabularies_match_the_models_that_own_them():
 
     # `on_failure`: a plain Literal, so the schema already carries the enum.
     assert (
-        _options_after("<span>on_failure</span>")
+        _options_after("<span>On failure</span>")
         == defs["StepConfig"]["properties"]["on_failure"]["enum"]
     )
 
@@ -742,9 +744,8 @@ def test_the_executables_row_suggests_the_keys_the_engines_declare():
     assert {"orca", "qchem", "qc", "qcaux"} <= declared
 
 
-def test_a_new_step_takes_the_previous_steps_engine():
-    """The first step starts with no engine — the form asks — and each later one takes the
-    previous step's, never a name the page picked."""
+def test_each_new_step_starts_with_an_independent_scientific_task():
+    """Each new step waits for a task and implementation, including after an imported step."""
     out = _run_component_in_node(
         _RELOAD_HARNESS
         + """
@@ -756,7 +757,7 @@ def test_a_new_step_takes_the_previous_steps_engine():
       console.log(JSON.stringify([first, b.cfg.steps[1]]));
     """
     )
-    assert json.loads(out) == [{"step": 1}, {"step": 2, "engine": "qchem"}]
+    assert json.loads(out) == [{"step": 1}, {"step": 2}]
 
 
 def test_an_engines_operation_dropdown_offers_its_own_vocabulary():
@@ -1080,7 +1081,7 @@ def test_each_column_switches_independently():
       console.log(JSON.stringify(seen));
     """)
     assert [json.loads(s) for s in json.loads(out)] == [
-        {"left": "builder", "right": "yaml"},  # the defaults a fresh page opens on
+        {"left": "builder", "right": "plan"},  # the defaults a fresh page opens on
         {"left": "builder", "right": "structure"},
         {"left": "agent", "right": "structure"},
     ]
@@ -4664,3 +4665,148 @@ def test_private_webview_does_not_require_persistent_or_session_storage():
     })()
     """)
     assert json.loads(out) == [[True, "rescued", "ollama"]] * 3
+
+
+def test_task_first_builder_uses_registry_and_preserves_loaded_settings():
+    from chemrefine.introspect import schema_document
+
+    schema = schema_document()
+    out = _run_component_in_node(
+        """
+        const b=builder();
+        b.schema = """
+        + json.dumps(schema)
+        + """;
+        b.syncYaml=()=>{};
+        b.addStep();
+        const step = b.cfg.steps[0];
+        const available = b.taskChoices(step,0);
+        const empty = b.choicesForTask(step,0);
+        b.chooseTask(0, "sp");
+        const energy = b.choicesForTask(step,0);
+        const unassigned = {...step};
+        b.setEngine(0,"pyscf");
+        const script = b.taskHelp(step,0);
+        step.options={basis:'sto-3g'};
+        step.template='mine.py';
+        b.chooseTask(0,"resources");
+        const reselected = {step:{...step},choices:b.choicesForTask(step,0),
+            warn:b.taskReviews[b.stepKeys[0]]};
+        b.setEngine(0,"qiskit");
+        const report = b.isTemplateDriven(step);
+        b.chooseTask(0,"properties");
+        const compatible = step.engine;
+        b.addStep();
+        b.chooseTask(1,"@template");
+        b.moveStep(1,-1);
+        const template = [b.taskKey(b.cfg.steps[0],0),b.cfg.steps[0]];
+        b.setEngine(0,"orca");
+        const legacy={step:3,engine:"ORCA",operation:"OPT+SP",options:{keep:"all"}};
+        const label = b.taskDetails(legacy,2).title;
+        const unknown = b.choicesForTask({step:4,engine:"other",operation:"new_kind"},3);
+        b.schema.engines.custom={operations:["new_kind"]};
+        const plugin = b.choicesForTask({step:5,operation:"new_kind"},4);
+        const train = b.choicesForTask({step:6,operation:"train"},5);
+        const trained = b.taskKey({step:6,engine:"mlip-train"},5);
+        console.log(JSON.stringify({available,empty,energy,unassigned,script,reselected,report,
+            compatible,template,legacy,label,unknown,plugin,train,trained}));
+        """
+    )
+    data = json.loads(out)
+    assert set(schema["operations"]) <= set(data["available"])
+    assert data["empty"] == []
+    assert data["unassigned"] == {"step": 1, "operation": "sp"}
+    assert {"pyscf", "orca", "qchem", "qiskit"} <= set(data["energy"])
+    assert "mlip-train" not in data["energy"]
+    assert "template" in data["script"].lower()
+    assert data["reselected"] == {
+        "step": {
+            "step": 1,
+            "operation": "resources",
+            "options": {"basis": "sto-3g"},
+            "template": "mine.py",
+        },
+        "choices": ["qiskit"],
+        "warn": True,
+    }
+    assert not data["report"] and data["compatible"] == "qiskit"
+    assert data["template"] == ["@template", {"step": 1, "engine": "orca"}]
+    assert data["label"] == "Geometry optimization"
+    assert data["legacy"] == {
+        "step": 3,
+        "engine": "ORCA",
+        "operation": "OPT+SP",
+        "options": {"keep": "all"},
+    }
+    assert data["unknown"] == ["other"]
+    assert data["plugin"] == ["custom"]
+    assert data["train"] == ["mlip-train"] and data["trained"] == "train"
+
+
+def test_library_default_copy_and_failure_are_local_to_the_library():
+    result = json.loads(
+        _run_component_in_node("""
+      (async()=>{
+        const b = builder();
+        b.library.rows = [
+          {id:"a",version:"1",engines:["one"],operations:["pes"],title:"A",
+            suggested_folder:"~/ChemRefine-a",category:"Reactions"},
+          {id:"b",engines:["two"],operations:["sp"],title:"B",category:"Refinement"},
+        ];
+        b.library.starter = JSON.stringify(b.cfg);
+        b.library.category="Reactions";
+        b.library.query="scan";
+        const matches=b.workflowMatches().length;
+        const calls=[];
+        b.api=async(method,url,body,opts)=>{
+          calls.push([url,body.destination,opts.quiet]);
+          opts.onFailure({error:"That folder already exists"});
+          return null;
+        };
+        await b.copyExample();
+        const error=b.library.message;
+        b.api=async()=>({path:"/new/input.yaml"});
+        b.loadConfigFrom=async()=>true;
+        await b.copyExample();
+        console.log(JSON.stringify({matches,error,flash:b.flash,calls,page:b.page,right:b.tabs.right}));
+      })()
+    """)
+    )
+    assert result["matches"] == 1
+    assert result["calls"] == [["/api/workflows/copy", "~/ChemRefine-a", True]]
+    assert result["error"] == "That folder already exists"
+    assert "already exists" not in result["flash"]
+    assert result["page"] == "builder" and result["right"] == "plan"
+
+
+def test_task_settings_reset_is_explicit_and_does_not_edit_unrelated_step_fields():
+    result = json.loads(
+        _run_component_in_node("""
+      const b=builder();
+      b.syncYaml=()=>{};
+      b.schema={config:{properties:{input:{type:"string"}}}};
+      b.setStudyInput("water.xyz");
+      const step={step:1,name:"mine",engine:"orca",operation:"freq",
+         options:{basis:"example"},nms:true,template:"old.inp",sample:{method:"min"}};
+      b.cfg.steps=[step];
+      b.rekeySteps();
+      const before=JSON.stringify(step);
+      global.window.confirm=()=>false;
+      b.resetTaskSettings(0);
+      const cancelled=before===JSON.stringify(step);
+      global.window.confirm=()=>true;
+      b.resetTaskSettings(0);
+      console.log(JSON.stringify({cancelled,input:b.cfg.input,step,
+        names:b.librarySequence({operations:["pes","opt_sp","opt_sp"]})}));
+    """)
+    )
+    assert result["cancelled"]
+    assert result["input"] == "water.xyz"
+    assert result["names"] == "Potential energy scan → Geometry optimization \u00d7 2"
+    assert result["step"] == {
+        "step": 1,
+        "name": "mine",
+        "engine": "orca",
+        "operation": "freq",
+        "sample": {"method": "min"},
+    }

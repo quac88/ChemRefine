@@ -97,7 +97,38 @@ They do not enforce a lab-wide quota, an account balance or a time limit.
 
 ## Link IBM Quantum
 
-IBM linking supports a **read-only device check**. No hardware job is submitted.
+### ChemRefine Desktop
+
+1. Open **Compute → Add a connection → IBM Quantum**. Choose a profile name such as
+   `Quac`, or leave it blank to use `ibm-quantum`.
+2. From the [IBM Quantum dashboard](https://quantum.cloud.ibm.com/) create an
+   IBM Cloud API key. Paste it into the masked **IBM Cloud API key** field.
+3. Click **Find instances**. Pick the correct instance and region. Compare the full
+   cloud resource name (CRN) if two instances share a name.
+4. Click **Connect IBM Quantum**. ChemRefine verifies the selected instance and lists
+   accessible devices. Approve the system credential manager prompt if one appears.
+   **Test access** checks again. Neither action submits a job.
+
+The installer includes the connector. Discovery exchanges your key with IBM IAM,
+then uses [Global Search](https://cloud.ibm.com/apidocs/search) and the
+[IBM Quantum backend catalog](https://quantum.cloud.ibm.com/docs/en/api/qiskit-runtime-rest/tags/backends).
+The key needs permission to search the account and access a provisioned US East
+or Frankfurt instance. If none appear, check the account and the instance allocation.
+
+A successful connection saves your key in macOS Keychain, Windows Credential Manager
+or a Linux Secret Service keyring. Keep your keyring unlocked during setup.
+**Unlink** removes that profile's local key. Revoke compromised keys through IBM.
+The SDK account file is untouched. Browser-only and tunneled sessions can use
+existing SDK aliases. Paste credentials only in a trusted local desktop session.
+
+For local IBM Runtime workflows, use the profile's **account_name** such as
+`chemrefine:Quac`. The profile determines the exact instance. Hardware execution
+still requires the optional `qiskit-runtime` engine and the usual explicit QPU
+authorization. A remote worker needs its own credentials. Keys do not travel in YAML.
+
+### Existing SDK accounts and command-line setup
+
+Choose **Use a saved SDK account** in the desktop wizard if you already have one.
 Use the same host and user account for setup and the connection check.
 
 1. Install the optional Runtime SDK in the Python environment running ChemRefine.
@@ -144,5 +175,4 @@ only your local machine.
 
 ChemRefine stores names, limits, aliases and service references in
 `~/.config/chemrefine/compute.json`, or under `$XDG_CONFIG_HOME/chemrefine/` when
-that variable names an absolute directory. Deleting a profile removes its local
-reference. The IBM SDK account, provider credentials and existing jobs remain unchanged.
+that variable names an absolute directory. Unlinking a desktop IBM profile also removes its vault entry. Separate IBM SDK accounts and active jobs are unaffected.

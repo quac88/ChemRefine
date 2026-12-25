@@ -9,13 +9,14 @@ from __future__ import annotations
 import json
 import os
 import re
+import secrets
 import socket
 from pathlib import Path
 from typing import Annotated, Any, Literal, NamedTuple, Self
 
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError, model_validator
 
-from chemrefine import io, paths, portable_files, slurm
+from chemrefine import credential_store, io, paths, portable_files, slurm
 from chemrefine.errors import ConfigError, WriteRefusedError
 from chemrefine.resources import ComputeResource, HostAlias, ResourceName
 
@@ -368,8 +369,12 @@ def _update(name: str, entry: list[_Profile] | None) -> dict[str, Any]:
                 portable_files.lock(lock.fileno())
                 profiles = _read(path)
                 if entry is None:
-                    if profiles.pop(name, None) is None:
+                    removed = profiles.pop(name, None)
+                    if removed is None:
                         raise ConfigError("Unknown compute profile. Refresh the list.")
+                    if isinstance(removed, Service) and managed_account(removed.account):
+                        # Do not lose the reference if the user's vault is locked.
+                        credential_store.delete("ibm", removed.account)
                 else:
                     for item in entry:
                         if item.name in profiles or item.name == _RESERVED:
@@ -391,7 +396,37 @@ def add(payload: object) -> dict[str, Any]:
             "Invalid compute profile. Check the name, required fields and limits. "
             "Use saved account names only. Never enter a key or token."
         ) from None
+    if isinstance(entry, Service) and managed_account(entry.account):
+        raise ConfigError("Use Connect IBM Quantum to add a desktop credential.")
     return _update(entry.name, [entry])
+
+
+def managed_account(account: str) -> bool:
+    """Recognize an opaque desktop vault reference, distinct from a named SDK account."""
+    return re.fullmatch(r"desktop-ibm-[0-9a-f]{32}", account) is not None
+
+
+def connect_ibm(name: str, key: str, instance: str) -> dict[str, Any]:
+    """Bind a verified IBM instance to a fresh, opaque local credential reference."""
+    from chemrefine import ibm_connect
+
+    _check_name(name)
+    if name == _RESERVED or name in _read(_path()):
+        raise ConfigError("Choose an unused profile name.")
+    if not key or key in name or key in instance:
+        raise ConfigError("Enter the API key only in the private key field.")
+    account = "desktop-ibm-" + secrets.token_hex(16)
+    validate_ibm_selectors(account, instance)
+    devices = ibm_connect.verify(key, instance)
+    record = Service(name=name, kind="ibm", account=account, instance=instance)
+    credential_store.save("ibm", account, key)
+    try:
+        _update(name, [record])
+    except Exception:
+        # A duplicate name, write refusal or competing client cannot orphan the key.
+        credential_store.delete("ibm", account)
+        raise
+    return {"name": name, "backends": devices}
 
 
 def remove(name: str) -> dict[str, Any]:

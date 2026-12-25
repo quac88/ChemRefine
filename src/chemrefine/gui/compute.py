@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any, Self
 
-from flask import Blueprint, Response, request
+from flask import Blueprint, Response, current_app, request
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from chemrefine import compute
@@ -174,3 +174,66 @@ def runs() -> dict[str, Any]:
     from chemrefine import cloud_run
 
     return {"runs": cloud_run.recent()}
+
+
+def _private_body() -> dict[str, Any]:
+    """Only an authenticated, same-origin desktop session can send provider keys."""
+    if (
+        not current_app.config["CHEMREFINE_DESKTOP"]
+        or request.remote_addr != "127.0.0.1"
+        or not request.host.startswith("127.0.0.1:")
+        or request.origin != f"http://{request.host}"
+        or request.mimetype != "application/json"
+        or not 0 < (request.content_length or 0) <= 16384
+    ):
+        raise ConfigError("Use the local ChemRefine desktop to connect an account.")
+    return compute.decode_object(request.get_data(cache=False))
+
+
+@routes.post("/ibm-instances")
+@routes.post("/ibm-connect")
+@routes.post("/cloud-connect")
+def connect() -> dict[str, Any]:
+    """Exchange credentials on loopback. Never return request bodies or raw provider errors."""
+    from chemrefine import cloud_connect, ibm_connect
+
+    body = _private_body()
+    try:
+        if request.path == "/api/compute/cloud-connect":
+            return cloud_connect.handle(body)
+        key = body.get("key")
+        if isinstance(key, str):
+            if request.path == "/api/compute/ibm-instances" and body.keys() == {"key"}:
+                return {"instances": ibm_connect.discover(key)}
+            if (
+                request.path == "/api/compute/ibm-connect"
+                and body.keys() == {"name", "key", "instance"}
+                and isinstance(body["name"], str)
+                and isinstance(body["instance"], str)
+            ):
+                return compute.connect_ibm(body["name"], key, body["instance"])
+        raise ConfigError("Supply the required connection fields.")
+    except ConfigError:
+        raise
+    except Exception:  # noqa: S110 - exclude credential-bearing diagnostics
+        pass
+    raise ConfigError("Connection failed. Check your network and system credential store.")
+
+
+@routes.post("/ssh-check")
+def check_ssh() -> dict[str, str]:
+    """Run a read-only compatibility probe on an explicitly selected, saved SSH target."""
+    from chemrefine import remote
+
+    data = compute.decode_object(request.get_data())
+    if data.keys() != {"name"}:
+        raise ConfigError("Choose a saved SSH profile.")
+    return remote.check_connection(data["name"])
+
+
+@routes.get("/ssh-aliases")
+def ssh_aliases() -> dict[str, list[str]]:
+    """Suggest plain SSH aliases from the desktop only, without evaluating config commands."""
+    from chemrefine import remote
+
+    return {"aliases": remote.aliases() if current_app.config["CHEMREFINE_DESKTOP"] else []}

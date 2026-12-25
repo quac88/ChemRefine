@@ -31,6 +31,11 @@ for those and the full map.
 
 ### Added
 
+- Desktop setup for IBM Quantum with API key entry, instance discovery,
+  OS credential storage and a read-only device check. Guided cloud setup
+  and an OpenSSH worker check are available before any job is submitted.
+- The workflow builder starts with the scientific task, shows compatible
+  software and offers a visual plan. Desktop copies suggest an unused folder.
 - Standalone desktop installers for Windows x64, macOS 14+ on Apple silicon and Intel,
   and Ubuntu x64. Both editions include a relocatable interpreter, locked desktop
   dependencies and workflow examples. Native package jobs check installation and startup.

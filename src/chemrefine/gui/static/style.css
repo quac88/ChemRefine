@@ -1103,7 +1103,7 @@ body:has(.workspace:not([style*="display: none"]))::before {
   padding: 7px;
 }
 #right {
-  top: 82px;
+  top: 112px;
 }
 @media (max-width: 1000px) {
   .workspace {
@@ -1198,6 +1198,44 @@ body:has(.workspace:not([style*="display: none"]))::before {
 }
 
 /* Cloud batch review. Keep credential setup separate from deploying a batch. */
+.first-cloud .cloud-editor {
+  order: -1;
+}
+.cloud-editor .feedback.verified {
+  color: #116657;
+}
+.cloud-steps {
+  display: flex;
+  gap: 5px;
+  margin-bottom: 16px;
+}
+.cloud-steps span {
+  flex: 1;
+  padding: 0 0 8px;
+  color: #536e87;
+  font-size: 13px;
+  font-weight: 600;
+  border-bottom: 3px solid #e4ebf1;
+}
+.cloud-steps .current {
+  color: #195e98;
+  border-color: currentColor;
+}
+.cloud-page .cloud-catalog {
+  background: #f0f8f5;
+}
+.cloud-page .cloud-catalog input[type="password"] {
+  margin-top: 6px;
+}
+.cloud-page .cloud-catalog .cloud-actions,
+.cloud-page .cloud-host .secondary {
+  margin-top: 12px;
+}
+.cloud-page .cloud-host details {
+  margin: 12px 0 0;
+  padding-bottom: 0;
+  border-bottom: none;
+}
 .cloud-page .help-panel a {
   display: inline-block;
   margin-top: 10px;
@@ -1870,4 +1908,372 @@ body:has(.workspace:not([style*="display: none"]))::before {
 .host-warning {
   background: #fff6dd;
   color: #704e09;
+}
+
+.ibm-progress {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  margin: 20px 0 10px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--line);
+  color: #566b7a;
+  font-size: 12px;
+}
+.ibm-progress .active {
+  color: #18578e;
+  font-weight: 700;
+}
+.ibm-wizard a {
+  color: var(--accent);
+}
+.ibm-instances {
+  display: grid;
+  gap: 8px;
+  max-height: 320px;
+  overflow: auto;
+}
+button.ibm-instance {
+  text-align: left;
+  color: #23405e;
+  background: #fff;
+  border: 1px solid #d5e1ed;
+  padding: 12px;
+  width: 100%;
+  min-width: 0;
+  border-radius: 8px;
+  overflow-wrap: anywhere;
+}
+.ibm-instance[aria-pressed="true"] {
+  background: #edf6ff;
+  border-color: var(--accent);
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+.ibm-instance > span {
+  display: flex;
+  gap: 8px;
+  justify-content: space-between;
+  margin-bottom: 6px;
+}
+.ibm-instance small {
+  color: #50667d;
+  font:
+    11px / 1.45 ui-monospace,
+    monospace;
+}
+.ibm-success {
+  color: #15552e;
+  background: #edf9f1;
+  padding: 14px;
+  margin-top: 16px;
+  border-radius: 8px;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.ibm-success b {
+  display: block;
+  margin-bottom: 4px;
+}
+.ssh-example {
+  white-space: pre-wrap;
+  font-size: 12px;
+  color: #294966;
+  background: #eff5fa;
+  padding: 12px;
+  border-radius: 8px;
+  overflow-wrap: anywhere;
+}
+
+/* The scientific plan follows the same steps as the editable YAML. */
+#left .design-title,
+.study-plan .design-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin: 16px 0 12px;
+  color: #1a3753;
+}
+.design-title h2 {
+  margin: 0;
+  font-size: 22px;
+  line-height: 1.2;
+  letter-spacing: -0.65px;
+}
+.design-title > span {
+  color: #58718a;
+  font-size: 13px;
+}
+.study-source,
+.study-plan,
+.task-card,
+.study-settings {
+  border: 1px solid #d3dfeb;
+  border-radius: 12px;
+  background: #fff;
+  color: #193751;
+}
+.study-source,
+.study-plan {
+  padding: 16px;
+  margin: 0 0 10px;
+}
+.study-source label,
+.task-intent label > span {
+  color: #284761;
+  font-size: 13px;
+  font-weight: 620;
+  display: block;
+  margin: 0 0 6px;
+}
+.study-source input,
+.task-intent select {
+  width: 100%;
+  min-width: 0;
+  padding: 9px 10px;
+  font: inherit;
+  color: #1d354b;
+  border: 1px solid #bfcfdf;
+  background: #fff;
+  border-radius: 7px;
+}
+.study-source .mini {
+  height: auto;
+  align-self: stretch;
+  padding-inline: 12px;
+}
+.study-settings {
+  padding: 6px 14px;
+}
+.study-settings > summary {
+  font-weight: 600;
+  flex-wrap: wrap;
+}
+.study-settings > summary span {
+  color: #59738c;
+  font-size: 12px;
+  font-weight: 400;
+}
+.task-card {
+  padding: 0 15px;
+  scroll-margin-top: 145px;
+}
+.task-card[open] {
+  padding-bottom: 12px;
+  border-color: #abc6df;
+}
+.task-card > summary {
+  padding: 14px 0;
+}
+.task-card > summary::after,
+.study-settings > summary::after {
+  content: "";
+  width: 6px;
+  height: 6px;
+  margin: 0 4px 3px;
+  border-right: 2px solid #627c96;
+  border-bottom: 2px solid #627c96;
+  transform: rotate(45deg);
+}
+.study-settings > summary::after {
+  margin-left: auto;
+}
+.task-card[open] > summary::after,
+.study-settings[open] > summary::after {
+  transform: rotate(225deg);
+  margin-top: 6px;
+}
+.task-index {
+  flex: 0 0 28px;
+  display: grid;
+  place-items: center;
+  height: 28px;
+  border-radius: 50%;
+  font-size: 13px;
+  font-weight: 650;
+  color: #1a5e98;
+  background: #e5f0fc;
+}
+.task-head {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  overflow-wrap: anywhere;
+}
+.task-head b {
+  font-size: 15px;
+  line-height: 1.25;
+}
+.task-head small {
+  color: #55708a;
+  font-size: 12px;
+}
+.task-card .stepbtns {
+  display: flex;
+}
+.task-intent {
+  padding: 14px 0 10px;
+  border-top: 1px solid #e7eef4;
+}
+.task-intent p,
+.study-plan .plan-hint {
+  font-size: 13px;
+  line-height: 1.5;
+  margin: 8px 0 0;
+  color: #526b83;
+}
+.task-intent p.task-review {
+  color: #885313;
+}
+.task-starters {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(190px, 100%), 1fr));
+  margin-top: 12px;
+  gap: 8px;
+}
+.task-starters button {
+  padding: 12px;
+  border-radius: 8px;
+  background: #eff5fc;
+  color: #1c5684;
+  font: inherit;
+  font-weight: 550;
+  text-align: left;
+}
+.task-starters button:hover,
+.study-plan li button:hover {
+  background: #e5f1fc;
+}
+.task-route {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: center;
+  gap: 10px;
+  margin: 10px 0 16px;
+  padding: 12px;
+  background: #eff7f8;
+  border-radius: 8px;
+  font-size: 13px;
+  color: #1d4855;
+}
+.task-route small,
+.plan-source > span {
+  display: block;
+  color: #24706d;
+  font-weight: 650;
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.8px;
+  margin-bottom: 3px;
+}
+.task-card .fields {
+  grid-template-columns: repeat(auto-fit, minmax(min(255px, 100%), 1fr));
+  margin-top: 7px;
+}
+#addstep {
+  margin-top: 0;
+  padding: 11px;
+  font-weight: 600;
+  background: #fff;
+  border-radius: 10px;
+}
+.study-plan {
+  max-height: 54vh;
+  overflow: auto;
+}
+.study-plan .design-title {
+  margin-top: 0;
+}
+.study-plan .plan-source {
+  padding: 10px 12px;
+  background: #edf7f6;
+  color: #204d55;
+  border-radius: 8px;
+  overflow-wrap: anywhere;
+}
+.study-plan ol {
+  padding: 0;
+  list-style: none;
+  margin: 10px 0;
+}
+.study-plan li {
+  position: relative;
+  padding: 4px 0;
+}
+.study-plan li:not(:last-child)::after {
+  content: "";
+  position: absolute;
+  left: 24px;
+  top: 44px;
+  bottom: -12px;
+  width: 2px;
+  background: #d9e5f2;
+  pointer-events: none;
+}
+.study-plan li button {
+  width: 100%;
+  display: flex;
+  text-align: left;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 10px;
+  color: #1a3853;
+  background: #f7f9fc;
+  font: inherit;
+}
+.study-plan li button.configured .task-index {
+  color: #fff;
+  background: #24689d;
+}
+.plan-arrow {
+  color: #52789b;
+  font-size: 18px;
+  margin-left: auto;
+}
+.plan-result,
+.plan-rule {
+  color: #245b65;
+  font-size: 13px;
+  line-height: 1.4;
+}
+.plan-rule {
+  color: #5b6982;
+}
+#workspace .library-tools {
+  flex-wrap: wrap;
+}
+.copy-location {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  margin-top: 12px;
+}
+.workspace .copy-location label {
+  margin: 0;
+}
+#workspace .library-tools .search-box {
+  min-width: min(220px, 100%);
+}
+@media (max-width: 480px) {
+  .task-card {
+    padding-inline: 10px;
+  }
+  .task-card .stepbtns .mini {
+    padding-inline: 4px;
+  }
+  .task-card .fields label {
+    flex-wrap: wrap;
+  }
+  .task-card .fields label > span:first-child {
+    text-align: left;
+    flex-basis: 100%;
+  }
+  .design-title h2 {
+    font-size: 19px;
+  }
+  .task-head b {
+    font-size: 14px;
+  }
 }

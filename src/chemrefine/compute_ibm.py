@@ -21,7 +21,7 @@ from importlib.metadata import version
 from pathlib import Path
 from typing import Any
 
-from chemrefine import io, portable_files
+from chemrefine import compute, credential_store, io, portable_files
 from chemrefine import runtime as host_runtime
 from chemrefine.compute import validate_ibm_selectors
 from chemrefine.errors import ConfigError
@@ -66,6 +66,10 @@ def _account_path() -> Path:
 def check_ibm(account: str, instance: str) -> dict[str, Any]:
     """List accessible device names in a time-limited process isolated from the GUI."""
     validate_ibm_selectors(account, instance)
+    if compute.managed_account(account):
+        from chemrefine import ibm_connect
+
+        return {"backends": ibm_connect.verify(desktop_key(account), instance)}
     # Never import the SDK or alter logging or standard streams in a GUI thread.
     # Only selectors cross stdin. The child looks up its own saved credentials.
     program = (
@@ -215,3 +219,72 @@ def setup_ibm(account: str, instance: str) -> None:
             _save(runtime, account, instance, key)
     finally:
         del key
+
+
+def desktop_key(account: str) -> str:
+    """Retrieve an IBM key locally without persisting a second copy."""
+    value = credential_store.get("ibm", account)
+    if not value:
+        raise ConfigError("Missing saved key. Unlink this profile and reconnect IBM Quantum.")
+    return value
+
+
+def runtime_service(factory: Any, **options: Any) -> Any:
+    """Resolve a local profile, keeping the provider pinned to the linked instance."""
+    import os
+    from contextlib import suppress
+
+    from chemrefine import ibm_connect
+
+    selector = options.get("name")
+    if not isinstance(selector, str) or not selector.startswith("chemrefine:"):
+        return factory(**options)
+    profile = compute.get_service(selector.removeprefix("chemrefine:"))
+    if options.get("instance") not in (None, profile.instance):
+        raise ConfigError("Select the exact instance linked to this IBM profile.")
+    if not compute.managed_account(profile.account):
+        # The SDK aggregates all matches when given a non-unique instance name.
+        with suppress(Exception):
+            service = factory(name=profile.account, instance=profile.instance)
+            field = "crn" if profile.instance.startswith("crn:") else "name"
+            (crn,) = [row["crn"] for row in service.instances() if row[field] == profile.instance]
+            if crn.startswith("crn:") and service.active_instance() == crn:
+                return service
+        raise ConfigError("Check the saved IBM account and select one unique instance or CRN.")
+    if options.get("channel") not in (None, "ibm_quantum_platform"):
+        raise ConfigError("Use the IBM Quantum Platform channel with this profile.")
+    if not ibm_connect.instance_region(profile.instance):
+        raise ConfigError("Relink the IBM Quantum profile to a supported instance CRN.")
+
+    # Runtime 0.50 reads IAM_URL directly. Its Cloud SDK clients can also
+    # override endpoints via environment, ibm-credentials.env or VCAP.
+    # Check effective settings before retrieving the key, without modifying
+    # the caller's or any other thread's process environment.
+    checked = False
+    with suppress(Exception):
+        if (
+            options.keys() - {"name", "channel", "instance"}
+            or os.environ.get("IAM_URL")
+            not in (None, "", "https://iam.cloud.ibm.com", "https://iam.cloud.ibm.com/")
+            or os.environ.get("QISKIT_FUNCTIONS_EXPERIMENTAL")
+        ):
+            raise ValueError
+        read = import_module("ibm_cloud_sdk_core.utils").read_external_sources
+        for service_name, endpoint in (
+            ("global_search", "https://api.global-search-tagging.cloud.ibm.com"),
+            ("global_catalog", "https://globalcatalog.cloud.ibm.com/api/v1"),
+        ):
+            config = read(service_name)
+            if config.get("URL") not in (None, "", endpoint, endpoint + "/") or (
+                config.get("DISABLE_SSL", "").lower() == "true"
+            ):
+                raise ValueError
+        checked = True
+    if not checked:
+        raise ConfigError("Use the standard verified IBM endpoints with a desktop profile.")
+    key = desktop_key(profile.account)
+    with suppress(Exception):
+        service = factory(channel="ibm_quantum_platform", token=key, instance=profile.instance)
+        if service.active_instance() == profile.instance:
+            return service
+    raise ConfigError("Could not verify the linked IBM Quantum instance.")

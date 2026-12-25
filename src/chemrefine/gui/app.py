@@ -420,6 +420,7 @@ def create_app(
         raise ValueError("the GUI needs a session token; an empty one opens every endpoint")
     app = Flask("chemrefine-gui", static_folder=str(STATIC_DIR), static_url_path="/static")
     app.config["PROPAGATE_EXCEPTIONS"] = True
+    app.config["CHEMREFINE_DESKTOP"] = desktop
     app.extensions["catalog_review_key"] = secrets.token_bytes(32)
     app.extensions["team_review_key"] = secrets.token_bytes(32)
     app.register_blueprint(team_routes)
@@ -978,15 +979,18 @@ def create_app(
         rows = workflows.search()
         for row in rows:
             row["xyz"] = workflows.preview_xyz(row)
+            row["suggested_folder"] = workflows.suggested_folder(row["id"])
         return jsonify({"workflows": rows})
 
     @app.post("/api/workflows/copy")
     def copy_from_library() -> Any:
         """Keep input data and templates beside the working copy of the YAML."""
         body = _read(_CopyRequest, _body())
-        path = workflows.copy_workflow(
-            body.identifier, Path(body.destination), version=body.version
-        )
+        destination = Path(io.expand_home(body.destination))
+        # A desktop shortcut can launch in a read-only install folder, or even "/".
+        if desktop and not destination.is_absolute():
+            destination = Path.home() / destination
+        path = workflows.copy_workflow(body.identifier, destination, version=body.version)
         return jsonify({"path": str(path)})
 
     @app.post("/api/run")

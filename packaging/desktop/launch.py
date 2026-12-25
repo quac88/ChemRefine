@@ -59,9 +59,28 @@ def self_test(exe: Path, workspace: Path) -> None:
     info = json.loads((HOME / "manifest.json").read_text("utf-8"))
     check(chemrefine.__version__ == info["version"], "Application version mismatch")
     check(Path(chemrefine.__file__).is_relative_to(Path(sys.prefix)), "Wrong package")
-    for name in ("webview", "scipy.linalg", "pandas", "numpy", "ase.io", "matplotlib"):
+    for name in (
+        "webview",
+        "scipy.linalg",
+        "pandas",
+        "numpy",
+        "ase.io",
+        "matplotlib",
+        "keyring",
+        "certifi",
+    ):
         module = import_module(name)
         check(Path(module.__file__).is_relative_to(Path(sys.prefix)), f"External package {name}")
+    # Check the platform-specific vault extension and verified HTTPS roots without
+    # opening a keychain, contacting providers or reading the build account.
+    vault_module, vault_class, _ = import_module("chemrefine.credential_store")._BACKENDS[
+        sys.platform
+    ]
+    check(
+        hasattr(import_module("keyring.backends." + vault_module), vault_class),
+        "Missing OS credential manager",
+    )
+    check(Path(import_module("certifi").where()).is_file(), "Missing TLS roots")
     if sys.platform == "darwin":
         import_module("WebKit")
     elif sys.platform == "win32":

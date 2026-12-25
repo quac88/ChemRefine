@@ -20,6 +20,18 @@ Desktop sessions use a private local webview. Windows uses WebView2 and macOS us
 
 Open **Workflow library**, select the water single-point example, choose a new working folder and click **Copy and open in builder**. Inspect the geometry and validate the configuration. **Host details** shows the capabilities of the computer running the interface. Opening a study never starts a paid or local job.
 
+## Connections and workflow design
+
+Open **Compute → IBM Quantum** to paste an IBM Cloud API key, find accessible instances,
+select one and connect. Allow access to your operating system’s credential store.
+Use **Cloud** for provider access and worker limits. For an existing remote machine
+choose **SSH workstation** and test your verified OpenSSH alias. The
+[connection guide](../../docs/running/compute.md) explains credentials and job approvals.
+
+**Builder** now asks what you want to calculate before presenting compatible software.
+**Plan** shows the sequence of tasks, inputs and results. Use **input.yaml** to inspect
+the configuration directly.
+
 ## Upgrade and uninstall
 
 Close the app and finish or safely detach local jobs first. Keep project folders outside the installation directory. Download a newer copy of the same edition. Run the new Windows installer, replace the macOS application, or install the newer DEB. For a per-user Linux upgrade, run `./install.sh` from a fresh extraction. It checks the staged copy before switching versions. Keep the prior installer for rollback. Windows keeps older runtime generations until uninstall.

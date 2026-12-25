@@ -92,7 +92,13 @@ def sky_executable() -> str:
 
 def check_cloud(profile: CloudProfile) -> None:
     """Require the named provider's compute capability in the default SkyPilot workspace."""
-    provider = profile.provider
+    check_provider(profile.provider)
+
+
+def check_provider(provider: str) -> None:
+    """Test an existing launch-host identity before or after saving a resource profile."""
+    if provider not in _PROVIDER_NAMES:
+        raise ConfigError("Select a supported cloud provider.")
     failure = (
         f"Could not verify {provider} compute access. Check your provider credentials and "
         f"run sky check {provider} --workspace default in a private terminal."

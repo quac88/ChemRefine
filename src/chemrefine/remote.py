@@ -15,7 +15,7 @@ import time
 from pathlib import Path
 from typing import Any, BinaryIO, Literal
 
-from chemrefine import cloud_plan, compute, io, portable_files, runtime
+from chemrefine import __version__, cloud_plan, compute, io, portable_files, runtime
 from chemrefine import remote_wire as wire
 from chemrefine.errors import ChemRefineError, ConfigError
 from chemrefine.resources import ComputeResource, ResourceName
@@ -116,39 +116,90 @@ def recent() -> list[dict[str, Any]]:
     return sorted(runs, key=lambda run: run["created"], reverse=True)[:20]
 
 
-def _ssh(host: str, request: BinaryIO, response: BinaryIO) -> None:
-    """Use a fixed remote command. All workflow material travels through standard input."""
+def aliases() -> list[str]:
+    """Read literal Host entries, never expanding patterns, includes or executable directives."""
+    path = Path.home() / ".ssh" / "config"
+    try:
+        with io.readonly_fd(path) as fd, os.fdopen(fd, "rb", closefd=False) as stream:
+            lines = stream.read(262144).decode("utf-8", "replace").splitlines()
+    except OSError:
+        return []
+    names: set[str] = set()
+    for line in lines:
+        parts = re.sub(r"(?i)^\s*host\s*=", "Host ", line.partition("#")[0]).split()
+        if parts and parts[0].lower() == "host":
+            names.update(
+                name
+                for name in parts[1:]
+                if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,252}", name)
+            )
+    return sorted(names)[:256]
+
+
+def _command(host: str, action: str) -> list[str]:
+    """Both probes and transfers use the same strict OpenSSH trust and forwarding options."""
     executable = shutil.which("ssh")
     if executable is None or not Path(executable).is_absolute():
         raise ConfigError("Install OpenSSH and make ssh available on PATH.")
-    command = [
-        executable,
-        "-T",
-        "-x",
-        *[f"-o{item}" for item in _OPTIONS],
-        "--",
-        host,
-        "python3 -I -m chemrefine.remote_worker",
-    ]
+    return [executable, "-T", "-x", *[f"-o{item}" for item in _OPTIONS], "--", host, action]
+
+
+def _environment() -> dict[str, str]:
+    """Do not forward service keys or workflow variables to the SSH client."""
+    return {
+        k: os.environ[k]
+        for k in (
+            ("HOME", "USER", "PATH", "SSH_AUTH_SOCK")
+            + (("SystemRoot", "USERPROFILE", "PROGRAMDATA", "TEMP") if runtime.windows() else ())
+        )
+        if k in os.environ
+    }
+
+
+def check_connection(name: str) -> dict[str, str]:
+    """Probe only the saved host's noninteractive Python and the worker version."""
+    target, _ = _target(name)
+    command = _command(
+        str(target.host),
+        "python3 -I -B -c 'import os,chemrefine,chemrefine.remote_worker; "
+        "print(os.name,chemrefine.__version__)'",
+    )
+    try:
+        result = subprocess.run(  # noqa: S603 - strict saved host and fixed read-only probe
+            command,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            env=_environment(),
+            timeout=25,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        raise ConfigError(
+            "SSH timed out or failed to start. Check OpenSSH, VPN and hostname."
+        ) from None
+    if result.returncode == 255:
+        raise ConfigError(
+            "SSH login failed. Check the host alias, network, verified host key and SSH agent."
+        )
+    if result.returncode or result.stdout.strip() != f"posix {__version__}".encode():
+        raise ConfigError(
+            f"SSH connected. The remote noninteractive python3 needs ChemRefine {__version__} "
+            "on a POSIX host and no extra login output."
+        )
+    return {"name": name, "version": __version__}
+
+
+def _ssh(host: str, request: BinaryIO, response: BinaryIO) -> None:
+    """Use a fixed remote command. All workflow material travels through standard input."""
     result = subprocess.run(  # noqa: S603 - validated SSH alias, constant remote command
-        command,
+        _command(host, "python3 -I -m chemrefine.remote_worker"),
         stdin=request,
         stdout=response,
         stderr=subprocess.DEVNULL,
         timeout=1800,
         check=False,
-        env={
-            k: os.environ[k]
-            for k in (
-                ("HOME", "USER", "PATH", "SSH_AUTH_SOCK")
-                + (
-                    ("SystemRoot", "USERPROFILE", "PROGRAMDATA", "TEMP")
-                    if runtime.windows()
-                    else ()
-                )
-            )
-            if k in os.environ
-        },
+        env=_environment(),
     )
     if result.returncode:
         raise ConfigError("SSH connection or remote command failed.")

@@ -28,6 +28,7 @@ class MlipEngine(MlipBackend, ScriptEngine[MlipOptions]):
     """Direct MLIP engine — runs the user's ``step{N}.py`` per structure."""
 
     name: ClassVar[str] = "mlip"
+    starter_operation: ClassVar[str] = "opt_sp"
     label: ClassVar[str] = "MLIP"
     options_cls: ClassVar[type[MlipOptions]] = MlipOptions
     template_starter: ClassVar[str] = (
