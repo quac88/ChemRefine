@@ -203,6 +203,17 @@ def atomic_write(path: Path, data: bytes, *, mode: int | None = None) -> None:
         raise OSError(e.errno, e.strerror, os.fspath(path)) from e
 
 
+@contextlib.contextmanager
+def readonly_fd(path: Path, *, directory: bool = False) -> Generator[int, None, None]:
+    """Open a local path without following its final component or blocking on a FIFO."""
+    flags = os.O_RDONLY | os.O_NOFOLLOW | (os.O_DIRECTORY if directory else os.O_NONBLOCK)
+    descriptor = os.open(path, flags)
+    try:
+        yield descriptor
+    finally:
+        os.close(descriptor)
+
+
 def read_utf8(path: Path, *, what: str) -> str:
     """Read a user-authored text file as UTF-8, or refuse it as a :class:`ConfigError`.
 

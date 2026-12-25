@@ -875,7 +875,266 @@ function builder() {
       }
     },
 
-    async showPage(page) {
+    // Read-only searches and reviews are separate from the explicit local write.
+    catalog: {
+      query: "",
+      engine: "",
+      evidence: "",
+      rows: [],
+      offset: 0,
+      more: false,
+      selected: "",
+      detail: null,
+      stepIndex: 0,
+      rowIndex: 0,
+      atomStart: 0,
+      generation: 0,
+      loading: false,
+      initialized: false,
+      error: "",
+      message: "",
+      verifying: false,
+      integrity: "",
+    },
+    archive: {
+      open: false,
+      path: "",
+      label: "",
+      producer: "",
+      review: null,
+      revision: 0,
+      busy: false,
+      confirmed: false,
+      message: "",
+    },
+    clearArchive() {
+      this.archive.revision++;
+      this.archive.review = null;
+      this.archive.confirmed = false;
+      this.archive.message = "";
+    },
+    openArchive(open = true) {
+      if (this.staticMode || this.page !== "results" || this.archive.busy) return;
+      this.clearArchive();
+      this.archive.open = open;
+      if (open && this.savedPath) this.archive.path = this.savedPath;
+      this.catalog.message = "";
+    },
+    archiveSource() {
+      const a = this.archive;
+      return { config_path: a.path.trim(), producer: a.producer.trim(), label: a.label.trim() };
+    },
+    async catalogPost(operation, body) {
+      let error = "Could not reach the local catalog. Check the GUI connection.";
+      const data = await this.api("POST", `/api/catalog/${operation}`, body, {
+        quiet: true,
+        onFailure: (e) => {
+          error = e.error || error;
+        },
+      });
+      return { data, error };
+    },
+    async archiveRun(confirm = false) {
+      const a = this.archive;
+      if (this.staticMode || this.page !== "results" || !a.open || a.busy) return;
+      const source = this.archiveSource();
+      if (Object.values(source).some((value) => !value)) return;
+      const request = { ...source };
+      if (confirm) {
+        const review = a.review;
+        if (
+          !a.confirmed ||
+          !review?.approval ||
+          !review.summary?.revision ||
+          JSON.stringify(source) !== review.source
+        )
+          return;
+        request.revision = review.summary.revision;
+        request.approval = review.approval;
+      }
+      this.clearArchive();
+      const revision = a.revision;
+      a.busy = true;
+      try {
+        const { data, error } = await this.catalogPost(confirm ? "archive" : "preview", request);
+        if (
+          a.revision !== revision ||
+          this.page !== "results" ||
+          JSON.stringify(source) !== JSON.stringify(this.archiveSource())
+        )
+          return;
+        if (!data) {
+          a.message = error;
+          return;
+        }
+        if (!confirm) {
+          if (
+            data.summary?.label !== source.label ||
+            data.summary?.producer !== source.producer ||
+            !data.summary?.revision ||
+            !data.approval
+          ) {
+            a.message = "Review did not match this request. Check the entries and try again.";
+            return;
+          }
+          a.review = { ...data, source: JSON.stringify(source) };
+          return;
+        }
+        if (data.revision !== request.revision) {
+          a.message = "Could not verify the reply. Refresh the catalog before retrying.";
+          return;
+        }
+        a.open = false;
+        a.label = "";
+        const state = this.catalog;
+        state.query = "";
+        state.engine = "";
+        state.evidence = "";
+        state.message = data.created
+          ? "Run archived on this host."
+          : "This revision is already archived.";
+        await this.searchCatalog(0, data.revision);
+      } finally {
+        a.busy = false;
+      }
+    },
+    async searchCatalog(offset = 0, preferred = "") {
+      if (this.staticMode || this.page !== "results") return;
+      const c = this.catalog;
+      const generation = ++c.generation;
+      c.loading = true;
+      c.rows = [];
+      if (!preferred) c.message = "";
+      c.error = "";
+      c.integrity = "";
+      c.detail = null;
+      c.selected = "";
+      c.more = false;
+      c.offset = offset;
+      const request = {
+        query: c.query.trim(),
+        evidence: c.evidence || null,
+        engine: c.engine.trim() || null,
+        offset,
+      };
+      const { data, error } = await this.catalogPost("search", request);
+      if (this.page !== "results" || generation !== c.generation) return;
+      c.loading = false;
+      if (!Array.isArray(data?.rows)) {
+        c.error = data ? "Unexpected catalog response. Reload the GUI." : error;
+        return;
+      }
+      c.initialized = data.initialized;
+      c.rows = data.rows;
+      c.more = data.more;
+      c.limit = data.limit;
+      const first = c.rows.find((row) => row.revision === preferred) || c.rows[0];
+      if (first) await this.showResult(first.revision);
+    },
+    async showResult(revision) {
+      const c = this.catalog;
+      if (
+        this.staticMode ||
+        this.page !== "results" ||
+        !c.rows.some((row) => row.revision === revision)
+      )
+        return;
+      const generation = ++c.generation;
+      c.loading = true;
+      c.selected = revision;
+      c.error = "";
+      c.detail = null;
+      const { data, error } = await this.catalogPost("detail", { revision });
+      if (generation !== c.generation || this.page !== "results") return;
+      c.loading = false;
+      if (data?.summary?.revision !== revision || !Array.isArray(data?.manifest?.steps)) {
+        c.error = data ? "Could not verify this revision. Refresh the results." : error;
+        return;
+      }
+      c.detail = data;
+      this.selectResultStep(data.manifest.steps.length - 1);
+    },
+    async verifyCatalog() {
+      const c = this.catalog;
+      if (this.staticMode || this.page !== "results" || !c.initialized || c.verifying) return;
+      c.verifying = true;
+      c.integrity = "";
+      const generation = c.generation;
+      try {
+        const { data, error } = await this.catalogPost("verify", {});
+        if (this.page !== "results" || generation !== c.generation) return;
+        c.integrity = data
+          ? `Integrity checked · ${this.poolCount(data.runs, "run")} · ${this.poolCount(data.observations, "observation")} · ${this.poolCount(data.objects, "object")}`
+          : error;
+      } finally {
+        c.verifying = false;
+      }
+    },
+    selectResultStep(index) {
+      const c = this.catalog;
+      c.stepIndex = Number(index);
+      c.rowIndex = this.resultStep()?.selected?.[0] ?? 0;
+      c.atomStart = 0;
+    },
+    resultStep() {
+      return this.catalog.detail?.manifest.steps[this.catalog.stepIndex];
+    },
+    resultRow() {
+      return this.resultStep()?.observations[this.catalog.rowIndex];
+    },
+    resultMeasurements() {
+      const row = this.resultRow();
+      if (!row) return [];
+      const fields = [
+        ["Energy (Ha)", this.resultValue(row.energy_hartree)],
+        ["Gibbs energy (Ha)", row.gibbs_hartree],
+        ["Enthalpy (Ha)", row.enthalpy_hartree],
+        ["Energy with ZPE (Ha)", row.energy_zpe_hartree],
+        ["Converged", this.resultValue(row.converged)],
+        ["Normal termination", row.terminated_normally],
+        [
+          "Imaginary frequencies (cm⁻¹)",
+          row.imaginary_freqs?.map((mode) => mode[1]).join(", ") ?? null,
+        ],
+        ["Parent structure", row.parent_id],
+        ["Resolved from", row.resolved_from],
+        ["Evaluation ID", row.evaluation_id],
+      ];
+      return fields.filter(([, value]) => value != null);
+    },
+    resultEvidence(summary) {
+      return summary.evidence === "scientific" ? "Scientific evidence" : "Cache evidence";
+    },
+    resultSummary(summary) {
+      return `${this.poolCount(summary.steps, "step")} · ${this.poolCount(summary.observations, "observation")} · ${this.poolCount(summary.attempts, "attempt")}`;
+    },
+    resultValue(value) {
+      if (value == null) return "Not recorded";
+      if (typeof value === "boolean") return value ? "Yes" : "No";
+      return String(value);
+    },
+    atomRows() {
+      const row = this.resultRow();
+      const start = this.catalog.atomStart;
+      return (row?.symbols || []).slice(start, start + 50).map((symbol, i) => {
+        const index = i + start;
+        return {
+          index,
+          symbol,
+          id: row.atom_ids?.[index],
+          source: row.source_rows?.[index],
+          xyz: row.positions_angstrom?.[index],
+          force: row.forces_ev_per_a?.[index],
+        };
+      });
+    },
+
+    async showPage(page, archive = false) {
+      this.catalog.generation++;
+      this.catalog.loading = false;
+      this.catalog.message = "";
+      this.clearArchive();
+      this.archive.open = false;
       this.clearSSH();
       this.clearPoolReview();
       this.clearFit();
@@ -883,6 +1142,10 @@ function builder() {
       this.cloud.refreshId++;
       clearTimeout(this.cloud.timer);
       this.page = page;
+      if (page === "results") {
+        if (archive) this.openArchive();
+        await this.searchCatalog(0, this.catalog.selected);
+      }
       if (page === "pools") await this.updatePools();
       if (page === "cloud") await this.openCloud();
       if (page === "compute") await this.refreshCompute();

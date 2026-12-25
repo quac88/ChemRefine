@@ -113,6 +113,15 @@ temporary cloud workers. Review the destination of each folder before launch.
 Operators can [provision persistent SSH workers with OpenTofu](docs/running/opentofu.md)
 and [grant Linux users access to approved workflows](docs/running/sharing.md).
 
+## Shared scientific results
+
+Open **Results → Archive a run** to review a completed workflow. Search archived
+results by formula, method or run ID, then inspect each structure and its
+provenance. A saved revision keeps its values when you rerun the original
+calculation. Use `chemrefine catalog --help` to export one run, import it
+elsewhere, or serve a separate read-only project to other Linux users.
+See the [catalog guide](docs/running/catalog.md) and [team setup](docs/running/catalog-cli.md).
+
 ## Execution history and recovery
 
 Use **Execution history** in Builder or `chemrefine history input.yaml` to

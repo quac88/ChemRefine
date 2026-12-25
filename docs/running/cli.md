@@ -40,6 +40,14 @@ Neither command submits calculations. Check the [recovery guide](executions.md)
 before confirming an attempt. For temporary cloud workers, see
 [cloud recovery](cloud.md#recover-existing-workers).
 
+## Results catalog
+
+Use `catalog preview CONFIG --producer NAME --label LABEL` to inspect a
+completed run. [Archiving and searching](catalog.md) are independent of
+recovery. The [catalog command guide](catalog-cli.md) covers initialization,
+approval, import, export, integrity checks, rebuilding the index and
+read-only shared access.
+
 ## Workflow library and compute profiles
 
 | Command | Purpose |
