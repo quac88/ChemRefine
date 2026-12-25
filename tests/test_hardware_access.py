@@ -272,3 +272,24 @@ def test_batch_routes_reject_real_device_before_transfer(tmp_path, monkeypatch):
     blocked.assert_not_called()
     assert not (source / "outputs").exists()
     assert not (tmp_path / "state").exists()
+
+
+def test_callback_grant_respects_denials_and_expires_in_an_independent_context():
+    """Reproduce a provider callback without importing the optional SDK."""
+    from contextvars import Context
+
+    from chemrefine.hardware_access import bind_hardware_context
+
+    worker = Context()
+    assert bind_hardware_context(require_hardware) is require_hardware
+    with allow_hardware(_TARGET):
+        check = bind_hardware_context(require_hardware)
+        worker.run(check, _TARGET)
+        with pytest.raises(ConfigError, match="disabled"):
+            worker.run(check, "other_device")
+        with pytest.raises(ConfigError, match="disabled"):
+            worker.run(require_hardware, _TARGET)
+        with allow_hardware(None), pytest.raises(ConfigError, match="disabled"):
+            check(_TARGET)
+    with pytest.raises(ConfigError, match="disabled"):
+        worker.run(check, _TARGET)

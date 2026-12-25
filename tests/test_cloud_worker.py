@@ -121,7 +121,7 @@ esac
     assert "uv==0.14.0" in installs[0]
     assert "venv --python 3.12 --seed" in installs[1]
     assert "chemrefine[pyscf] @ https://github.com/quac88/ChemRefine/archive/" in installs[2]
-    assert installs[2].endswith("e1646a6f4c9b122411a4ccca5b5dd70ba645f7e7.zip")
+    assert installs[2].endswith("ca6da32a9d2f6aceb6e180b34823907c56476db0.zip")
     assert installs[3:] == ["run input.yaml --compute here"] * 3
     assert sorted(p.name for p in worker.iterdir()) == [
         "000002",
