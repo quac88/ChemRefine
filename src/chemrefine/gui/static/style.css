@@ -1060,3 +1060,87 @@ body:has(.workspace:not([style*="display: none"]))::before {
     padding: 7px;
   }
 }
+
+/* Cloud batch review. Keep credential setup separate from deploying a batch. */
+.cloud-page .help-panel a {
+  display: inline-block;
+  margin-top: 10px;
+  color: #205888;
+}
+.cloud-page .help-panel code {
+  white-space: pre-wrap;
+}
+.cloud-page .cloud-profile {
+  display: grid;
+  gap: 3px;
+  margin: 14px 0;
+  color: #42596f;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.cloud-page input[type="checkbox"] {
+  width: 16px;
+  height: 16px;
+  margin: 2px 0 0;
+  flex: none;
+  accent-color: #1d5d98;
+}
+.cloud-page label.cloud-consent {
+  display: flex;
+  gap: 9px;
+}
+.cloud-page .cloud-heading {
+  margin-top: 28px;
+}
+.cloud-page .plan-review {
+  margin-top: 18px;
+}
+.cloud-total,
+.cloud-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.cloud-total h2 {
+  font-size: 32px;
+  letter-spacing: -1px;
+}
+.cloud-total span {
+  font-size: 13px;
+  color: #475e75;
+}
+.cloud-page progress {
+  display: block;
+  width: 100%;
+  margin: 12px 0;
+  height: 9px;
+  accent-color: #177a77;
+}
+.cloud-run {
+  padding: 18px 22px;
+  overflow-wrap: anywhere;
+}
+.cloud-run + .cloud-run {
+  border-top: 1px solid #e4ebf1;
+}
+.cloud-run .file-details {
+  margin: 12px 0 0;
+  border-bottom: none;
+  padding-bottom: 0;
+}
+.cloud-page .file-details code {
+  margin-top: 6px;
+}
+.cloud-page .sheet-body > form:first-child label:first-child {
+  margin-top: 0;
+}
+@media (max-width: 800px) {
+  .cloud-page .workspace-title {
+    margin-bottom: 20px;
+  }
+  .cloud-run {
+    padding: 14px;
+  }
+}

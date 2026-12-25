@@ -294,6 +294,7 @@ function builder() {
     compute: {
       machine: {},
       targets: [],
+      clouds: [],
       services: [],
       selected: "",
       busy: false,
@@ -311,8 +312,256 @@ function builder() {
       gpus: "",
     },
 
+    // Paid work is separate from ordinary Run. Only reviewing a particular
+    // folder and profile can supply a one-time launch approval.
+    cloudProviders: [
+      { id: "aws", title: "Amazon Web Services", region: "us-east-1", setup: "aws configure" },
+      { id: "runpod", title: "RunPod", region: "US", setup: "runpod config" },
+      { id: "do", title: "DigitalOcean", region: "nyc3", setup: "doctl auth init" },
+      {
+        id: "gcp",
+        title: "Google Compute Engine",
+        region: "us-central1",
+        setup: "gcloud init\ngcloud auth application-default login",
+      },
+      {
+        id: "azure",
+        title: "Microsoft Azure",
+        region: "eastus",
+        setup: "az login\naz account set --subscription SUBSCRIPTION",
+      },
+      {
+        id: "oci",
+        title: "Oracle Cloud Infrastructure",
+        region: "us-ashburn-1",
+        setup: "oci setup config",
+      },
+    ],
+    elastic: {
+      provider: "aws",
+      name: "",
+      region: "",
+      cpus: "4",
+      memory_gb: "8",
+      gpus: "0",
+      accelerator: "",
+      image_id: "",
+      max_workers: "1",
+      max_minutes: "60",
+      hourly_usd: "",
+      budget_usd: "",
+    },
+    cloud: {
+      name: "",
+      workers: "1",
+      directory: "",
+      plan: null,
+      busy: false,
+      confirmed: false,
+      runs: [],
+      message: "",
+      formMessage: "",
+      timer: null,
+    },
+    currentVendor() {
+      return this.cloudProviders.find((v) => v.id === this.elastic.provider);
+    },
+    cloudInstall() {
+      return `python -m pip install 'skypilot[${this.elastic.provider}]==0.15.0'`;
+    },
+    switchProvider() {
+      const gpu = this.elastic.provider === "runpod";
+      Object.assign(this.elastic, {
+        region: "",
+        image_id: "",
+        accelerator: "",
+        gpus: gpu ? "1" : "0",
+        hourly_usd: "",
+      });
+      this.cloud.formMessage = "";
+    },
+    selectedCloud() {
+      return this.compute.clouds.find((p) => p.name === this.cloud.name);
+    },
+    cloudLabel(item) {
+      const vendor = this.cloudProviders.find((v) => v.id === item.provider);
+      return `${item.name} · ${vendor.title} · ${item.region}`;
+    },
+    cloudShape(item) {
+      const gpu = item.gpus ? ` · ${item.gpus} × ${item.accelerator}` : "";
+      return `${item.cpus} vCPUs · ${item.memory_gb} GB${gpu} per worker`;
+    },
+    async openCloud() {
+      this.clearReview();
+      await this.refreshCompute();
+      if (!this.selectedCloud()) this.cloud.name = this.compute.clouds[0]?.name || "";
+      this.cloud.message = this.compute.message;
+      await this.refreshCloudRuns();
+    },
+    async cloudFromBuilder() {
+      if (!this.savedPath) return;
+      this.cloud.directory = parentDir(this.savedPath);
+      this.clearReview();
+      await this.showPage("cloud");
+      this.cloud.message =
+        "Only files saved on disk are included. Review any unsaved edits in Builder first.";
+    },
+    clearReview() {
+      this.cloud.plan = null;
+      this.cloud.confirmed = false;
+      this.cloud.message = "";
+    },
+    async saveCloud() {
+      if (this.cloud.busy) return;
+      this.cloud.busy = true;
+      const p = { ...this.elastic, kind: "elastic" };
+      for (const k of [
+        "cpus",
+        "gpus",
+        "memory_gb",
+        "max_workers",
+        "max_minutes",
+        "hourly_usd",
+        "budget_usd",
+      ])
+        p[k] = Number(p[k]);
+      for (const k of ["accelerator", "image_id"]) p[k] = p[k].trim() || null;
+      try {
+        if (await this.updateInventory("POST", "/api/compute", p)) {
+          this.clearReview();
+          this.cloud.name = p.name;
+          this.elastic.name = "";
+          this.cloud.formMessage = "Profile saved. Test access before launching.";
+        } else this.cloud.formMessage = this.compute.message;
+      } finally {
+        this.cloud.busy = false;
+      }
+    },
+    async forgetCloud() {
+      const item = this.selectedCloud();
+      if (!item || this.cloud.busy) return;
+      await this.unlink(item);
+      this.clearReview();
+      if (!this.selectedCloud()) this.cloud.name = "";
+      this.cloud.message = this.compute.message;
+    },
+    async testCloud() {
+      if (!this.cloud.name || this.cloud.busy) return;
+      this.cloud.busy = true;
+      const name = this.cloud.name;
+      this.cloud.message = "Checking provider access…";
+      try {
+        const response = await this.api("POST", "/api/compute/check-cloud", { name });
+        if (name === this.cloud.name)
+          this.cloud.message = response?.ok
+            ? "Compute access verified. Capacity is checked at launch."
+            : this.flash;
+      } finally {
+        this.cloud.busy = false;
+      }
+    },
+    cloudRequest() {
+      const { name, directory, workers } = this.cloud;
+      return { name, directory: directory.trim(), workers: Number(workers) };
+    },
+    async reviewCloud() {
+      if (this.cloud.busy) return;
+      const request = this.cloudRequest();
+      this.clearReview();
+      this.cloud.busy = true;
+      this.cloud.message = "Checking inputs…";
+      try {
+        const plan = await this.api("POST", "/api/compute/plan", request);
+        if (JSON.stringify(this.cloudRequest()) !== JSON.stringify(request)) return;
+        this.cloud.plan = plan;
+        this.cloud.message = plan ? "" : this.flash;
+      } finally {
+        this.cloud.busy = false;
+      }
+    },
+    async launchCloud() {
+      const plan = this.cloud.plan;
+      if (!plan || plan.image_required || !this.cloud.confirmed || this.cloud.busy) return;
+      const { profile, directory, workers, approval } = plan;
+      if (
+        !window.confirm(
+          `Launch ${workers} billable workers for ${this.cloudLabel(profile)}? This uploads the reviewed files and may exceed the estimate.`,
+        )
+      )
+        return;
+      this.clearReview();
+      this.cloud.busy = true;
+      this.cloud.message = "Checking access and staging approved inputs…";
+      try {
+        const run = await this.api("POST", "/api/compute/launch", {
+          name: profile.name,
+          directory,
+          workers,
+          approve: approval,
+        });
+        this.cloud.message = run
+          ? `Run ${run.run_id} submitted. Check worker status below.`
+          : this.flash;
+        await this.refreshCloudRuns();
+      } finally {
+        this.cloud.busy = false;
+      }
+    },
+    canStopCloud(batch) {
+      return batch.workers.some(
+        (w) => !["complete", "cancelled", "failed", "refused", "transfer_failed"].includes(w.state),
+      );
+    },
+    cloudProgress(batch) {
+      const counts = new Map();
+      for (const w of batch.workers) counts.set(w.state, (counts.get(w.state) || 0) + 1);
+      const summary = Array.from(counts, ([s, n]) => `${n} ${s.replaceAll("_", " ")}`).join(" · ");
+      return counts.has("cleanup_required")
+        ? `${summary} · Check SkyPilot and provider billing immediately`
+        : summary;
+    },
+    resultName(batch, index, source) {
+      return `${String(index % batch.count).padStart(3, "0")}/${String(index).padStart(6, "0")} · ${source}`;
+    },
+    async refreshCloudRuns() {
+      clearTimeout(this.cloud.timer);
+      const data = await this.api("GET", "/api/compute/runs");
+      if (!data) {
+        this.cloud.message = this.flash;
+        return;
+      }
+      this.cloud.runs = data.runs;
+      if (this.page === "cloud" && data.runs.some((batch) => this.canStopCloud(batch))) {
+        this.cloud.timer = setTimeout(() => this.refreshCloudRuns(), 8000);
+      }
+    },
+    async stopCloud(batch) {
+      if (
+        this.cloud.busy ||
+        !window.confirm(
+          `Stop and delete workers for ${batch.run_id}? Uncollected results may be lost.`,
+        )
+      )
+        return;
+      this.cloud.busy = true;
+      try {
+        const response = await this.api("POST", "/api/compute/down", {
+          run_id: batch.run_id,
+          confirm: true,
+        });
+        this.cloud.message = response
+          ? "Stop requested. Watch status until all workers are released."
+          : this.flash;
+        await this.refreshCloudRuns();
+      } finally {
+        this.cloud.busy = false;
+      }
+    },
+
     async showPage(page) {
+      clearTimeout(this.cloud.timer);
       this.page = page;
+      if (page === "cloud") await this.openCloud();
       if (page === "compute") await this.refreshCompute();
       if (page === "library" && !this.library.rows.length) {
         this.library.error = "Loading workflows…";

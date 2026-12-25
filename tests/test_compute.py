@@ -45,6 +45,7 @@ def test_inventory_is_offline_and_read_only(client, store, monkeypatch):
     assert response.get_json() == {
         "targets": [expected],
         "services": [],
+        "clouds": [],
         "machine": {"hostname": "host", "cpus": 2, "slurm": True},
     }
     assert not store.parent.exists()
@@ -148,7 +149,7 @@ def test_ibm_setup_and_linking_validate_the_same_selectors():
 
 def test_invalid_name_never_reaches_the_store():
     invalid_names: list[object] = [42, [], "../NEVER_REVEAL"]
-    for function in (compute.get_target, compute.get_service, compute.remove):
+    for function in (compute.get_target, compute.get_service, compute.get_cloud, compute.remove):
         for invalid in invalid_names:
             with pytest.raises(ConfigError, match="Invalid compute profile name"):
                 function(invalid)
@@ -251,3 +252,158 @@ def test_concurrent_edits_do_not_lose_profiles():
         "here",
         *(e["name"] for e in entries[6:]),
     }
+
+
+_ELASTIC = {
+    "kind": "elastic",
+    "name": "burst",
+    "provider": "aws",
+    "region": "us-west-2",
+    "cpus": 4,
+    "memory_gb": 16,
+    "max_workers": 3,
+    "max_minutes": 45,
+    "hourly_usd": 0.3,
+    "budget_usd": 1,
+}
+
+
+def test_elastic_profile_is_separate_from_existing_vm_and_ibm_bindings(client, store, monkeypatch):
+    from chemrefine import cloud_provider
+
+    probe = Mock()
+    monkeypatch.setattr(cloud_provider, "check_cloud", probe)
+    compute.add({"kind": "cloud", "name": "vm", "host": "vm.prod", "max_cores": 3})
+    compute.add(_SERVICE)
+    response = client.post(_URL, json=_ELASTIC, headers=_AUTH)
+    assert response.status_code == 200
+    cloud = compute.get_cloud("burst")
+    assert cloud.model_dump() == {**_ELASTIC, "accelerator": None, "gpus": 0, "image_id": None}
+    snapshot = response.get_json()
+    assert snapshot["clouds"] == [cloud.model_dump()]
+    assert snapshot["services"] == [_SERVICE]
+    assert {target["name"] for target in snapshot["targets"]} == {"here", "vm"}
+    assert snapshot == compute.inventory()
+    assert stat.S_IMODE(store.stat().st_mode) == 0o600
+    with pytest.raises(ConfigError, match="Unknown compute target"):
+        compute.get_target("burst")
+    with pytest.raises(ConfigError, match="Unknown cloud profile"):
+        compute.get_cloud("vm")
+    with pytest.raises(ConfigError, match="already in use"):
+        compute.add({**_ELASTIC, "name": _SERVICE["name"]})
+    assert client.delete(f"{_URL}/burst", headers=_AUTH).get_json()["clouds"] == []
+    assert compute.inventory()["services"] == [_SERVICE]
+    probe.assert_not_called()
+
+
+def test_check_cloud_endpoint_needs_authorization_and_only_resolves_a_saved_name(
+    client, monkeypatch
+):
+    from chemrefine import cloud_provider
+
+    check = Mock()
+    monkeypatch.setattr(cloud_provider, "check_cloud", check)
+    compute.add(_ELASTIC)
+    path = f"{_URL}/check-cloud"
+    body = {"name": "burst"}
+    assert client.post(path, json=body).status_code == 401
+    for bad in ({"name": "here"}, {"name": 123}, {**body, "token": "PRIVATE"}, _ELASTIC):
+        response = client.post(path, json=bad, headers=_AUTH)
+        assert response.status_code == 400 and "PRIVATE" not in response.text
+    check.assert_not_called()
+    response = client.post(path, json=body, headers=_AUTH)
+    assert response.cache_control.no_store
+    assert response.status_code == 200 and response.get_json() == {"ok": True}
+    check.assert_called_once_with(compute.get_cloud("burst"))
+    check.side_effect = ConfigError("No compute access.")
+    error = client.post(path, json=body, headers=_AUTH)
+    assert error.status_code == 400
+    assert error.get_json() == {"error": "No compute access.", "exit_code": 2}
+
+
+@pytest.mark.parametrize(
+    ("provider", "region", "image"),
+    [
+        ("aws", "us-east-1", "ami-0123456789abcdef0"),
+        ("aws", "us-east-1", "docker:ghcr.io/university/chem:stable"),
+        ("gcp", "us-central1", "projects/lab/global/images/prebuilt"),
+        ("gcp", "us-east1", "projects/lab/global/machineImages/chem"),
+        ("azure", "eastus", "Canonical:ubuntu:22_04-lts:latest"),
+        ("azure", "eastus", "/CommunityGalleries/lab/Images/chem"),
+        (
+            "azure",
+            "eastus",
+            "/subscriptions/sub/resourceGroups/lab/providers/Microsoft.Compute/"
+            "galleries/team/images/chem/versions/1.0.1",
+        ),
+        ("do", "nyc3", "123456789"),
+        ("runpod", "US", "runpod/base:1.0.2-ubuntu2204"),
+        ("runpod", "CA", "docker:lab/image:1.0"),
+        ("oci", "us-ashburn-1", "ocid1.image.oc1.iad.example:oraclelinux"),
+    ],
+)
+def test_image_references_are_bounded_and_provider_specific(provider, region, image):
+    saved = compute.add(
+        {
+            **_ELASTIC,
+            "provider": provider,
+            "region": region,
+            "image_id": image,
+            "gpus": 1,
+            "accelerator": "H100",
+        }
+    )
+    assert saved["clouds"][0]["image_id"] == image
+    assert compute.get_cloud("burst").image_id == image
+
+
+@pytest.mark.parametrize(
+    "patch",
+    [
+        {"name": "../etc"},
+        {"provider": "unknown"},
+        {"region": "--help"},
+        {"region": "us-east-1/us-east-1a"},
+        {"region": ""},
+        {"cpus": 0},
+        {"cpus": 1025},
+        {"cpus": True},
+        {"cpus": 0.5},
+        {"memory_gb": 0},
+        {"memory_gb": 16385},
+        {"max_workers": 0},
+        {"max_workers": 257},
+        {"max_minutes": 0},
+        {"max_minutes": 1441},
+        {"hourly_usd": True},
+        {"hourly_usd": float("nan")},
+        {"hourly_usd": 0},
+        {"hourly_usd": "0.01"},
+        {"budget_usd": float("inf")},
+        {"budget_usd": -1},
+        {"budget_usd": 10_000_001},
+        {"accelerator": "H100"},
+        {"gpus": 2},
+        {"gpus": -1},
+        {"gpus": 17, "accelerator": "H100"},
+        {"gpus": 1, "accelerator": "--help"},
+        {"gpus": 1, "accelerator": "H100:2"},
+        {"provider": "runpod", "region": "US"},
+        {"spot": True},
+        {"key": "PRIVATE"},
+        {"image_id": "ami-PRIVATE; ls"},
+        {"image_id": "ami-$(id)"},
+        {"image_id": "ami-foo bar"},
+        {"image_id": "ami-" + "a" * 510},
+        {"image_id": "https://PRIVATE@registry/foo"},
+        {"image_id": "docker:PRIVATE@registry/foo"},
+        {"image_id": "docker:registry/../image"},
+        {"image_id": "docker:team/\nimage"},
+        {"provider": "oci", "image_id": "docker:org/image"},
+    ],
+)
+def test_invalid_cloud_profiles_never_reach_disk_or_echo_input(client, patch, store):
+    result = client.post(_URL, json={**_ELASTIC, **patch}, headers=_AUTH)
+    assert result.status_code == 400 and result.get_json()["exit_code"] == 2
+    assert "PRIVATE" not in result.text
+    assert not store.exists()

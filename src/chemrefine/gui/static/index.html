@@ -37,6 +37,7 @@
     <button type="button" @click="showPage('library')" :aria-pressed="page === 'library'">Workflow library</button>
     <button type="button" @click="showPage('builder')" :aria-pressed="page === 'builder'">Builder</button>
     <button type="button" @click="showPage('compute')" :aria-pressed="page === 'compute'">Compute</button>
+    <button type="button" @click="showPage('cloud')" :aria-pressed="page === 'cloud'">Cloud</button>
   </div>
   <span class="muted current-file" x-show="!staticMode && page === 'builder'"
         x-text="savedPath ? savedPath : 'unsaved workflow'"></span>
@@ -252,6 +253,161 @@
                   x-text="connection.kind === 'ibm' ? 'Link saved account' : 'Save target'"></button>
           <span role="status" class="feedback" x-text="compute.message"></span>
         </form>
+      </div>
+    </div>
+  </section>
+  <section x-show="page === 'cloud'" aria-label="Cloud compute" class="cloud-page">
+    <div class="workspace-title">
+      <div><h2>Cloud compute</h2>
+        <p>Run independent workflows in parallel. Results return to <b x-text="serverHost"></b> before teardown.</p>
+      </div>
+      <button class="secondary" type="button" :disabled="cloud.busy" @click="openCloud()">Refresh</button>
+    </div>
+    <div class="library-layout">
+      <div>
+        <div class="group-title">Plan a batch</div>
+        <div class="sheet sheet-body">
+          <div x-show="!compute.clouds.length">
+            <h2>Connect your first provider</h2>
+            <p>Save a profile with your region, worker size and spending limits. You can review costs and inputs offline.</p>
+          </div>
+          <form x-show="compute.clouds.length" @submit.prevent="reviewCloud()">
+            <label>Cloud profile
+              <select x-model="cloud.name" @change="clearReview()" required>
+                <option value="">Choose a profile</option>
+                <template x-for="item in compute.clouds" :key="item.name">
+                  <option :value="item.name" :selected="cloud.name === item.name" x-text="cloudLabel(item)"></option>
+                </template>
+              </select>
+            </label>
+            <template x-if="selectedCloud()">
+              <div>
+                <div class="cloud-profile">
+                  <span x-text="cloudShape(selectedCloud())"></span>
+                  <span x-text="'Up to ' + selectedCloud().max_workers + ' workers · ' + selectedCloud().max_minutes + ' min each'"></span>
+                  <span x-text="'$' + selectedCloud().hourly_usd + ' per worker-hour · $' + selectedCloud().budget_usd + ' per batch'"></span>
+                  <span x-text="selectedCloud().image_id || 'Default Python environment'"></span>
+                </div>
+                <div class="cloud-actions">
+                  <button class="secondary" type="button" :disabled="cloud.busy" @click="testCloud()">Test access</button>
+                  <button type="button" class="text-action" :disabled="cloud.busy" @click="forgetCloud()">Remove profile</button>
+                </div>
+              </div>
+            </template>
+            <label>Workflow folder on <span x-text="serverHost"></span>
+              <input required x-model="cloud.directory" @input="clearReview()" placeholder="~/studies/batch" autocomplete="off">
+            </label>
+            <button type="button" class="text-action" x-show="savedPath" @click="cloudFromBuilder()">Use saved workflow folder</button>
+            <p class="help">Use a clean folder with input.yaml, a seed and templates, or a folder of such studies. Each study runs once.</p>
+            <label>Workers
+              <input type="number" min="1" :max="selectedCloud()?.max_workers || 256" step="1"
+                     required x-model="cloud.workers" @input="clearReview()">
+            </label>
+            <button type="submit" class="primary-wide" :disabled="!cloud.name || !cloud.directory || cloud.busy">Review plan</button>
+          </form>
+          <span role="status" class="feedback" x-text="cloud.message"></span>
+        </div>
+        <template x-if="cloud.plan">
+          <div class="sheet sheet-body plan-review">
+            <div class="eyebrow">Offline estimate</div>
+            <div class="cloud-total">
+              <h2 x-text="'$' + cloud.plan.estimated_usd.toFixed(2)"></h2>
+              <span x-text="'$' + cloud.plan.profile.budget_usd + ' budget'"></span>
+            </div>
+            <progress aria-label="Estimated share of budget" :value="cloud.plan.estimated_usd" :max="cloud.plan.profile.budget_usd"></progress>
+            <dl class="facts">
+              <dt>Destination</dt><dd x-text="cloudLabel(cloud.plan.profile)"></dd>
+              <dt>Software</dt><dd x-text="cloud.plan.software"></dd>
+              <dt>Engines</dt><dd x-text="cloud.plan.engines.join(', ')"></dd>
+              <dt>Work</dt><dd x-text="cloud.plan.workflows + ' workflows across ' + cloud.plan.workers + ' workers'"></dd>
+              <dt>Time each</dt><dd x-text="cloud.plan.profile.max_minutes + ' min + 10 min idle grace'"></dd>
+              <dt>Upload</dt><dd x-text="cloud.plan.files.length + ' files · ' + cloud.plan.bytes.toLocaleString() + ' input bytes'"></dd>
+            </dl>
+            <details class="file-details">
+              <summary>Review files and worker settings</summary>
+              <template x-for="note in cloud.plan.normalizations" :key="note"><p class="help" x-text="note"></p></template>
+              <template x-for="file in cloud.plan.files" :key="file"><code x-text="file"></code></template>
+            </details>
+            <p class="help" x-text="cloud.plan.notice"></p>
+            <p class="feedback" x-show="cloud.plan.image_required">A prepared image is required. Save a profile with the requested engines and GPU support installed.</p>
+            <label class="cloud-consent" x-show="!cloud.plan.image_required">
+              <input type="checkbox" x-model="cloud.confirmed">
+              I trust these workflows, have isolated my cloud credentials and approve this upload and billable run.
+            </label>
+            <button class="primary-wide" type="button" :disabled="cloud.plan.image_required || !cloud.confirmed || cloud.busy" @click="launchCloud()">Launch workers</button>
+          </div>
+        </template>
+        <div class="group-title cloud-heading">Recent runs</div>
+        <div class="sheet">
+          <div class="empty-note" x-show="!cloud.runs.length">No cloud runs on this host.</div>
+          <template x-for="batch in cloud.runs" :key="batch.run_id">
+            <div class="cloud-run">
+              <div class="cloud-actions">
+                <b x-text="cloudLabel(batch.profile)"></b>
+                <button type="button" class="secondary" x-show="canStopCloud(batch)" :disabled="cloud.busy" @click="stopCloud(batch)">Stop and release</button>
+              </div>
+              <p x-text="batch.run_id + ' · ' + cloudProgress(batch)"></p>
+              <p x-show="batch.stopping && canStopCloud(batch)" class="help">Stop requested. Verify cleanup below.</p>
+              <p class="help" x-text="'Results on this host · ' + batch.results"></p>
+              <details class="file-details">
+                <summary>Worker status and workflow order</summary>
+                <template x-for="worker in batch.workers" :key="worker.cluster">
+                  <code x-text="worker.cluster + ' · ' + worker.state"></code>
+                </template>
+                <template x-for="(source, index) in batch.sources" :key="source">
+                  <code x-text="resultName(batch, index, source)"></code>
+                </template>
+              </details>
+            </div>
+          </template>
+        </div>
+      </div>
+      <div>
+        <div class="group-title">Provider setup</div>
+        <div class="sheet sheet-body">
+          <h2>New cloud profile</h2>
+          <form @submit.prevent="saveCloud()">
+            <label>Provider
+              <select x-model="elastic.provider" @change="switchProvider()">
+                <template x-for="vendor in cloudProviders" :key="vendor.id">
+                  <option :value="vendor.id" :selected="elastic.provider === vendor.id" x-text="vendor.title"></option>
+                </template>
+              </select>
+            </label>
+            <div class="help-panel">
+              <b>Connect on the GUI host</b>
+              <p>Use a dedicated SkyPilot environment with only the credentials intended for these workers.</p>
+              <code x-text="cloudInstall()"></code>
+              <code x-text="currentVendor().setup"></code>
+              <a href="https://docs.skypilot.ai/en/stable/getting-started/installation.html" target="_blank" rel="noreferrer">Provider setup guide ↗</a>
+            </div>
+            <div class="caps">
+              <label>Profile name<input x-model="elastic.name" required maxlength="64" placeholder="research" autocomplete="off"></label>
+              <label>Region<input x-model="elastic.region" required :placeholder="currentVendor().region" autocomplete="off"></label>
+            </div>
+            <div class="caps">
+              <label>vCPUs / worker<input type="number" x-model="elastic.cpus" required min="1" max="1024"></label>
+              <label>Memory (GB)<input type="number" x-model="elastic.memory_gb" required min="1" max="16384"></label>
+            </div>
+            <div class="caps">
+              <label>GPU model<input x-model="elastic.accelerator" placeholder="e.g. A100" :required="Number(elastic.gpus) > 0"></label>
+              <label>GPUs / worker<input type="number" x-model="elastic.gpus" required :min="elastic.provider === 'runpod' ? 1 : 0" max="16"></label>
+            </div>
+            <label>Worker image ID (optional)<input x-model="elastic.image_id" placeholder="Provider image with ChemRefine"></label>
+            <p class="help">Review the default software in the plan. Supply a prepared image for licensed or GPU software.</p>
+            <div class="caps">
+              <label>Worker limit<input type="number" x-model="elastic.max_workers" required min="1" max="256"></label>
+              <label>Minutes / worker<input type="number" x-model="elastic.max_minutes" required min="1" max="1440"></label>
+            </div>
+            <div class="caps">
+              <label>USD / worker-hour<input type="number" x-model="elastic.hourly_usd" required min="0.000001" step="any" placeholder="Rate ceiling"></label>
+              <label>Batch budget (USD)<input type="number" x-model="elastic.budget_usd" required min="0.01" step="any" placeholder="Estimate limit"></label>
+            </div>
+            <p class="help">Choose a rate ceiling using provider pricing. Set provider quotas separately to control actual charges.</p>
+            <button type="submit" class="primary-wide" :disabled="cloud.busy">Save profile</button>
+            <span role="status" class="feedback" x-text="cloud.formMessage"></span>
+          </form>
+        </div>
       </div>
     </div>
   </section>
@@ -808,6 +964,7 @@
           </select>
         </label>
         <button type="button" class="mini" @click="showPage('compute')">Manage compute</button>
+        <button type="button" class="mini" @click="cloudFromBuilder()">Plan on cloud</button>
       </div>
       <!-- The whole recovery vocabulary, rendered from the schema document's `actions`
            rather than written here: a tree whose cache predates a format, or whose NMS

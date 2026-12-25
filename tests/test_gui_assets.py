@@ -3619,3 +3619,75 @@ def test_workflow_search_does_not_match_coordinates_or_discard_edits():
     """)
     )
     assert result == {"first": "b", "paper": "a", "none": 0, "asked": True}
+
+
+def test_cloud_launch_requires_review_and_explicit_consent():
+    """Only the reviewed plan is submitted. A second click cannot repeat a launch."""
+    out = _run_component_in_node("""
+    (async()=>{
+      const b=builder();
+      const calls=[];
+      const plan={profile:{provider:"aws",region:"region",name:"group"},
+                     directory:"/approved", workers:2, approval:"reviewed"};
+      b.cloud.name="group"; b.cloud.directory="/approved"; b.cloud.workers="2";
+      b.api=async(method,url,body)=>{
+        calls.push([method,url,body]);
+        if(url.endsWith("/plan")) return {...plan};
+        if(url.endsWith("/launch")) return {run_id:"first"};
+        return {runs:[]};
+      };
+      global.window.confirm=()=>true;
+      await b.launchCloud();
+      await b.reviewCloud();
+      await b.launchCloud();
+      b.cloud.confirmed=true;
+      b.cloud.plan.image_required=true;
+      await b.launchCloud();
+      b.cloud.plan.image_required=false;
+      global.window.confirm=()=>false;
+      await b.launchCloud();
+      const before=calls.length;
+      global.window.confirm=()=>true;
+      await b.launchCloud();
+      await b.launchCloud();
+      console.log(JSON.stringify([before,calls,b.cloud.plan,b.cloud.confirmed]));
+    })()
+    """)
+    before, calls, plan, consent = json.loads(out)
+    assert before == 1
+    assert calls == [
+        ["POST", "/api/compute/plan", {"name": "group", "directory": "/approved", "workers": 2}],
+        [
+            "POST",
+            "/api/compute/launch",
+            {"name": "group", "directory": "/approved", "workers": 2, "approve": "reviewed"},
+        ],
+        ["GET", "/api/compute/runs", None],
+    ]
+    assert plan is None and not consent
+
+
+def test_cloud_settings_changes_and_teardown_are_scoped():
+    """A late estimate cannot replace new settings. Cleanup targets a single confirmed run."""
+    out = _run_component_in_node("""
+    (async()=>{
+      const b=builder();
+      const batch={run_id:"sample",count:2,workers:[{state:"cleanup_required"}]};
+      const calls=[];
+      b.api=async(method,url,body)=>{
+        if(url.endsWith("/plan")){b.cloud.workers="4";return {approval:"old"};}
+        if(url.endsWith("/down")) calls.push(body);
+        return {runs:[]};
+      };
+      await b.reviewCloud();
+      global.window.confirm=()=>false;
+      await b.stopCloud(batch);
+      global.window.confirm=()=>true;
+      await b.stopCloud(batch);
+      console.log(JSON.stringify([b.cloud.plan,calls,b.resultName(batch,3,"input"),b.cloudProgress(batch)]));
+    })()
+    """)
+    plan, calls, result, progress = json.loads(out)
+    assert plan is None and calls == [{"run_id": "sample", "confirm": True}]
+    assert result == "001/000003 · input"
+    assert "Check SkyPilot" in progress

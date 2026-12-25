@@ -3,7 +3,10 @@
 **First implementation on the compute-access branch.** The [workflow library](../docs/tutorials/library.md)
 and [compute guide](../docs/running/compute.md) document what is available now. The
 library, private JSON profiles, local and single-job Slurm selection, SSH and VM
-bookmarks, IBM account setup and read-only device checks are implemented. Slurm arrays
+bookmarks, IBM account setup and read-only device checks are implemented.
+[Cloud workers](../docs/running/cloud.md) add independent, on-demand SkyPilot
+batches with approval, local results and automatic teardown. The roadmap's managed
+queues and shared allocation service remain future work. Slurm arrays
 with a profile await the shared-budget fix. This branch has no QPU submission path.
 
 **Roadmap below.** The examples under “Proposed interface” describe future commands

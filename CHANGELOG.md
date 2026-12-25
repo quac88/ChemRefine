@@ -31,6 +31,9 @@ for those and the full map.
 
 ### Added
 
+- A Cloud tab and `chemrefine cloud` commands for SkyPilot worker profiles,
+  offline batch estimates, explicit launch approval, result collection and teardown.
+
 - A searchable workflow library shared by the GUI, documentation, Python and
   `chemrefine workflows`. Copies include the starting structures and templates.
 - Private local and Slurm profiles for the GUI and `--compute`, SSH and cloud VM

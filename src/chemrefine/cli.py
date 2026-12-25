@@ -57,6 +57,7 @@ import typer
 from typer.main import get_group
 
 from chemrefine import __version__, cli_legacy
+from chemrefine.cloud_commands import app as cloud_app
 from chemrefine.compute_commands import app as compute_app
 from chemrefine.compute_commands import workflows_app
 from chemrefine.errors import ChemRefineError, refusal_text
@@ -634,6 +635,7 @@ backends_app = typer.Typer(
 )
 app.add_typer(backends_app, name="backends")
 app.add_typer(compute_app, name="compute")
+app.add_typer(cloud_app, name="cloud")
 app.add_typer(workflows_app, name="workflows")
 
 

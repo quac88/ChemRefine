@@ -81,8 +81,62 @@ class Service(_IBMSelectors):
     kind: Literal["ibm"]
 
 
-_Profile = Annotated[Target | Service, Field(discriminator="kind")]
-_PROFILE: TypeAdapter[Target | Service] = TypeAdapter(_Profile)
+# Accept identifiers only, with no URL, embedded credentials, path traversal or shell syntax.
+# The cloud still verifies that the image exists in the selected region.
+_IMAGE_PART = r"[A-Za-z0-9][A-Za-z0-9_.-]*"
+_CONTAINER = rf"{_IMAGE_PART}(?:/{_IMAGE_PART})*(?::{_IMAGE_PART})?"
+_IMAGES = {
+    "aws": r"ami-[a-zA-Z0-9-]+",
+    "gcp": rf"projects/{_IMAGE_PART}/global/(?:images|machineImages)/{_IMAGE_PART}",
+    "azure": (
+        rf"{_IMAGE_PART}(?::{_IMAGE_PART}){{3}}|"
+        rf"/CommunityGalleries/{_IMAGE_PART}/Images/{_IMAGE_PART}|"
+        rf"/subscriptions/{_IMAGE_PART}/resourceGroups/{_IMAGE_PART}/providers/"
+        rf"Microsoft\.Compute/galleries/{_IMAGE_PART}/images/{_IMAGE_PART}/versions/{_IMAGE_PART}"
+    ),
+    "do": _IMAGE_PART,
+    "runpod": _CONTAINER,
+    "oci": rf"ocid1\.image\.{_IMAGE_PART}(?::{_IMAGE_PART})?",
+}
+
+
+class CloudProfile(_Record):
+    """A bounded on-demand request for one provider and region, with no credentials."""
+
+    name: str = Field(pattern=rf"^{_NAME}$")
+    kind: Literal["elastic"]
+    provider: Literal["aws", "gcp", "azure", "do", "runpod", "oci"]
+    region: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9-]{0,62}$")
+    cpus: int = Field(ge=1, le=1024)
+    memory_gb: int = Field(ge=1, le=16384)
+    accelerator: str | None = Field(None, pattern=rf"^{_NAME}$")
+    gpus: int = Field(0, ge=0, le=16)
+    max_workers: int = Field(ge=1, le=256)
+    max_minutes: int = Field(ge=1, le=1440)
+    hourly_usd: float = Field(ge=0.000001, le=100_000, allow_inf_nan=False)
+    budget_usd: float = Field(ge=0.000001, le=10_000_000, allow_inf_nan=False)
+    image_id: str | None = Field(None, min_length=1, max_length=512)
+
+    @model_validator(mode="after")
+    def _validate_resources(self) -> Self:
+        """Keep GPU selections consistent and accept only provider-specific image references."""
+        if (self.accelerator is None) != (self.gpus == 0):
+            raise ValueError("Specify a GPU model and a positive GPU count together.")
+        if self.provider == "runpod" and self.gpus == 0:
+            raise ValueError("Select a GPU for a RunPod profile.")
+        if self.image_id is not None:
+            image = self.image_id
+            if self.provider != "oci" and image.startswith("docker:"):
+                pattern, image = _CONTAINER, image.removeprefix("docker:")
+            else:
+                pattern = _IMAGES[self.provider]
+            if not re.fullmatch(pattern, image):
+                raise ValueError("Invalid image identifier for this provider.")
+        return self
+
+
+_Profile = Annotated[Target | Service | CloudProfile, Field(discriminator="kind")]
+_PROFILE: TypeAdapter[_Profile] = TypeAdapter(_Profile)
 
 
 class _Store(_Record):
@@ -125,7 +179,7 @@ def _check_directory(path: Path) -> None:
         raise ConfigError("Use a user-owned ChemRefine config directory writable only by you.")
 
 
-def _read(path: Path) -> dict[str, Target | Service]:
+def _read(path: Path) -> dict[str, _Profile]:
     """Read a complete snapshot. Only a missing file permits starting from scratch."""
     try:
         _check_directory(path.parent)
@@ -183,16 +237,32 @@ def get_service(name: str) -> Service:
     return entry
 
 
-def _inventory(profiles: dict[str, Target | Service]) -> dict[str, Any]:
+def get_cloud(name: str) -> CloudProfile:
+    """Read a saved elastic request without contacting SkyPilot or a cloud provider."""
+    _check_name(name)
+    entry = _read(_path()).get(name)
+    if not isinstance(entry, CloudProfile):
+        raise ConfigError("Unknown cloud profile. Choose a saved elastic compute profile.")
+    return entry
+
+
+def _inventory(profiles: dict[str, _Profile]) -> dict[str, Any]:
     """Describe the exact snapshot read or written, keeping local detection separate."""
     here = _here()
     targets = [here.model_dump()]
     services: list[dict[str, Any]] = []
+    clouds: list[dict[str, Any]] = []
     for entry in profiles.values():
-        (targets if isinstance(entry, Target) else services).append(entry.model_dump())
+        if isinstance(entry, Target):
+            targets.append(entry.model_dump())
+        elif isinstance(entry, Service):
+            services.append(entry.model_dump())
+        else:
+            clouds.append(entry.model_dump())
     return {
         "targets": targets,
         "services": services,
+        "clouds": clouds,
         "machine": {
             "hostname": socket.gethostname(),
             "cpus": here.max_cores,
@@ -206,7 +276,7 @@ def inventory() -> dict[str, Any]:
     return _inventory(_read(_path()))
 
 
-def _update(name: str, entry: Target | Service | None) -> dict[str, Any]:
+def _update(name: str, entry: _Profile | None) -> dict[str, Any]:
     """Serialize edits across processes on a stable lock file, then replace atomically."""
     if name == _RESERVED:
         raise ConfigError("The built-in target cannot be changed.")

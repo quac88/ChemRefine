@@ -159,6 +159,7 @@ nav:
   - Running a workflow:
       - Command line: running/cli.md
       - Compute profiles: running/compute.md
+      - Cloud workers: running/cloud.md
       - Local & cluster (SLURM): running/clusters.md
       - Caching & resume: running/caching.md
       - When a run fails: running/when-a-run-fails.md

@@ -2,7 +2,8 @@
 
 Open **Compute** in the [local GUI](../workflow/builder.md) to save a machine or
 link an IBM account. A compute target selects where ChemRefine runs. A service
-profile refers to a provider account. They are separate choices.
+profile refers to a provider account. To provision temporary workers, see
+[Cloud workers](cloud.md).
 
 ## Select a target
 
@@ -16,7 +17,7 @@ the YAML unchanged.
 | --- | --- |
 | `here` or a saved local target | Run on the host where ChemRefine is running, even if `sbatch` is installed. Check the hostname when the browser connects over SSH. |
 | Slurm | Submit from this host using its `sbatch` command and the workflow's [cluster headers](clusters.md). Missing `sbatch` stops the launch. |
-| SSH workstation or cloud VM | Save an SSH alias as a bookmark. File transfer, VM creation and remote dispatch are unavailable. Run ChemRefine [on the destination host](../workflow/builder.md#from-a-cluster) to use it. |
+| SSH workstation or cloud VM | Save an SSH alias as a bookmark. This bookmark cannot transfer files, create a VM or launch jobs remotely. Run ChemRefine [on the destination host](../workflow/builder.md#from-a-cluster) to use it. |
 
 These commands list targets and preview a local run without launching jobs.
 

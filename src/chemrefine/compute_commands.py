@@ -17,7 +17,7 @@ workflows_app = typer.Typer(no_args_is_help=True, help="Find and copy bundled wo
 
 
 @contextmanager
-def _report() -> Iterator[None]:
+def report() -> Iterator[None]:
     """Render public error messages with the same exit codes as run commands."""
     try:
         yield
@@ -31,7 +31,7 @@ def list_compute() -> None:
     """List targets and service references on this host without contacting providers."""
     from chemrefine.compute import inventory
 
-    with _report():
+    with report():
         typer.echo(json.dumps(inventory(), indent=2))
 
 
@@ -43,7 +43,7 @@ def setup_ibm_account(
     """Save an API key interactively on a trusted personal machine using the IBM SDK."""
     from chemrefine.compute_ibm import setup_ibm
 
-    with _report():
+    with report():
         setup_ibm(account, instance)
         typer.echo("Account saved. Link its name and instance in Compute in the local GUI.")
 
@@ -54,7 +54,7 @@ def test_service(name: str) -> None:
     from chemrefine.compute import get_service
     from chemrefine.compute_ibm import check_ibm
 
-    with _report():
+    with report():
         service = get_service(name)
         typer.echo(json.dumps(check_ibm(service.account, service.instance), indent=2))
 
@@ -66,7 +66,7 @@ def list_workflows(
     """Search bundled workflows by method, molecule, engine or citation."""
     from chemrefine.workflows import search
 
-    with _report():
+    with report():
         results = search(query)
     if as_json:
         typer.echo(json.dumps(results, indent=2, ensure_ascii=False))
@@ -80,5 +80,5 @@ def copy_workflow(identifier: str, destination: Path) -> None:
     """Copy a complete workflow into a new directory without running it."""
     from chemrefine.workflows import copy_workflow as materialize
 
-    with _report():
+    with report():
         typer.echo(materialize(identifier, destination))

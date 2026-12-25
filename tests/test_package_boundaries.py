@@ -214,6 +214,7 @@ def _underscored_engine_imports(tree: ast.AST) -> list[str]:
 
 #: Core files that may name an engine, each with the reason it must.
 _CORE_MAY_NAME: dict[str, str] = {
+    "cloud_worker.py": "pins the bundled software extra installed on default cloud workers",
     "config_legacy.py": "translates v1.3.1's spellings into the engines that replace them, "
     "which is naming them",
     "data/workflows.toml": "catalog titles and descriptions identify the engines taught by "

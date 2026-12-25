@@ -67,6 +67,13 @@ method or engine and copy their inputs into a new directory. In [Compute](docs/r
 select local or Slurm limits, save remote addresses or link a named IBM Quantum account
 for read-only device discovery. API keys stay out of the workflow.
 
+[Cloud](docs/running/cloud.md) uses SkyPilot to distribute independent workflows
+across temporary AWS, Google Cloud, Azure, DigitalOcean, RunPod or Oracle Cloud
+workers. Review inputs and estimated costs offline before approving a launch.
+Use a dedicated SkyPilot account environment per provider. Credentials on its
+server can be copied to workers. Keep the launch host online for result collection
+and verify teardown in your provider account.
+
 ## Run
 
 ChemRefine is driven by a single YAML config. The smallest useful pipeline
