@@ -1,0 +1,13 @@
+{
+  "2.0.0.dev4": {
+    "build": "r2",
+    "main": {
+      "revision": "412ef23381454e3568934d6d79a2c9943011c347",
+      "sha256": "4b15a74bdf566deeff153dd8c4c401f7d6d6004f3593a4b09776c34481247303"
+    },
+    "python": {
+      "revision": "2febc911c3e40ce1227049aac48bdfe2d6606703",
+      "sha256": "f601ba64ac946c501eb7876eaa372987c4eeeed029d36759c50b5da7b99c8d4e"
+    }
+  }
+}

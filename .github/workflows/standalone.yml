@@ -24,7 +24,32 @@ env:
   OPENBLAS_NUM_THREADS: "1"
 
 jobs:
+  worker:
+    name: Reproduce portable worker
+    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/codex/integrated-python'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Check the portable worker against its approved release
+        run: |
+          python -I -m pip install build==1.6.1 hatchling==1.33.0
+          python -I packaging/desktop/portable_worker.py --edition "$EDITION" --output worker-wheels
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: portable-worker
+          path: worker-wheels/*.whl
+          if-no-files-found: error
+          retention-days: 7
+
   package:
+    needs: worker
     if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/codex/integrated-python'
     strategy:
       fail-fast: false
@@ -50,6 +75,10 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: portable-worker
+          path: worker-wheels
       - name: Install host tools for the GTK build and display test
         if: runner.os == 'Linux'
         run: |
@@ -73,17 +102,18 @@ jobs:
       - name: Verify interpreter and dependency hashes, install offline, run self-test
         shell: python
         run: |
-          import os, pathlib, subprocess, sys, tomllib
+          import os, pathlib, runpy, subprocess, sys, tomllib
           args = os.environ
           root = pathlib.Path(args["RUNNER_TEMP"])
           version = tomllib.loads(pathlib.Path("pyproject.toml").read_text("utf-8"))["project"]["version"]
+          build = runpy.run_path("packaging/desktop/portable_worker.py")["release"](args["EDITION"])["build"]
           with open(args["GITHUB_ENV"], "a", encoding="utf-8") as out:
               print(f"VERSION={version}", file=out)
-              print(f"STEM=ChemRefine-{version}-{args['EDITION']}-{args['TARGET']}", file=out)
+              print(f"STEM=ChemRefine-{build}-{args['EDITION']}-{args['TARGET']}", file=out)
           subprocess.run([
               sys.executable, "-I", "packaging/desktop/bundle.py",
               "--target", args["TARGET"], "--edition", args["EDITION"],
-              "--revision", args["GITHUB_SHA"], "--wheels", "wheels",
+              "--revision", args["GITHUB_SHA"], "--wheels", "wheels", "--worker-wheels", "worker-wheels",
               "--payload", str(root / "app"), "--cache", str(root / "inputs"),
           ], check=True)
       - name: Open the private WebKit window and verify the workflow library
@@ -140,6 +170,8 @@ jobs:
           cat > "$RUNNER_TEMP/notes" <<EOF
           Standalone **$EDITION** preview. Python, desktop dependencies and example workflows are included.
           No separate Python installation or Docker is required.
+
+          This desktop refresh gives cold Slurm worker imports 120 seconds and reports the failure stage. Existing verified 2.0.0.dev4 workers are preserved. No worker reinstall is required.
 
           Worker setup now shows live progress, saves sanitized logs, and accepts a 1–180 minute installation limit. The desktop can download and verify Linux x86-64 Core and CPU PySCF wheels for offline installation on Python 3.11 or 3.12. Verify the worker separately before submitting any job.
 

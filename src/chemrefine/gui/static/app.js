@@ -1371,7 +1371,7 @@ function builder() {
       b.busy = true;
       b.message = {
         plan: "Reviewing local files…",
-        check: "Checking the scheduler, partitions and worker…",
+        check: "Checking Slurm and worker imports. A cold start can take up to two minutes…",
         launch: "Transferring and submitting once…",
         recover: "Checking Slurm and verifying any completed results…",
         cancel: "Requesting cancellation…",
