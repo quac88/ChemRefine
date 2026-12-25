@@ -547,3 +547,18 @@ def inspect_template(template_text: str) -> OrcaInputInfo:
         pal=_read_pal(decommented),
         maxcore=int(maxcore.group(1)) if maxcore else None,
     )
+
+
+def role_intent(text: str) -> str:
+    """Keep saddle requests, bands, gradients and frequency-only jobs distinct."""
+    info = inspect_template(text)
+    if info.operation == "opt_sp" and info.is_ts:
+        words = _keywords(_strip_orca_comments(text))
+        if "scants" in words:
+            return "T14"
+        return "T15" if any(_TS_RUN_TOKEN_RE.fullmatch(word) for word in words) else "T13"
+    if is_single_gradient(text):
+        return "T09"
+    if info.operation == "sp" and info.has_freq:
+        return "T20"
+    return info.operation

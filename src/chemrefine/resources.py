@@ -12,7 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 ResourceName = Annotated[str, Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")]
 HostAlias = Annotated[str, Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,252}$")]
-WorkerKind = Literal["local", "slurm", "ssh", "cloud", "elastic"]
+WorkerKind = Literal["local", "slurm", "ssh", "cloud", "elastic", "cluster"]
 
 
 class _Value(BaseModel):
@@ -91,7 +91,7 @@ class ComputeResource(_Value):
     @model_validator(mode="after")
     def _check_shape(self) -> Self:
         """Keep existing hosts and provisioned capacity mutually exclusive."""
-        if self.host and self.kind not in ("ssh", "cloud"):
+        if self.host and self.kind not in ("ssh", "cloud", "cluster"):
             raise ValueError("A host alias requires an SSH workstation or existing VM.")
         if self.accelerator and not self.gpus:
             raise ValueError("A GPU model needs a positive GPU count.")
@@ -109,10 +109,12 @@ class ComputeResource(_Value):
         return self
 
     @property
-    def route(self) -> Literal["run", "remote", "cloud"]:
+    def route(self) -> Literal["run", "remote", "cloud", "cluster"]:
         """How to use this resource. Only the run route permits direct dispatch."""
         if self.kind == "elastic":
             return "cloud"
+        if self.kind == "cluster":
+            return "cluster"
         return "remote" if self.kind in ("ssh", "cloud") else "run"
 
     def limits(self, max_cores: int, max_gpus: int | None) -> tuple[int, int | None]:

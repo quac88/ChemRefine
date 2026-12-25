@@ -92,6 +92,16 @@ class _Workflow(_Fields):
     identifier: _Slug
 
 
+class _SavedWorkflow(_Fields):
+    """Freeze one explicitly reviewed directory without unrelated files or run outputs."""
+
+    kind: Literal["working"]
+    path: str = Field(min_length=1, max_length=4096)
+    key: _Slug
+    version: _Slug
+    title: str = Field(min_length=1, max_length=128)
+
+
 class _Result(_Fields):
     """Copy one validated local result and optionally link a project workflow."""
 
@@ -129,7 +139,9 @@ class _Visibility(_Fields):
 class _Proposal(_Project):
     """A closed set of selectors. Documents and service approvals stay server-side."""
 
-    change: _Create | _Workflow | _Result | _Dataset | _Visibility = Field(discriminator="kind")
+    change: _Create | _Workflow | _SavedWorkflow | _Result | _Dataset | _Visibility = Field(
+        discriminator="kind"
+    )
 
 
 class _Confirmation(_Proposal):
@@ -171,7 +183,10 @@ def search() -> dict[str, Any]:
 def detail() -> dict[str, Any]:
     """Inspect one authorized record."""
     args = _Record.read()
-    return args.client().call("get", project=args.project, revision=args.revision)
+    from chemrefine.role_bridge import metadata
+
+    row = args.client().call("get", project=args.project, revision=args.revision)
+    return {**row, **metadata(row["document"])}
 
 
 @routes.post("/graph")
@@ -218,6 +233,17 @@ def _prepare(args: _Proposal, client: Client) -> tuple[dict[str, Any], str, dict
     if isinstance(change, _Workflow):
         record = bundled_workflow(change.identifier)
         review["files"] = [f.path for f in record.files]
+    elif isinstance(change, _SavedWorkflow):
+        from chemrefine import io
+        from chemrefine.team_records import read_workflow
+
+        path = io.expand_user_path(change.path)
+        if path.name != "input.yaml":
+            raise ConfigError("Choose a saved input.yaml with its portable inputs.")
+        record = read_workflow(
+            path.parent, key=change.key, version=change.version, title=change.title
+        )
+        review["files"] = [file.path for file in record.files]
     elif isinstance(change, _Result):
         local = Catalog(default_root()).get(change.revision)
         record = Result(manifest=local, workflow=change.workflow)

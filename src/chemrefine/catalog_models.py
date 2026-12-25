@@ -185,6 +185,9 @@ class Stage(_Record):
     paths: tuple[PathGroup, ...] = ()
     evaluated: tuple[_Index, ...] | None = None
     passthrough: bool = False
+    roles: tuple[Annotated[str, Field(pattern=r"^T(?:0[1-9]|[1-5][0-9]|6[01])$")], ...] = Field(
+        default=(), exclude_if=lambda items: not items
+    )
 
     @model_validator(mode="after")
     def _check_order(self) -> Self:
@@ -246,6 +249,7 @@ class ResultManifest(_Record):
     steps: tuple[Stage, ...] = Field(min_length=1)
     attempts: tuple[Attempt, ...] = ()
     frames: tuple[SourceFrame, ...] = ()
+    plan_revision: Digest | None = Field(default=None, exclude_if=lambda value: value is None)
 
     @model_validator(mode="after")
     def _check_run(self) -> Self:

@@ -32,6 +32,18 @@ choose **SSH workstation** and test your verified OpenSSH alias. The
 **Plan** shows the sequence of tasks, inputs and results. Use **input.yaml** to inspect
 the configuration directly.
 
+## Scientific roles and Remote Slurm
+
+The builder exposes all 61 scientific roles, their record ports and typed
+connections. Local record actions and worker calculations use distinct
+controls. See the [role guide](../../plans/scientific-data-types/implementation.md).
+
+For Ganymede 2, choose **Compute → Set up Ganymede 2** and enter your existing
+OpenSSH alias. Save the target, check the cluster and prepare a worker.
+Review the allocation and files before submitting. Reconnect using **Show
+recent Slurm jobs**. The [remote guide](../../docs/running/remote.md) covers
+site prerequisites, worker installation and recovery.
+
 ## Upgrade and uninstall
 
 Close the app and finish or safely detach local jobs first. Keep project folders outside the installation directory. Download a newer copy of the same edition. Run the new Windows installer, replace the macOS application, or install the newer DEB. For a per-user Linux upgrade, run `./install.sh` from a fresh extraction. It checks the staged copy before switching versions. Keep the prior installer for rollback. Windows keeps older runtime generations until uninstall.

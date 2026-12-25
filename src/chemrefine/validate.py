@@ -52,7 +52,7 @@ from typing import Any
 import yaml
 from pydantic import ValidationError
 
-from chemrefine import config_legacy, io, slurm
+from chemrefine import config_legacy, io, roles, slurm
 from chemrefine.config import (
     STEP_OPTION_PATHS,
     Config,
@@ -480,10 +480,12 @@ def _inspect_steps(config: Config) -> tuple[list[ValidationIssue], list[Validati
                         loc=("steps", index, "operation"), kind="operation", message=notice
                     )
                 )
-            if plan_ok and isinstance(engine, TemplateChecking):
+            if plan_ok:
                 # The engine's own rules for what the template says, as the t=0 walk asks them.
                 try:
-                    engine.check_template(ctx, read)
+                    roles.check_template(config.role_plan, step, engine, read.text)
+                    if isinstance(engine, TemplateChecking):
+                        engine.check_template(ctx, read)
                 except ConfigError as e:
                     issues.append(
                         ValidationIssue(

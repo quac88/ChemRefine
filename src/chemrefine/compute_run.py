@@ -15,6 +15,8 @@ def _bounded(config: Config, resource: ComputeResource) -> Config:
             f"Compute target {resource.name!r} requires a separate cloud plan and approval. "
             "Use 'chemrefine cloud plan' to review the deployment."
         )
+    if resource.route == "cluster":
+        raise ConfigError("Use Remote Slurm or chemrefine cluster plan for this target.")
     if resource.route != "run":
         raise ConfigError(
             f"Compute target {resource.name!r} needs remote staging and review. "

@@ -34,7 +34,7 @@ class Target(_Record):
     """A machine or scheduler and the run's resource ceilings."""
 
     name: ResourceName
-    kind: Literal["local", "slurm", "ssh", "cloud"]
+    kind: Literal["local", "slurm", "ssh", "cloud", "cluster"]
     max_cores: int = Field(gt=0)
     max_gpus: int | None = Field(default=None, ge=0)
     host: HostAlias | None = None
@@ -49,7 +49,7 @@ class Target(_Record):
     @model_validator(mode="after")
     def _check_host(self) -> Self:
         """Allow only a single SSH alias, and only for a remote machine."""
-        if (self.kind in ("ssh", "cloud")) != (self.host is not None):
+        if (self.kind in ("ssh", "cloud", "cluster")) != (self.host is not None):
             raise ValueError("Only SSH and cloud targets require an SSH alias.")
         return self
 

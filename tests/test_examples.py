@@ -252,6 +252,7 @@ def test_example_docker_guest_ships(yml: Path) -> None:
 
 REQUIRED = {
     "config": {
+        "role_plan",
         "template_dir",
         "scratch_dir",
         "output_dir",

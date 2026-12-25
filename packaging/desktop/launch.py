@@ -100,6 +100,11 @@ def self_test(exe: Path, workspace: Path) -> None:
             hashlib.file_digest(file, "sha256").hexdigest() == info["application"]["sha256"],
             "Missing or changed application wheel",
         )
+    portable = Path(sys.prefix) / "worker-wheel" / f"chemrefine-{info['version']}-py3-none-any.whl"
+    check(
+        hashlib.sha256(portable.read_bytes()).hexdigest() == info["worker_sha256"],
+        "Missing portable worker",
+    )
     check(
         _provision._install_target("pyscf") == [f"chemrefine[pyscf] @ {wheel.resolve().as_uri()}"],
         "Engine source is not relocatable",
@@ -112,6 +117,23 @@ def self_test(exe: Path, workspace: Path) -> None:
         timeout=60,
     )
     check("pyscf" in child.stdout.decode("utf-8"), "Engine metadata missing")
+    # Every installer contains its own role, record and review tables.
+    from chemrefine import role_actions, roles
+
+    directory = roles.catalog()
+    check(
+        len(directory["roles"]) == 61 and len(directory["records"]) == 40,
+        "Missing scientific interfaces",
+    )
+    examples = role_actions.examples()
+    check(len(examples) == 26, "Missing local evidence actions")
+    for code, example in examples.items():
+        proof = role_actions.evaluate(code, example["inputs"], example["settings"])
+        role_actions.validate_evidence(code, json.loads(json.dumps(proof)))
+    check(
+        (Path(chemrefine.__file__).parent / "data/install_worker.py.txt").is_file(),
+        "Missing worker setup program",
+    )
     sample = workflows.copy_workflow("pyscf-water", workspace / "Water study")
     check(load_config(sample).scratch_dir is None, "Desktop water example needs system scratch")
     compute.add({"name": "desk", "kind": "local", "max_cores": 2})

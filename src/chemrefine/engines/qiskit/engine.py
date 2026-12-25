@@ -155,23 +155,35 @@ class QiskitEngine(
             parts.append("REAL HARDWARE (requires --allow-hardware): " + ", ".join(step_targets))
         return ", ".join(parts)
 
-    def operation_profiles(self) -> dict[str, OperationProfile]:
-        """Describe each operation with its own options and compatible methods."""
+    @staticmethod
+    def role_methods() -> dict[str, tuple[str, ...]]:
+        """Read live method names without building any option schemas."""
         from chemrefine.engines.qiskit.registry import ALGORITHMS
 
+        return {
+            "sp": tuple(sorted(ALGORITHMS.names())),
+            **{
+                op: tuple(
+                    sorted(n for n in EXPERIMENTS.names() if EXPERIMENTS.spec(n).operation == op)
+                )
+                for op in REPORT_OPERATIONS
+            },
+        }
+
+    def operation_profiles(self) -> dict[str, OperationProfile]:
+        """Describe each operation with its own options and compatible methods."""
+        registered = self.role_methods()
         profiles = {
             "sp": OperationProfile(
                 True,
                 self.options_cls.model_json_schema(),
                 ("provisionable", "streaming"),
-                tuple(sorted(ALGORITHMS.names())),
+                registered["sp"],
                 default=True,
             )
         }
         for op in REPORT_OPERATIONS:
-            methods = tuple(
-                sorted(n for n in EXPERIMENTS.names() if EXPERIMENTS.spec(n).operation == op)
-            )
+            methods = registered[op]
             profiles[op] = OperationProfile(
                 False,
                 ReportOptions.model_json_schema(),

@@ -42,6 +42,7 @@ from chemrefine import (
     job_log,
     lifecycle,
     nms,
+    roles,
     slurm,
 )
 from chemrefine.config import (
@@ -209,6 +210,7 @@ def preflight_batches(
         check_step_dir(engine, ctx)
         if isinstance(engine, TemplateDriven):
             template = ids.require_template(ctx.template, label=engine.label)
+            roles.check_template(config.role_plan, step_cfg, engine, template.text)
             if isinstance(engine, TemplateChecking):
                 engine.check_template(ctx, template)
             if (

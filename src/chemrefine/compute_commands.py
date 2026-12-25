@@ -29,7 +29,10 @@ def report() -> Iterator[None]:
 @app.command("add")
 def add_target(
     name: str,
-    kind: Annotated[str, typer.Option(help="local, slurm, ssh or cloud (an existing VM).")],
+    kind: Annotated[
+        str,
+        typer.Option(help="local, slurm, ssh, cluster (Slurm via SSH) or cloud (an existing VM)."),
+    ],
     cpus: Annotated[int, typer.Option(min=1)],
     gpus: Annotated[int | None, typer.Option(min=0)] = None,
     host: Annotated[str | None, typer.Option(help="OpenSSH alias for ssh or cloud.")] = None,

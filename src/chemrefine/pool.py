@@ -97,6 +97,10 @@ def _candidate(
             plan["grace_minutes"],
         )
         return _Candidate(offer, profile, plan, binding)
+    if resource.kind == "cluster" or (
+        resource.route == "remote" and remote.scheduler_host(compute.get_target(name).host or "")
+    ):
+        raise ConfigError("Remote Slurm targets require an explicit scheduler review.")
     if resource.kind == "slurm" and not (slurm.sbatch_available() and slurm.scheduler_reachable()):
         raise ConfigError("Slurm requires both sbatch and squeue on PATH.")
     # A pool cannot reserve unknown GPU slots. A named profile can declare them.

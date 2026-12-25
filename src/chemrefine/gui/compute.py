@@ -237,3 +237,18 @@ def ssh_aliases() -> dict[str, list[str]]:
     from chemrefine import remote
 
     return {"aliases": remote.aliases() if current_app.config["CHEMREFINE_DESKTOP"] else []}
+
+
+@routes.post("/install-worker")
+def install_worker() -> dict[str, str]:
+    """Require local desktop origin, an existing profile and explicit approval."""
+    from chemrefine.worker_setup import install
+
+    body = _private_body()
+    if (
+        body.keys() != {"name", "confirm", "extra"}
+        or body["confirm"] is not True
+        or not isinstance(body["extra"], str)
+    ):
+        raise ConfigError("Confirm the worker installation and choose its packages.")
+    return install(body["name"], confirm=True, extra=body["extra"])

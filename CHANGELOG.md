@@ -31,6 +31,14 @@ for those and the full map.
 
 ### Added
 
+- Scientific plans now connect 61 catalog roles through 40 record families.
+  Builder, workflow library, results and project records share the same role
+  vocabulary. Local evidence actions include contact review, mapped endpoint
+  preparation and path ranking. A role is not necessarily a new solver.
+- Remote Slurm over SSH adds a Ganymede 2 preset, allocation and input review,
+  job status, cancellation and verified collection. The desktop can explicitly
+  install a versioned remote worker. SSH checks distinguish proxy, name
+  resolution, host trust, authentication and worker problems.
 - Desktop setup for IBM Quantum with API key entry, instance discovery,
   OS credential storage and a read-only device check. Guided cloud setup
   and an OpenSSH worker check are available before any job is submitted.

@@ -61,6 +61,7 @@ from typer.main import get_group
 
 from chemrefine import __version__, cli_legacy, history_commands
 from chemrefine.cloud_commands import app as cloud_app
+from chemrefine.cluster_commands import app as cluster_app
 from chemrefine.compute_commands import app as compute_app
 from chemrefine.compute_commands import workflows_app
 from chemrefine.errors import ChemRefineError, refusal_text
@@ -672,6 +673,7 @@ app.add_typer(cloud_app, name="cloud")
 app.add_typer(workflows_app, name="workflows")
 app.add_typer(pool_app, name="pool")
 app.add_typer(remote_app, name="remote")
+app.add_typer(cluster_app, name="cluster")
 app.add_typer(tofu_app, name="tofu")
 app.add_typer(share_app, name="share")
 
@@ -770,7 +772,7 @@ class _LazyCommands(TyperGroup):
         """Import the command definitions without making top-level help load the SDK stack."""
         module = import_module(
             f"chemrefine.{self.name}_commands"
-            if self.name in {"catalog", "team"}
+            if self.name in {"catalog", "team", "roles"}
             else f"chemrefine.engines.{self.name}.commands"
         )
         self.commands = get_group(module.app).commands
@@ -794,6 +796,11 @@ def _register_engine_commands() -> None:
 
 
 _register_engine_commands()
+app.add_typer(
+    typer.Typer(cls=_LazyCommands, no_args_is_help=True),
+    name="roles",
+    help="Inspect scientific roles, review typed workflows and evaluate local evidence.",
+)
 app.add_typer(
     typer.Typer(cls=_LazyCommands, no_args_is_help=True),
     name="catalog",

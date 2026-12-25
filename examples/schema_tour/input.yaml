@@ -28,6 +28,21 @@ max_cores: 64
 # Default SLURM header; steps that need a GPU pick cuda.slurm.header automatically.
 slurm_template: cpu.slurm.header
 
+# Scientific roles can share a scheduled job. The selection passes its
+# retained frames to the next calculation without creating another job.
+role_plan:
+  version: 1
+  nodes:
+    - {id: screen, role: T08, step: 1}
+    - {id: population, role: T30, step: 1}
+    - {id: refine, role: T08, step: 2}
+    - {id: select, role: T28, step: 2}
+    - {id: high, role: T08, step: 3}
+    - {id: retain, role: T28, step: 3}
+  links:
+    - {source: population, target: refine, record: D01}
+    - {source: select, target: high, record: D01}
+
 steps:
   # Step 1 — cheap screening relaxation with an MLIP surrogate.
   - step: 1

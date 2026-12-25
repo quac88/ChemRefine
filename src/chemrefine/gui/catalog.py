@@ -124,7 +124,10 @@ def detail() -> dict[str, Any]:
     """Return the catalog copy, independent of the original run directory."""
     revision = _Detail.read().revision
     result = Catalog(default_root()).get(revision)
-    return {"summary": result.summary(), "manifest": result.model_dump(mode="json")}
+    from chemrefine.role_bridge import stage_metadata
+
+    manifest = result.model_dump(mode="json")
+    return {"summary": result.summary(), "manifest": manifest, **stage_metadata(manifest)}
 
 
 @routes.post("/verify")

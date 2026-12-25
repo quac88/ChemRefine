@@ -31,7 +31,28 @@ Host lab-box
 
 ## Prepare both machines
 
-Install the same ChemRefine release on both hosts. The destination needs
+Install the same ChemRefine release on both hosts. In **Execution targets**
+expand **Set up worker**. Select the optional engine dependencies for this
+installation, or choose **Core only** if the site already supplies the
+programs. Confirm **Install private worker** only on a host where you are
+allowed to install software. The desktop transfers its verified Python
+wheel and the host installs binary dependencies in its own environment.
+The environment is under `~/.local/share/chemrefine/workers/VERSION`.
+This operation needs network access to Python packages and space in the
+home directory. It does not change shell startup files or a system Python.
+Existing environments are left in place. A different set of dependencies
+may need a separately prepared environment.
+
+**Test connection** verifies a noninteractive login. On macOS, GUI SSH
+connections search both common Homebrew directories so that a
+`ProxyCommand` can find `cloudflared` even when started from Finder.
+If a terminal login works but the app still fails, check that the same
+alias, user, identity file and proxy are in your OpenSSH configuration.
+Complete any required Cloudflare Access sign-in and unlock the SSH key
+in the agent. Verify unknown or changed fingerprints independently.
+A profile name labels the connection. The alias determines the login.
+
+Without the private worker, the destination needs
 `python3 -I -m chemrefine` available in its noninteractive SSH environment,
 along with the selected engines, licenses, and any required device drivers.
 Use a system environment or a virtual environment on the SSH command path.
@@ -144,3 +165,64 @@ run = remote.launch("desk", "./study", input("Approval code: "))
 report = remote.wait(run["run_id"], timeout=600)
 print(report["state"], report["results"])
 ```
+
+## Remote Slurm over SSH
+
+Use a **remote Slurm** profile for a scheduler-managed login host. The desktop
+sends a verified input snapshot over OpenSSH. The login process submits a
+single-node batch allocation to Slurm. Only the allocated process runs the
+workflows. The ordinary SSH workstation route would run work directly on its host.
+
+For [Ganymede 2 at UT Dallas](https://hpc.utdallas.edu/systems-resources/ganymede2/),
+connect to the campus VPN when required and configure a trusted OpenSSH alias
+such as `g2` for your NetID. Verify the fingerprint with the site and confirm
+noninteractive key-based login. The [G2 user guide](https://utdallas-hpc-ganymede2-ug.readthedocs-hosted.com/en/latest/)
+covers access, Slurm and shared storage.
+
+1. Choose **Compute → Set up Ganymede 2** or **Remote Slurm via SSH**.
+   Check the alias and CPU/GPU limits, save the profile, then choose
+   **Check cluster & partitions**. The check needs `python3`, `sinfo`,
+   `sbatch`, `squeue` and `scancel` in the noninteractive login environment.
+   It lists visible partitions. Visibility does not guarantee permission to submit.
+2. Install a matching worker through the app, or supply a trusted absolute or
+   home-relative Python path to a site-approved shared environment containing
+   the same ChemRefine version and required engines. The default is
+   `~/.local/share/chemrefine/workers/VERSION/bin/python`. Check the connection
+   again. The login and compute nodes must share the worker environment and
+   run storage. No environments are installed as part of review or submission.
+3. Choose a clean workflow folder and a partition. Set the charge account
+   only if required. A small CPU example uses `cpu-preempt`, four CPUs,
+   zero GPUs, 8 GB and 15 minutes. Use `gpu-preempt` with a positive GPU count
+   for GPU work, or use your group's own authorized partition. Preemptible
+   jobs may stop early. This route requests `--no-requeue` to avoid automatic
+   reruns of workflows that might have external effects.
+4. Review the exact input files and allocation. Approve only trusted templates.
+   One Slurm job covers the entire batch. Each numbered workflow uses local
+   dispatch **inside** that allocation, with narrowed limits, and workflows run
+   sequentially. Use `dispatch: auto` or `local` in the source. For a separate
+   Slurm job per calculation, use [native cluster dispatch](clusters.md) instead.
+5. Keep the ChemRefine run ID and Slurm job number. After reconnecting, poll
+   the same run to collect the verified result tree. Cancellation checks the
+   original profile, unique job name, ownership and live scheduler ID.
+   `cancelling` is a request, not a confirmed stop. If `sacct` is unavailable
+   or the job disappears without a receipt, inspect the scheduler history before
+   considering any new submission. The usual worker directory is
+   `~/.local/state/chemrefine/remote/cluster-worker/RUN_ID`, including
+   `scheduler-JOB_ID.log`. An absolute `XDG_STATE_HOME` replaces `~/.local/state`.
+
+The equivalent CLI uses a separate approval and never requires pasting credentials.
+
+```bash
+chemrefine compute add lab-g2 --kind cluster --host g2 --cpus 4 --gpus 0
+chemrefine cluster check --profile lab-g2
+chemrefine cluster plan ./water --profile lab-g2 --partition cpu-preempt
+chemrefine cluster launch ./water --profile lab-g2 --partition cpu-preempt --approve APPROVAL
+chemrefine cluster status
+chemrefine cluster recover RUN_ID
+```
+
+Use the same `--cpus`, `--gpus`, `--memory-gb`, `--minutes`, `--account` and
+`--python` options on plan and launch if overriding defaults. To request a
+stop, use `chemrefine cluster cancel RUN_ID --confirm`. Reconnecting or cancelling
+never submits another job. If interrupted before a verified completion snapshot,
+the remote work directory remains available for manual inspection.

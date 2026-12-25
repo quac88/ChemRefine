@@ -53,8 +53,10 @@ from chemrefine import agent_tools, introspect, io, platforms, workflows
 from chemrefine.errors import ChemRefineError, ConfigError
 from chemrefine.gui import STATIC_DIR
 from chemrefine.gui.catalog import routes as catalog_routes
+from chemrefine.gui.cluster import routes as cluster_routes
 from chemrefine.gui.compute import routes as compute_routes
 from chemrefine.gui.fleet import routes as fleet_routes
+from chemrefine.gui.roles import routes as role_routes
 from chemrefine.gui.team import routes as team_routes
 from chemrefine.io import expand_user_path
 
@@ -425,6 +427,8 @@ def create_app(
     app.extensions["team_review_key"] = secrets.token_bytes(32)
     app.register_blueprint(team_routes)
     app.register_blueprint(catalog_routes)
+    app.register_blueprint(cluster_routes)
+    app.register_blueprint(role_routes)
     app.register_blueprint(compute_routes)
     app.register_blueprint(fleet_routes)
 
@@ -976,9 +980,12 @@ def create_app(
     @app.get("/api/workflows")
     def library() -> Any:
         """Preview installed examples without opening a user's workflow."""
+        from chemrefine.role_bridge import role_ids
+
         rows = workflows.search()
         for row in rows:
             row["xyz"] = workflows.preview_xyz(row)
+            row["roles"] = role_ids(yaml.safe_load(workflows.files(row["id"])["input.yaml"]))
             row["suggested_folder"] = workflows.suggested_folder(row["id"])
         return jsonify({"workflows": rows})
 

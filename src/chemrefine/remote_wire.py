@@ -75,12 +75,15 @@ def read(stream: BinaryIO, model: type[T]) -> T:
     return model.model_validate(compute.decode_object(stream.readline(4096)))
 
 
-def home(side: Literal["client", "worker"]) -> Path:
+Side = Literal["client", "worker", "cluster-client", "cluster-worker"]
+
+
+def home(side: Side) -> Path:
     """Resolve the configured state root without creating it."""
     return paths.state_home() / "remote" / side
 
 
-def directory(side: Literal["client", "worker"], run_id: str = "", *, create: bool = False) -> Path:
+def directory(side: Side, run_id: str = "", *, create: bool = False) -> Path:
     """Locate or exclusively claim a run under the user's private state directory."""
     if run_id and not re.fullmatch(r"[0-9a-f]{20}", run_id):
         raise ConfigError("Invalid SSH run ID.")

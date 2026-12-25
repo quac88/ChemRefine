@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import socket
 import subprocess
 import sys
 from pathlib import Path
@@ -108,6 +109,8 @@ def _poll(root: Path) -> wire.Receipt:
 def serve() -> None:
     """Handle one versioned request over standard streams without accepting shell code."""
     runtime.require_execution()
+    if socket.gethostname().lower().split(".")[0].startswith(("g2-l-", "ganymede2")):
+        raise ConfigError("Use Remote Slurm on Ganymede login hosts.")
     os.umask(0o077)
     incoming, outgoing = sys.stdin.buffer, sys.stdout.buffer
     request = wire.read(incoming, wire.Request)

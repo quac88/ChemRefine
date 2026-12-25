@@ -387,6 +387,9 @@ def capture(config: Config, producer: str, label: str) -> ResultManifest:
         )
         config = plan_inputs(config)
         parents = PipelineState() if verified else _seeds(config)
+        from chemrefine.catalog_models import digest
+        from chemrefine.role_bridge import bound_roles
+
         stages = []
         for step, summary, inputs in zip(config.steps, run["steps"], manifests, strict=True):
             directory = config.step_dir(step)
@@ -406,6 +409,7 @@ def capture(config: Config, producer: str, label: str) -> ResultManifest:
             stages.append(
                 Stage(
                     number=step.step,
+                    roles=bound_roles(config.role_plan, step.step),
                     engine=step.engine,
                     operation=stored.operation,
                     name=step.name,
@@ -419,6 +423,7 @@ def capture(config: Config, producer: str, label: str) -> ResultManifest:
         _require(_snapshot(config, attempts)[0] == before and _latest(config) == run)
         problem = "Invalid catalog metadata or nonportable result identifiers."
         return ResultManifest(
+            plan_revision=digest(config.role_plan) if config.role_plan else None,
             producer=producer,
             label=label,
             run_id=run["run_id"],
