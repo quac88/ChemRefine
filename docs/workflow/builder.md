@@ -5,7 +5,7 @@
 edit steps and inspect the YAML and structures, then choose where to run in
 [Compute](../running/compute.md).
 
-In **Builder**, the left column switches between step forms and **Agent** chat.
+In **Builder**, the left column switches between scientific roles and **Agent** chat.
 The right column starts on **Plan**. Use **input.yaml** for exact settings or **Structure**
 for geometry, with the Run panel and validation report below.
 
@@ -111,25 +111,48 @@ of the open page cannot authorize a new session.
 
 ## Build a workflow by task
 
-Choose **Builder** and enter the starting structure file, or open an example
-from the library. Pick a scientific task such as **Single-point energy** or
-**Potential energy scan**. The card shows the inputs you need and the intended
-result. Choose **Software** next. Each new task starts without a software
-selection, even if the last task used the same program.
+Start in **Builder** or choose **Explore 61 roles** in the workflow library.
+Search by a scientific question, a role ID such as `T05`, or a record ID such
+as `D04`. Filter by kind to focus on calculations, preparation, analysis or
+options. **Details** shows which records a role needs and produces, the shape
+and units of each field, conditions for reuse and relevant review examples.
 
-The list comes from the installed engine registry. It describes what each
-implementation understands. Check separately that the chosen worker has the
-software, license and resources for the run. For a script or training template,
-the task name is a label. The contents of the template determine the calculation.
-Choose **Use template or default** for a custom script or when the implementation
-should infer the operation. The editor leaves omitted operations out of the YAML.
+### Connect a calculation and a selection
 
-The **Plan** tab shows the order of the tasks and the settings for selecting
-structures at each step. Click a task in the plan to jump to its card. Use
-the arrows to reorder steps. Changing the task clears an incompatible software
-selection and keeps existing options and template overrides for review. **Reset
-settings…** asks for confirmation and clears the overrides, options and mode
-sampling on that step. It leaves template files on disk untouched.
+1. Choose **Single-point energy** (`T05`). Enter a starting structure file and
+   choose an **Implementation**. The available choices come from this
+   installation’s software registry. Choose **Edit execution settings** to
+   configure the method or template.
+2. Choose **Add role**, then **Rank and retain low-energy structures** (`T28`).
+   Under **Use with calculation**, choose step 1 and set the number to retain.
+   This selection belongs to the same step as the energy calculation.
+3. Choose **Add role**, then **Optimize a geometry** (`T08`) and select the
+   implementation. Under **Input connections**, choose the appropriate earlier
+   output. Only earlier roles that can emit the requested record type are
+   listed. Inspect the requirements beside the link. A matching type alone
+   does not establish that the records can be used together.
+4. Read the **Plan** panel. Select a role to inspect it, move it up or down,
+   or disconnect a source. **Check plan** tests the bindings and handoffs.
+   **Apply to steps** updates the execution settings shown in **input.yaml**.
+   Check physical inputs, templates, licenses and software on the chosen worker
+   separately. Validate and save before running.
+
+### Drafts and evidence
+
+You can save a draft with unassigned roles or missing records. **Review**
+means a local check needs evidence. **Blocked** identifies a problem with the
+role, implementation, settings or transfer. Select the affected role for the
+reason. Where available, choose **Evaluate records** to inspect a local decision.
+Check that its inputs belong to your study. Updating a connection or replacing
+upstream evidence invalidates dependent evidence.
+
+The plan is stored in `role_plan` alongside the usual `steps`. The builder can
+infer roles from an older workflow without writing them to your file. Explicit
+edits convert this view to a saved plan. **Undo role edit** restores the previous
+state while no later edits would be lost. Unrecognized steps remain available
+for review. **Execution settings** retains advanced controls and overrides.
+Review existing templates whenever you reassign an implementation. The
+online playground retains the basic operation editor for offline YAML drafts.
 
 ## What the builder knows
 
@@ -339,3 +362,24 @@ overwritten: a notice offers the agent's version and you choose.
 For a first workflow, choose a task and software, then review the plan. Select
 **Validate**, **Save…** and **Scaffold templates**. Edit the templates and check
 the settings before choosing **Run**.
+
+## Record evaluation and saved plans
+
+For a local task, open **Evaluate records**. **Try example data** loads
+synthetic records for inspection only. Return to your own records before
+attaching a result. You can import a JSON input mapping or paste records and
+settings. T50 and T51 also accept one isolated, plain XYZ frame in angstrom
+with up to 96 nuclei. Each row gets a local ID. Preserve your original
+IDs and isotopes with an explicit D01 record when identity matters.
+
+Select **Evaluate locally** and inspect the output records. This does not
+launch a solver. **Attach result to plan** records the inputs, settings,
+output and revision together. Edits to linked upstream evidence require a
+new review. Proposals from interatomic distances are contact hypotheses.
+They do not certify a bond order, reaction mechanism or saddle point.
+
+Save the workflow as `input.yaml` in its own portable input folder.
+Use **Projects → Register saved plan** to review and freeze a version with
+the declared input files and templates. Run outputs are archived separately
+in Results. Local evidence may itself contain sensitive structures or
+settings. Check those records before sharing a workflow or sending its folder.

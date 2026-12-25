@@ -66,7 +66,7 @@ jobs:
             python -I -m pip install wheel==0.48.0 maturin==1.17.0
             python -I rust/packaging/build_candidate.py packages
             mkdir wheels
-            cp packages/candidate/*.whl wheels/
+            cp packages/candidate/*.whl packages/pure/*.whl wheels/
           else
             python -I -m build --no-isolation --wheel --outdir wheels
           fi
@@ -141,7 +141,7 @@ jobs:
           Standalone **$EDITION** preview. Python, desktop dependencies and example workflows are included.
           No separate Python installation or Docker is required.
 
-          This release adds IBM Quantum connection setup, SSH worker verification, guided cloud access and task-first workflow design. Choose Compute → IBM Quantum → Find instances to get started.
+          This release adds the 61-role scientific planner, remote Slurm over SSH, Ganymede 2 settings and private worker setup. Review each proposed transfer before submitting a job.
 
           * **Windows x64** — download the EXE. Run it and open ChemRefine from the Start menu.
           * **macOS 14+** — use the arm64 DMG on Apple silicon, x86_64 on Intel. Drag the app to Applications.

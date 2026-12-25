@@ -3104,7 +3104,8 @@ def test_each_blob_wears_the_label_the_mode_it_selects_would_draw():
     what that mode actually draws.
     """
     html = INDEX.read_text(encoding="utf-8")
-    row = html[html.index('class="blobs"') : html.index("</fieldset>")]
+    start = html.index('class="blobs"')
+    row = html[start : html.index("</fieldset>", start)]
     blobs = re.findall(r"<button\b(.*?)>(.*?)</button>", row, re.DOTALL)
     assert len(blobs) == 5, f"expected five blobs, parsed {len(blobs)}"
 

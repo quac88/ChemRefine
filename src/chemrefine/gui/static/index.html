@@ -95,8 +95,12 @@
       <div><h2>Workflow library</h2>
         <p>Explore the chemistry, then open a working copy with its inputs and templates.</p>
       </div>
-      <button type="button" class="secondary" @click="showPage('builder')"
-              x-text="savedPath ? 'Return to builder' : 'Open builder'"></button>
+      <div class="role-toolbar">
+        <button type="button" class="secondary" @click="showPage('builder')"
+                x-text="savedPath ? 'Return to builder' : 'Open builder'"></button>
+        <button type="button" class="add-role" x-show="rolesEnabled()" @click="openRolesFromLibrary()"
+                x-text="'Explore ' + (schema.roles?.roles?.length || 0) + ' roles'"></button>
+      </div>
     </div>
     <div class="library-layout">
       <div>
@@ -104,12 +108,18 @@
           <label class="search-box">
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
             <input type="search" x-model="library.query" aria-label="Search workflows"
-                   placeholder="Method, molecule, author or DOI">
+                   placeholder="Role, molecule, method, author or DOI">
           </label>
           <select x-model="library.category" aria-label="Filter by scientific goal">
             <option value="">All goals</option>
             <template x-for="category in libraryCategories()" :key="category">
               <option :value="category" :selected="library.category === category" x-text="category"></option>
+            </template>
+          </select>
+          <select x-model="library.role" aria-label="Filter by scientific role" x-show="rolesEnabled()">
+            <option value="">All roles</option>
+            <template x-for="item in libraryRoles()" :key="item.id">
+              <option :value="item.id" :selected="library.role === item.id" x-text="item.id + ' · ' + item.name"></option>
             </template>
           </select>
           <select x-model="library.engine" aria-label="Filter by engine">
@@ -156,6 +166,11 @@
           <span class="eyebrow" x-text="chosenWorkflow()?.category"></span>
           <h2 x-text="chosenWorkflow()?.title"></h2>
           <p x-text="chosenWorkflow()?.description"></p>
+          <div class="role-tags" x-show="chosenWorkflow()?.roles?.length">
+                <template x-for="(code,ordinal) in chosenWorkflow()?.roles || []" :key="ordinal">
+                  <button type="button" @click="inspectRole(code)" :title="roleName(code)" x-text="code + ' · ' + roleName(code)"></button>
+                </template>
+              </div>
           <dl class="facts">
             <dt>Input</dt><dd x-text="chosenWorkflow()?.input"></dd>
             <dt>Tasks</dt><dd x-text="librarySequence(chosenWorkflow())"></dd>
@@ -245,11 +260,27 @@
               <div class="item-main">
                 <b x-text="targetName(machine)"></b>
                 <span x-text="targetSummary(machine)"></span>
-                <span x-show="machine.host">SSH transfer · review in SSH runs below</span>
+                <span x-show="machine.host" x-text="machine.kind === 'cluster' ? 'Slurm allocation via SSH' : schedulerHost(machine.host) ? 'Use a Remote Slurm profile for this host.' : 'SSH transfer · review in SSH runs below'"></span>
+                <details class="file-details" x-show="desktopMode && machine.host">
+                  <summary>Set up worker</summary>
+                  <p class="help">Install the matching version on this host in a private environment. Needs network access, disk space and Python with venv or the cluster’s miniconda module. Existing installations are preserved.</p>
+                  <label>Optional engine dependencies
+                    <select x-model="setupWorker.extra" :disabled="setupWorker.busy">
+                      <option value="core">Core only</option>
+                      <template x-for="extra in workerExtras()" :key="extra">
+                        <option :value="extra" :selected="setupWorker.extra === extra" x-text="extra"></option>
+                      </template>
+                    </select>
+                  </label>
+                  <button type="button" class="secondary" @click="installWorker(machine)" :disabled="!supports('remote') || setupWorker.busy">Install private worker</button>
+                  <span role="status" x-show="setupWorker.name === machine.name" x-text="setupWorker.message"></span>
+                </details>
                 <span x-show="machine.host && sshSetup.checked === machine.name" role="status" x-text="sshSetup.message"></span>
                 <span x-show="machine.kind === 'slurm' && !compute.machine.slurm">sbatch missing on this host</span>
               </div>
-              <button type="button" class="secondary" x-show="machine.host" :disabled="!supports('remote') || sshSetup.busy"
+              <button type="button" class="secondary" x-show="machine.kind === 'cluster'" :disabled="batch.busy"
+                      @click="chooseCluster(machine)">Use Slurm</button>
+              <button type="button" class="secondary" x-show="machine.host && machine.kind !== 'cluster'" :disabled="!supports('remote') || sshSetup.busy"
                       @click="testSSH(machine)">Test connection</button>
               <button type="button" class="secondary" x-show="!machine.host" :disabled="!canSelect(machine)"
                       :aria-pressed="compute.selected === machine.name" @click="selectCompute(machine)"
@@ -259,6 +290,79 @@
           </template>
         </div>
         <p class="help">Selection applies to this tab’s Run panel. Leaving it unset keeps the workflow’s dispatch settings.</p>
+        <div class="group-title">Remote Slurm</div>
+        <div class="sheet sheet-body batch-panel" x-ref="batchPanel">
+          <div class="batch-heading"><b>Submit through a scheduler</b>
+            <button type="button" class="secondary" @click="g2Preset()" :disabled="compute.busy">Set up Ganymede 2</button>
+          </div>
+          <p class="help">Use an SSH login host for staging and one Slurm allocation for computation. A lab partition is preferable for long jobs. G2 public queues may interrupt work.</p>
+          <form x-show="clusterTargets().length" @submit.prevent="clusterAction('plan')">
+            <fieldset :disabled="batch.busy">
+              <label>Cluster profile
+                <select x-model="batch.name" @change="chooseClusterByName()" required>
+                  <option value="">Choose a remote scheduler</option>
+                  <template x-for="target in clusterTargets()" :key="target.name">
+                    <option :value="target.name" :selected="batch.name === target.name" x-text="target.name + ' · ' + target.host"></option>
+                  </template>
+                </select>
+              </label>
+              <label>Cluster Python
+                <input type="text" x-model="batch.python" @input="resetCluster(true)" :placeholder="workerPython()" autocomplete="off">
+                <span class="help">Keep the default for the private worker or enter a prepared environment path, e.g. ~/chemrefine-g2/env/bin/python.</span>
+              </label>
+              <button type="button" class="secondary" @click="clusterAction('check')" :disabled="!batch.name || !supports('remote')">Check cluster &amp; partitions</button>
+              <div class="caps">
+                <label>Partition
+                  <input required list="partition-options" placeholder="cpu-preempt" x-model="batch.partition" @input="resetCluster()" autocomplete="off">
+                  <datalist id="partition-options">
+                    <template x-for="partition in batch.partitions" :key="partition"><option :value="partition" x-text="partition"></option></template>
+                  </datalist>
+                </label>
+                <label>Account (optional)<input x-model="batch.account" @input="resetCluster()" placeholder="Project account"></label>
+              </div>
+              <div class="batch-limits">
+                <label>CPUs<input type="number" x-model="batch.cpus" min="1" max="1024" required @input="resetCluster()"></label>
+                <label>GPUs<input type="number" x-model="batch.gpus" min="0" max="16" required @input="resetCluster()"></label>
+                <label>RAM (GB)<input type="number" x-model="batch.memory" required min="1" max="16384" @input="resetCluster()"></label>
+                <label>Minutes<input type="number" x-model="batch.minutes" min="1" max="10080" required @input="resetCluster()"></label>
+              </div>
+              <label>Local workflow or batch folder
+                <input x-model="batch.directory" placeholder="~/ChemRefine-water" required @input="resetCluster()" autocomplete="off">
+              </label>
+              <button type="button" class="text-action" x-show="savedPath" @click="resetCluster(); batch.directory = parentDir(savedPath)">Use saved workflow folder</button>
+              <button type="submit" class="primary-wide" :disabled="!batch.name || !batch.partition.trim() || !batch.directory.trim()">Review Slurm job</button>
+            </fieldset>
+          </form>
+          <template x-if="batch.plan">
+            <div class="help-panel">
+              <b x-text="batch.plan.profile + ' · ' + batch.plan.partition + ' · ' + batch.plan.minutes + ' min'"></b>
+              <p x-text="batch.plan.cpus + ' CPUs · ' + batch.plan.gpus + ' GPUs · ' + batch.plan.memory_gb + ' GB · ' + batch.plan.workflows + (batch.plan.workflows === 1 ? ' workflow' : ' workflows')"></p>
+              <p x-text="'Account · ' + (batch.plan.account || 'default')"></p>
+              <details class="file-details">
+                <summary x-text="'Inspect ' + batch.plan.files.length + ' files and worker settings'"></summary>
+                <p x-text="batch.plan.python"></p>
+                <template x-for="note in batch.plan.normalizations" :key="note"><p x-text="note"></p></template>
+                <template x-for="file in batch.plan.files" :key="file"><code x-text="file"></code></template>
+              </details>
+              <p x-show="!batch.ready">Check the cluster and worker first, then review again.</p>
+              <button type="button" class="primary-wide" @click="clusterAction('launch')" :disabled="batch.busy || !supports('remote') || !batch.ready">Submit to Slurm</button>
+            </div>
+          </template>
+          <span class="feedback" role="status" x-text="batch.message"></span>
+          <button type="button" class="text-action" :disabled="batch.busy" @click="clusterAction('runs')">Show recent Slurm jobs</button>
+          <template x-for="job in batch.runs" :key="job.run_id">
+            <div class="ssh-run">
+              <b x-text="job.profile + ' · ' + (job.job_id ? 'Job ' + job.job_id : 'Awaiting receipt') + ' · ' + job.state.replaceAll('_',' ')"></b>
+              <p class="help" x-text="job.partition + ' · Run ' + job.run_id"></p>
+              <span x-show="job.message" class="feedback" x-text="job.message"></span>
+              <div class="cloud-actions">
+                <button type="button" class="secondary" x-show="!job.result_sha256" :disabled="batch.busy || !supports('remote')" @click="clusterAction('recover',job)">Check and collect</button>
+                <button type="button" class="text-action" x-show="job.job_id && ['queued','running'].includes(job.state)" :disabled="batch.busy || !supports('remote')" @click="clusterAction('cancel',job)">Cancel job</button>
+              </div>
+              <p class="help" x-show="job.result_sha256" x-text="'Verified results · ' + job.results"></p>
+            </div>
+          </template>
+        </div>
         <div class="group-title">SSH runs</div>
         <div class="sheet sheet-body ssh-panel">
           <p class="help" x-show="!sshTargets().length">Add an SSH workstation or cloud VM to transfer a workflow. Install ChemRefine on both hosts and verify the host key first.</p>
@@ -333,6 +437,7 @@
               <option value="ibm">IBM Quantum</option>
               <option value="local">Local CPU / GPU</option>
               <option value="slurm">Slurm on this host</option>
+              <option value="cluster">Remote Slurm via SSH</option>
               <option value="ssh">SSH workstation</option>
               <option value="cloud">Cloud VM via SSH</option>
               <option value="elastic">Cloud provider account…</option>
@@ -406,8 +511,12 @@
                   :disabled="ibm.busy" @click="chooseIBMMode()" x-text="ibm.legacy ? 'Connect with an API key' : 'Use a saved SDK account'"></button>
           <template x-if="connection.kind !== 'ibm'">
             <div>
-              <template x-if="['ssh', 'cloud'].includes(connection.kind)">
+              <template x-if="['ssh', 'cloud', 'cluster'].includes(connection.kind)">
                 <div>
+                  <div class="help-panel" x-show="connection.kind === 'cluster'">
+                    <b>Remote Slurm</b>
+                    <p>Use the exact Host alias from your SSH config. For Ganymede 2, use <code>g2</code> if that is your alias, connect to the UTD VPN when off campus and verify your NetID login first.</p>
+                  </div>
                   <label>OpenSSH alias or hostname
                     <input required x-ref="sshHost" x-model="connection.host" list="ssh-known-hosts" maxlength="253"
                            pattern="[A-Za-z0-9][A-Za-z0-9_.\-]*" placeholder="lab-station" autocomplete="off">
@@ -424,7 +533,7 @@
     User your-login
     Port 22</pre>
                     <p class="help">Verify the server fingerprint with its owner and make sure OpenSSH can sign in without a prompt. On the remote Linux machine, python3 -I must find the same ChemRefine version and your engines.</p>
-                    <p class="help">Save, test the connection, then choose a folder in SSH runs and review the transfer before submitting it.</p>
+                    <p class="help">A saved target can install its own worker under Set up worker. Choose Remote Slurm for login nodes. For Cloudflare Access, use the full path of cloudflared in ProxyCommand and authenticate through your browser.</p>
                   </details>
                 </div>
               </template>
@@ -952,6 +1061,11 @@
             </div>
             <p x-text="catalog.detail.summary.producer + ' · ' + executionTime(catalog.detail.summary.ended_at)"></p>
             <p x-text="resultSummary(catalog.detail.summary)"></p>
+            <div class="role-tags" x-show="catalog.detail?.roles?.length">
+                <template x-for="(code,ordinal) in catalog.detail?.roles || []" :key="ordinal">
+                  <button type="button" @click="inspectRole(code)" :title="roleName(code)" x-text="code + ' · ' + roleName(code)"></button>
+                </template>
+              </div>
             <div class="result-lowest" x-show="catalog.detail.summary.minimum_energy_hartree != null">
               <span>Final step minimum energy</span>
               <b x-text="catalog.detail.summary.minimum_energy_hartree + ' Ha'"></b>
@@ -962,7 +1076,7 @@
                 <select :value="catalog.stepIndex" @change="selectResultStep($event.target.value)">
                   <template x-for="(step, index) in catalog.detail.manifest.steps" :key="step.number">
                     <option :value="index" :selected="index === catalog.stepIndex"
-                            x-text="step.number + ' · ' + step.engine + (step.name ? ' · ' + step.name : '')"></option>
+                            x-text="step.number + ' · ' + (roleNames(catalog.detail.stage_roles?.[index]) || step.operation || step.name || step.engine)"></option>
                   </template>
                 </select>
               </label>
@@ -978,6 +1092,8 @@
             </div>
             <template x-if="resultStep()">
               <dl class="facts">
+                <dt>Scientific roles</dt><dd x-text="roleNames(catalog.detail.stage_roles?.[catalog.stepIndex]) || 'Not recorded'"></dd>
+                <dt>Software</dt><dd x-text="resultValue(resultStep().engine)"></dd>
                 <dt>Operation</dt><dd x-text="resultValue(resultStep().operation)"></dd>
                 <dt>Algorithm</dt><dd x-text="resultValue(resultStep().algorithm)"></dd>
                 <dt>Basis</dt><dd x-text="resultValue(resultStep().basis)"></dd>
@@ -1079,6 +1195,7 @@
       </div>
     </div>
     <div x-show="teamWrite()" class="team-actions">
+      <button type="button" class="secondary" @click="beginTeam('working')" :aria-pressed="draft.kind === 'working'" :disabled="team.busy">Register saved plan</button>
       <button type="button" class="secondary" @click="beginTeam('workflow')" :aria-pressed="draft.kind === 'workflow'" :disabled="team.busy">Register workflow</button>
       <button type="button" class="secondary" @click="beginTeam('result')" :aria-pressed="draft.kind === 'result'" :disabled="team.busy">Add local result</button>
       <button type="button" class="secondary" @click="beginTeam('dataset')" :aria-pressed="draft.kind === 'dataset'" :disabled="team.busy">New dataset</button>
@@ -1103,6 +1220,17 @@
                 <input required type="text" x-model="draft.name" @input="resetTeamReview()" :disabled="team.busy"
                        pattern="[A-Za-z0-9][A-Za-z0-9_.\-]*" maxlength="64" placeholder="water-study" autocomplete="off">
               </label>
+            </div>
+          </template>
+          <template x-if="draft.kind === 'working'">
+            <div>
+              <p>Register a saved, validated input.yaml and its declared inputs and templates. Unsaved changes and output folders are excluded. Review the file list before sharing.</p>
+              <label>Saved workflow path<input required x-model="draft.source" @input="resetTeamReview()" placeholder="~/study/input.yaml"></label>
+              <div class="team-dataset-fields">
+                <label>Title<input required maxlength="128" x-model="draft.title" @input="resetTeamReview()"></label>
+                <label>Workflow key<input required maxlength="64" x-model="draft.key" @input="resetTeamReview()"></label>
+                <label>Version<input required maxlength="64" x-model="draft.version" @input="resetTeamReview()"></label>
+              </div>
             </div>
           </template>
           <template x-if="draft.kind === 'workflow'">
@@ -1274,6 +1402,11 @@
               <span class="evidence-kind" :data-shared="team.entry.summary.published" x-text="team.entry.summary.published ? 'Published' : 'Draft'"></span>
             </div>
             <h2 x-text="team.entry.summary.title"></h2>
+            <div class="role-tags" x-show="team.entry?.roles?.length">
+                <template x-for="(code,ordinal) in team.entry?.roles || []" :key="ordinal">
+                  <button type="button" @click="inspectRole(code)" :title="roleName(code)" x-text="code + ' · ' + roleName(code)"></button>
+                </template>
+              </div>
             <p x-text="team.entry.summary.creator + ' · ' + executionTime(team.entry.summary.created_at)"></p>
             <dl class="facts">
               <dt>Key</dt><dd x-text="team.entry.summary.key"></dd>
@@ -1386,7 +1519,7 @@
 
     <div class="design-title">
       <h2>Design a workflow</h2>
-      <span x-text="cfg.steps.length + (cfg.steps.length === 1 ? ' task' : ' tasks')"></span>
+      <span x-text="rolesEnabled() ? roleCounts().nodes + ' · ' + roleCounts().steps : cfg.steps.length + (cfg.steps.length === 1 ? ' task' : ' tasks')"></span>
     </div>
     <section class="study-source" aria-label="Starting material">
       <label for="study-input">Starting structures</label>
@@ -1462,15 +1595,190 @@
       </div>
     </details>
 
+    <template x-if="rolesEnabled()">
+      <section class="science-editor" aria-label="Scientific roles" x-ref="roleEditor">
+        <div class="role-toolbar" x-show="roleNodes().length || canUndoPlan()">
+          <button type="button" class="add-role" @click="browseRoles()" :disabled="rawEdit">＋ Add role</button>
+          <button type="button" class="mini" @click="undoPlan()" :disabled="!canUndoPlan()">Undo role edit</button>
+          <span class="role-note" x-text="cfg.role_plan ? 'Included in YAML' : roleNodes().length ? 'Inferred from steps' : ''"></span>
+        </div>
+        <div class="role-alert" role="status" x-show="scientific.message">
+          <span x-text="scientific.message"></span>
+          <button type="button" class="mini" @click="reviewRoles()" :disabled="rawEdit || scientific.busy">Recheck</button>
+        </div>
+        <p class="role-alert" x-show="rawEdit">Apply your YAML changes before editing the scientific plan.</p>
+        <p class="role-alert" x-show="!activeRolePlan() && cfg.role_plan">Check the node IDs and connections in input.yaml before editing this plan.</p>
+        <template x-if="!rawEdit && !cfg.role_plan && cfg.steps.length && !roleNodes().length && scientific.busy">
+          <p role="status" class="role-note">Reading the workflow steps…</p>
+        </template>
+        <template x-if="!rawEdit && (scientific.picking || (!roleNodes().length && !cfg.steps.length))">
+          <div class="role-picker">
+            <div class="role-toolbar">
+              <h3 x-text="scientific.replacing ? 'Replace this role' : 'What do you want to do?'"></h3>
+              <button type="button" class="mini" @click="selectRole(selectedRole()?.id)" x-show="roleNodes().length">Cancel</button>
+            </div>
+            <div class="role-search">
+              <input type="search" x-ref="roleSearch" x-model.debounce.100ms="scientific.query" aria-label="Search scientific roles"
+                     placeholder="Energy, reaction, D04, T05…">
+              <select x-model="scientific.kind" aria-label="Filter roles by kind">
+                <option value="">All kinds</option>
+                <template x-for="kind in roleKinds()" :key="kind">
+                  <option :value="kind" :selected="scientific.kind === kind" x-text="kind"></option>
+                </template>
+              </select>
+            </div>
+            <div class="role-toolbar">
+              <small role="status" x-text="matchedRoles().length + ' of ' + schema.roles.roles.length + ' roles'"></small>
+              <button type="button" class="mini" x-show="scientific.follows" @click="scientific.follows = ''">Show all roles</button>
+            </div>
+            <p class="role-note" x-show="scientific.follows" x-text="'Following ' + roleNodeTitle(scientific.follows) + '. Check the required records before linking.'"></p>
+            <div class="roles-list">
+              <template x-for="candidate in matchedRoles()" :key="candidate.id">
+                <div class="role-choice">
+                  <button type="button" class="role-pick" @click="chooseRole(candidate.id)"
+                          :aria-label="(scientific.replacing ? 'Choose ' : 'Add ') + candidate.id + ' ' + candidate.name">
+                    <span class="role-code" x-text="candidate.id"></span>
+                    <span><b x-text="candidate.name"></b><small x-text="candidate.unit"></small></span>
+                    <span class="role-kind" x-text="roleMode(candidate.id)"></span>
+                  </button>
+                  <button type="button" class="mini" @click="inspectRole(candidate.id)" :aria-label="'Details for ' + candidate.id">Details</button>
+                </div>
+              </template>
+              <p class="role-note" x-show="!matchedRoles().length">No matches. Try a different term or clear the filters.</p>
+            </div>
+          </div>
+        </template>
+        <template x-for="node in (!rawEdit && !scientific.picking && selectedRole() ? [selectedRole()] : [])" :key="node.id + ':' + node.role">
+          <article class="role-card">
+            <div class="role-toolbar">
+              <span class="role-code" x-text="node.role || '—'"></span>
+              <span x-text="roleMode(node.role)"></span>
+              <div class="role-controls">
+                <button type="button" class="mini" title="Move role up" aria-label="Move role up"
+                  :disabled="roleNodes()[0]?.id === node.id" @click="moveRole(node.id, -1)">↑</button>
+                <button type="button" class="mini" title="Move role down" aria-label="Move role down"
+                  :disabled="roleNodes().at(-1)?.id === node.id" @click="moveRole(node.id, 1)">↓</button>
+                <button type="button" class="mini" @click="browseRoles(node.id)">Change</button>
+                <button type="button" class="mini" @click="removeRole(node.id)">Remove</button>
+              </div>
+            </div>
+            <h3 x-text="roleName(node.role)"></h3>
+            <p class="role-note" x-text="roleInfo(node.role)?.unit || 'This step has no recognized role. Select Change to choose one. Your original software settings are preserved.'"></p>
+            <template x-if="roleInfo(node.role)">
+              <div>
+                <div class="task-route">
+                  <div><small>Needs</small><span x-text="roleHighlights(node.role,'inputs')"></span></div>
+                  <span aria-hidden="true">→</span>
+                  <div><small>Produces</small><span x-text="roleHighlights(node.role,'outputs')"></span></div>
+                </div>
+                <div class="role-toolbar">
+                  <button class="mini" type="button" @click="inspectRole(node.role)">Inspect records and units</button>
+                  <button class="mini" type="button" @click="browseRoles('',node.id)" x-show="roleHandoffs(node.role).length">Find next roles →</button>
+                </div>
+
+                <template x-if="roleInfo(node.role)?.mode === 'calculation'">
+                  <div>
+                    <label class="role-field">Implementation
+                      <select aria-label="Implementation" :disabled="!roleChoices(node).length" @change="bindRole(node.id, $event.target.value)">
+                        <option value="" :selected="roleBindingIndex(node) === -1" disabled
+                                x-text="roleChoices(node).length ? 'Choose compatible software' : 'No matching implementation'"></option>
+                        <template x-for="(binding, choice) in roleChoices(node)" :key="choice">
+                          <option :value="choice" :selected="roleBindingIndex(node) === choice" x-text="roleBindingTitle(binding)"></option>
+                        </template>
+                      </select>
+                    </label>
+                    <p class="role-note" x-show="roleStep(node)?.engine && roleBindingIndex(node) === -1"
+                       x-text="'Saved software · ' + softwareTitle(roleStep(node)?.engine) + '. Review this binding.'"></p>
+                    <p class="role-note" x-show="roleChoices(node)[roleBindingIndex(node)]?.template">The template defines the calculation. Verify its instructions and required output before running.</p>
+                    <button class="mini" type="button" x-show="roleStep(node)" @click="reviewTask(node.step - 1)">Edit execution settings ↓</button>
+                  </div>
+                </template>
+
+                <template x-if="['attached','report'].includes(roleInfo(node.role)?.mode)">
+                  <div>
+                    <label class="role-field">Use with calculation
+                      <select aria-label="Use with calculation" @change="attachRole(node.id, $event.target.value)">
+                        <option value="" :selected="!node.step">Choose a step</option>
+                        <template x-for="step in cfg.steps" :key="step.step">
+                          <option :value="step.step" :selected="step.step === node.step" x-text="step.step + ' · ' + scientificStepLabel(step)"></option>
+                        </template>
+                      </select>
+                    </label>
+                    <p class="role-note" x-show="!cfg.steps.length">Add a calculation and choose its software first.</p>
+                    <div class="role-settings">
+                      <template x-for="setting in roleSettings(node)" :key="setting.key">
+                        <label class="role-field"><span x-text="setting.title"></span>
+                          <template x-if="typeof setting.fallback === 'boolean'">
+                            <input type="checkbox" :checked="setting.value" @change="editRoleSetting(node.id,setting,$event.target.checked)">
+                          </template>
+                          <template x-if="typeof setting.fallback !== 'boolean'">
+                            <input :type="typeof setting.fallback === 'number' ? 'number' : 'text'" step="any" :value="setting.value"
+                                   @change="editRoleSetting(node.id,setting,$event.target.value)">
+                          </template>
+                        </label>
+                      </template>
+                    </div>
+                    <p class="role-note">These settings share the selected step. Check the plan for conflicts before applying it.</p>
+                  </div>
+                </template>
+
+                <p class="role-alert" x-show="roleInfo(node.role)?.mode === 'external'">This role requires an external process. Keep it in a draft for review. It cannot be scheduled here.</p>
+                <p class="role-note" x-show="roleInfo(node.role)?.mode === 'input'">Set the source file under Starting structures. Preparation uses the workflow input.</p>
+
+                <div class="role-connections">
+                  <h4>Input connections</h4>
+                  <p class="role-note" x-show="!roleLinkInputs(node).length">No earlier roles supply matching records. Use workflow inputs or add a producer before this role.</p>
+                  <template x-for="record in roleLinkInputs(node)" :key="record">
+                    <label class="role-field"><span x-text="record + ' · ' + recordName(record)"></span>
+                      <select @change="wireRole(node.id, record, $event.target.value)">
+                        <option value="" :selected="!roleConnected(node,record)">No upstream link</option>
+                        <template x-for="source in roleSourceOptions(node, record)" :key="source.id">
+                          <option :value="source.id" :selected="roleConnected(node,record) === source.id"
+                                  x-text="roleNodeTitle(source.id)"></option>
+                        </template>
+                      </select>
+                    </label>
+                  </template>
+                  <template x-for="(edge, index) in roleLinks(node.id)" :key="index">
+                    <div class="role-connection" :data-state="linkStatus(edge)?.status">
+                      <div class="role-toolbar">
+                        <b x-text="roleNodeTitle(edge.source) + ' → ' + edge.record"></b>
+                        <button type="button" class="mini" @click="wireRole(node.id, edge.record, '')">Disconnect</button>
+                      </div>
+                      <p x-show="linkConditions(edge)" x-text="linkConditions(edge)"></p>
+                      <template x-for="issue in linkStatus(edge)?.issues || []">
+                        <p x-text="issue"></p>
+                      </template>
+                    </div>
+                  </template>
+                </div>
+                <template x-if="schema.roles.actions?.[node.role] && !node.step">
+                  <div class="role-evidence">
+                    <p x-text="schema.roles.actions[node.role].description"></p>
+                    <button type="button" @click="inspectRoleInputs(node.role,node.id)" x-text="node.evidence ? 'Review evidence' : 'Evaluate records'"></button>
+                    <small x-show="node.evidence?.revision" x-text="'Evidence · ' + (node.evidence?.revision || '').slice(0,12)"></small>
+                  </div>
+                </template>
+              </div>
+            </template>
+            <div class="role-alert" x-show="roleStatus(node.id)?.issues?.length" role="status">
+              <template x-for="issue in roleStatus(node.id)?.issues || []"><p x-text="issue"></p></template>
+            </div>
+          </article>
+        </template>
+      </section>
+    </template>
+
     <template x-for="(step, index) in cfg.steps" :key="stepKeys[index]">
-      <details class="step task-card" :id="'task-' + stepKeys[index]" :open="index === 0">
+      <details class="step task-card" :id="'task-' + stepKeys[index]" :open="!rolesEnabled() && index === 0"
+               x-show="!rolesEnabled() || selectedRoleStep() === step.step">
         <summary>
           <span class="task-index" x-text="step.step"></span>
-          <span class="task-head"><b x-text="taskDetails(step, index).title"></b>
+          <span class="task-head"><b x-text="rolesEnabled() ? 'Execution settings · Step ' + step.step : taskDetails(step, index).title"></b>
             <small x-show="step.name || step.engine"
                    x-text="[step.name, step.engine].filter(Boolean).join(' · ')"></small>
           </span>
-          <span class="stepbtns">
+          <span class="stepbtns" x-show="!rolesEnabled()">
             <button type="button" class="mini" title="Move up" :disabled="index === 0"
                     @click.prevent="moveStep(index, -1)">↑</button>
             <button type="button" class="mini" title="Move down" :disabled="index === cfg.steps.length - 1"
@@ -1478,7 +1786,7 @@
             <button type="button" class="mini" title="Remove" @click.prevent="removeStep(index)">✕</button>
           </span>
         </summary>
-        <div class="task-intent">
+        <div class="task-intent" x-show="!rolesEnabled()">
           <label><span>What do you want to calculate?</span>
             <select aria-label="Scientific task" @change="chooseTask(index, $event.target.value)">
               <option value="" disabled :selected="!taskKey(step, index)">Choose a scientific task</option>
@@ -1740,7 +2048,7 @@
         </div>
       </details>
     </template>
-    <button type="button" id="addstep" @click="addStep(); reviewTask(cfg.steps.length - 1)">＋ Add task</button>
+    <button type="button" id="addstep" x-show="!rolesEnabled()" @click="addStep(); reviewTask(cfg.steps.length - 1)">＋ Add task</button>
     </div>
     <!-- ============ Agent chat (local GUI; needs chemrefine[agent]) ============ -->
     <!-- A div, not a details: the panel is a tab, and #chat in style.css already
@@ -1842,7 +2150,53 @@
       </div>
       <p class="plan-hint" x-show="rawEdit">Apply your text edits to refresh this plan.</p>
       <div class="plan-source"><span>Input</span><b x-text="cfg.input || 'Default seed file'"></b></div>
-      <ol>
+      <template x-if="rolesEnabled()">
+        <div class="scientific-plan">
+          <div class="role-toolbar">
+            <span class="role-status" :data-state="scientific.report?.ready ? 'ready' : 'review'"
+                  x-text="scientific.busy ? 'Checking…' : scientific.report?.ready ? 'Plan ready' : 'Draft'"></span>
+            <span x-text="roleCounts().nodes + ' · ' + roleCounts().links"></span>
+          </div>
+          <p class="plan-hint" x-show="!cfg.role_plan && roleNodes().length">
+            Inferred from existing steps. Editing roles adds the plan to your YAML.
+          </p>
+          <p class="plan-hint" x-show="!scientific.busy && !roleNodes().length">
+            Choose a role to begin. Calculations, settings and evidence checks can share a workflow.
+          </p>
+          <ol aria-label="Role sequence">
+            <template x-for="(node, index) in roleNodes()" :key="node.id">
+              <li>
+                <button type="button" @click="selectRole(node.id)"
+                        :aria-pressed="!scientific.picking && selectedRole()?.id === node.id"
+                        :aria-label="'Edit role ' + (index + 1) + ' ' + roleName(node.role)"
+                        :class="roleStatus(node.id)?.status === 'ready' ? 'configured' : ''">
+                  <span class="task-index" x-text="index + 1"></span>
+                  <span class="task-head">
+                    <b x-text="roleName(node.role)"></b>
+                    <small x-text="[node.role, roleActivity(node)].filter(Boolean).join(' · ')"></small>
+                    <span class="plan-result" x-show="node.role" x-text="roleHighlights(node.role,'outputs')"></span>
+                    <span class="plan-rule" x-show="roleStep(node)?.sample" x-text="planSelection(roleStep(node) || {})"></span>
+                    <template x-for="(edge, idx) in roleLinks(node.id)" :key="idx">
+                      <small class="role-flow" x-text="edge.record + ' ← ' + roleNodeTitle(edge.source)"></small>
+                    </template>
+                  </span>
+                  <small class="role-status" :data-state="roleStatus(node.id)?.status"
+                         x-text="roleStatusText(roleStatus(node.id)?.status)"></small>
+                </button>
+              </li>
+            </template>
+          </ol>
+          <div class="role-alert" x-show="scientific.report?.issues?.length" role="status">
+            <template x-for="(issue, index) in scientific.report?.issues || []" :key="index"><p x-text="issue"></p></template>
+          </div>
+          <div class="role-toolbar" x-show="roleNodes().length">
+            <button type="button" class="mini" :disabled="scientific.busy || rawEdit" @click="reviewRoles()">Check plan</button>
+            <button type="button" :disabled="!scientific.report?.ready || scientific.busy || rawEdit" @click="reviewRoles(true)">Apply to steps</button>
+          </div>
+          <p class="plan-hint" x-show="roleNodes().length">Check the record links, then validate the workflow. Check software availability on the selected worker separately.</p>
+        </div>
+      </template>
+      <ol x-show="!rolesEnabled()">
         <template x-for="(step, index) in cfg.steps" :key="stepKeys[index]">
           <li>
             <button type="button" @click="reviewTask(index)" :aria-label="'Edit step ' + step.step"
@@ -1860,7 +2214,7 @@
           </li>
         </template>
       </ol>
-      <p class="plan-hint">Select a task to edit it. Validate the workflow before running.</p>
+      <p class="plan-hint" x-show="!rolesEnabled()">Select a task to edit it. Validate the workflow before running.</p>
     </div>
     <!-- The YAML pane keeps its own controls rather than hoisting them into the strip:
          copyYaml()'s clipboard fallback selects #yaml, and x-show leaves the textarea in
@@ -2027,7 +2381,7 @@
       <div class="row">
         <template x-for="action in (schema ? schema.actions : [])" :key="action.name">
           <button type="button" @click="launch(action.name)"
-                  :disabled="!supports('run') || !action.takes_target && !!runTarget"
+                  :disabled="!supports('run') || roleRunBlocked() || !action.takes_target && !!runTarget"
                   :title="actionTitle(action)" x-text="action.label"></button>
         </template>
         <!-- Optional, and refused by the whole-pipeline actions rather than ignored by
@@ -2040,18 +2394,19 @@
         </select>
         <button type="button" class="mini" @click="refreshStatus()">↻ Refresh</button>
       </div>
+      <p class="role-alert" x-show="roleRunBlocked()">Resolve the role checks and save the plan before running.</p>
       <p class="muted" x-show="runTarget">
         Run and Resume drive the whole pipeline and take no step — clear the selection to
         use them.
       </p>
       <table class="runsteps" x-show="runStatus">
-        <thead><tr><th>step</th><th>engine</th><th>survivors</th><th>failures</th>
+        <thead><tr><th>Step</th><th>Role / software</th><th>survivors</th><th>failures</th>
                    <th>cached</th></tr></thead>
         <tbody>
           <template x-for="row in (runStatus ? runStatus.steps : [])" :key="row.step">
             <tr>
               <td x-text="row.step + (row.dir !== 'step' + row.step ? ' · ' + row.dir : '')"></td>
-              <td x-text="row.engine"></td>
+              <td x-text="[roleNames(rolesAtStep(row.step)), row.engine].filter(Boolean).join(' · ')"></td>
               <td x-text="row.reported_survivors"></td>
               <td :class="row.failures ? 'err' : ''" x-text="row.failures"></td>
               <td x-text="row.cached ? '✓' : '—'"></td>
@@ -2203,6 +2558,76 @@
   </section>
 </main>
 
+<dialog class="role-reference" x-ref="roleReference" aria-labelledby="reference-title" @close="scientific.reference = ''">
+  <template x-if="roleInfo(scientific.reference)">
+    <div>
+      <div class="role-toolbar">
+        <span class="role-code" x-text="scientific.reference"></span>
+        <span x-text="roleMode(scientific.reference)"></span>
+        <button type="button" class="mini" @click="$refs.roleReference.close()">Close ×</button>
+      </div>
+      <h2 id="reference-title" x-text="roleName(scientific.reference)"></h2>
+      <p x-text="roleInfo(scientific.reference)?.unit"></p>
+      <template x-for="side in ['inputs', 'outputs']" :key="side">
+        <section>
+          <h3 x-text="side"></h3>
+          <template x-for="(port,index) in roleInfo(scientific.reference)?.[side] || []" :key="index">
+            <details>
+              <summary>
+                <span class="role-code" x-text="port.record"></span>
+                <b x-text="recordName(port.record)"></b>
+                <small x-text="port.role"></small>
+              </summary>
+              <p x-text="port.condition"></p>
+              <dl>
+                <template x-for="(field, idx) in recordInfo(port.record)?.fields || []" :key="idx">
+                  <div>
+                    <dt x-text="field.name"></dt>
+                    <dd x-text="field.shape + ' · ' + field.presence"></dd>
+                    <dd x-text="field.meaning"></dd>
+                  </div>
+                </template>
+              </dl>
+            </details>
+          </template>
+        </section>
+      </template>
+      <details>
+        <summary>Shared record fields</summary>
+        <dl>
+          <template x-for="(field, idx) in schema.roles?.header || []" :key="idx">
+            <div>
+              <dt x-text="field.name"></dt>
+              <dd x-text="field.shape + ' · ' + field.presence"></dd>
+              <dd x-text="field.meaning"></dd>
+            </div>
+          </template>
+        </dl>
+      </details>
+      <section x-show="roleHandoffs(scientific.reference).length">
+        <h3>Downstream requirements</h3>
+        <template x-for="(edge,index) in roleHandoffs(scientific.reference)" :key="index">
+          <details>
+            <summary><b x-text="roleName(edge.target)"></b><small x-text="edge.condition"></small></summary>
+            <p x-text="edge.requirement"></p>
+          </details>
+        </template>
+      </section>
+      <section x-show="roleCases(scientific.reference).length">
+        <h3>Review examples</h3>
+        <template x-for="example in roleCases(scientific.reference)" :key="example.id">
+          <details>
+            <summary><b x-text="example.requested"></b><small x-text="example.expected"></small></summary>
+            <p x-text="example.available"></p>
+            <p x-text="example.reason"></p>
+            <p x-text="example.next_step"></p>
+          </details>
+        </template>
+      </section>
+    </div>
+  </template>
+</dialog>
+
 <!-- ============ Browse / Save modal ============ -->
 <div class="modal" x-show="browse.open" style="display:none" @click.self="browse.open = false">
   <div class="dialog">
@@ -2264,6 +2689,50 @@
     </div>
   </div>
 </div>
+
+<dialog class="role-reference record-evaluation" x-ref="roleAction" aria-labelledby="action-title">
+  <div class="role-toolbar">
+    <h2 id="action-title" x-text="observation.role + ' · ' + roleName(observation.role)"></h2>
+    <button class="mini" type="button" @click="$refs.roleAction.close()">Close ×</button>
+  </div>
+  <p x-text="schema.roles?.actions?.[observation.role]?.description"></p>
+  <p class="role-note">Evaluate data locally. Linked records are copied from upstream evidence. No calculation job is submitted.</p>
+  <div class="role-toolbar">
+    <button class="mini" type="button" :disabled="observation.pending" @click="exampleEvidence()">Try example data</button>
+    <button class="mini" type="button" :disabled="observation.pending" x-show="observation.demo"
+            @click="$refs.roleAction.close(); inspectRoleInputs(observation.role, observation.node)">Return to my records</button>
+  </div>
+  <p class="warn" x-show="observation.demo">Synthetic example for inspection only. Return to your own records before attaching evidence.</p>
+  <label class="record-import" x-show="!observation.demo">
+    <span x-text="['T50','T51'].includes(observation.role) ? 'Import input records or a single XYZ frame' : 'Import input records (JSON)'"></span>
+    <input type="file" accept=".json,.xyz" :disabled="observation.pending" @change="importRoleRecords($event)">
+  </label>
+  <div class="evidence-editors">
+    <label>Input records · JSON
+      <textarea rows="12" spellcheck="false" :disabled="observation.pending" x-model="observation.inputs" @input="observation.result = null"></textarea>
+    </label>
+    <label>Settings · JSON
+      <textarea rows="12" spellcheck="false" :disabled="observation.pending" x-model="observation.settings" @input="observation.result = null"></textarea>
+    </label>
+  </div>
+  <div class="role-toolbar">
+    <button type="button" @click="evaluateEvidence()" :disabled="observation.pending" x-text="observation.pending ? 'Evaluating…' : 'Evaluate locally'"></button>
+    <button type="button" class="secondary" @click="applyEvidence()" :disabled="!observation.result || observation.pending || observation.demo">Attach result to plan</button>
+  </div>
+  <p class="err" x-text="observation.error" role="alert"></p>
+  <template x-if="observation.result">
+    <div>
+      <h3>Output records</h3>
+      <small x-text="'Revision · ' + observation.result.revision"></small>
+      <template x-for="code in Object.keys(observation.result.outputs)" :key="code">
+        <details open>
+          <summary x-text="code + ' · ' + recordName(code)"></summary>
+          <pre x-text="JSON.stringify(observation.result.outputs[code], null, 2)"></pre>
+        </details>
+      </template>
+    </div>
+  </template>
+</dialog>
 
 </body>
 </html>

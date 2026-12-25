@@ -1,0 +1,54 @@
+"""Run on a trusted SSH destination. Receives a wheel, never workflow code."""
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+
+os.umask(0o077)
+version, expected, extra = sys.argv[1:]
+if not re.fullmatch(r"[0-9]+[.][0-9]+[.][0-9]+(?:[.]dev[0-9]+)?", version) or not re.fullmatch(r"[a-z][a-z0-9-]{0,63}",extra):
+    raise SystemExit(40)
+body = sys.stdin.buffer.read(16777217)
+if len(body) > 16777216 or hashlib.sha256(body).hexdigest() != expected:
+    raise SystemExit(40)
+if not (3,11) <= sys.version_info[:2] <= (3,14):
+    raise SystemExit(41)
+home = Path.home().resolve(strict=True)
+parent = home / ".local/share/chemrefine/workers"
+root = parent / version
+py = root / "bin/python"
+wheel = root / ("chemrefine-" + version + "-py3-none-any.whl")
+parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+if parent.resolve() != parent or parent.stat().st_uid != os.geteuid() or parent.stat().st_mode & 0o022:
+    raise SystemExit(42)
+def run(args, **kwargs):
+    return subprocess.run(args, stdin=subprocess.DEVNULL, stderr=subprocess.DEVNULL, stdout=subprocess.PIPE, timeout=550, **kwargs)
+try:
+    root.mkdir(mode=0o700)
+except FileExistsError:
+    if root.is_symlink() or not root.is_dir() or root.stat().st_uid != os.geteuid() or root.stat().st_mode & 0o077:
+        raise SystemExit(42)
+    if not (root / ".ready").is_file() or not wheel.is_file() or hashlib.sha256(wheel.read_bytes()).hexdigest() != expected:
+        raise SystemExit(43)
+    if extra != "core" and (root / ".ready").read_text() != extra:
+        raise SystemExit(44)
+else:
+    try:
+        if run([sys.executable,"-I","-m","venv",str(root)]).returncode:
+            raise SystemExit(41)
+        wheel.write_bytes(body)
+        install = str(wheel) + ("[" + extra + "]" if extra != "core" else "")
+        if run([py,"-I","-m","pip","--isolated","install","--disable-pip-version-check","--only-binary=:all:",install]).returncode:
+            raise SystemExit(45)
+        check = run([py,"-I","-B","-c","import chemrefine, chemrefine.remote_worker;print(chemrefine.__version__)"])
+        if check.returncode or check.stdout.strip() != version.encode():
+            raise SystemExit(46)
+        (root / ".ready").write_text(extra)
+    except BaseException:
+        shutil.rmtree(root, ignore_errors=True)
+        raise
+print("chemrefine-worker", version)

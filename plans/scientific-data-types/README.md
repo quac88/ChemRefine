@@ -1,6 +1,6 @@
 # Phase 1 · Scientific data types for ChemRefine
 
-**Design for review · 24 December 2026.** This document proposes what two tasks must agree on to exchange a scientific result. It makes no changes to ChemRefine, its inputs, its cache or its installed engines.
+The scientific interfaces are available in the [installed planner](implementation.md). The original design notes below describe the reasoning and evidence available on 24 December 2026. Some examples discuss future scientific products. Consult the live registry and the selected implementation before scheduling a calculation.
 
 **Recommendation.** Keep a structure small. Give it an ordered set of nuclei, coordinates, persistent atom identifiers and boundary information. Use separate records for calculations, chemical interpretations and decisions. Let a task declare which of those records it reads and returns. A workflow can expose the same interface as a single operation.
 
@@ -48,7 +48,7 @@ A researcher preparing a transition-state search should be able to use one of th
 
 A second researcher should be able to replace the interpolator or path metric. That produces a derived workflow with its own settings and evidence. The original publication stays linked. A successful input check establishes compatibility only. Reproducing a numerical result or a published benchmark needs its own evidence.
 
-## Where to start when implementation is authorized
+## Original implementation priorities
 
 Start with one complete journey for a small molecule. Preserve the source, assign stable local atom IDs, follow their ordering into an engine calculation and recover an energy and force label after save and reload. Repeat with reordered rows and an ambiguous pair of hydrogens. A user should see which results are safe to reuse, which are incomplete and why.
 

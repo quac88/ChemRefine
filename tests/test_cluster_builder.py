@@ -1,0 +1,239 @@
+"""Run the actual remote scheduler controls against isolated, offline transports."""
+
+from __future__ import annotations
+
+import json
+
+from test_gui_assets import _run_component_in_node
+
+_APP = """
+    const b = builder(), calls = [], prompts = [];
+    const target = {name:"Ganymede2",kind:"cluster",host:"g2",max_cores:4,max_gpus:null};
+    b.page = "compute";
+    b.desktopMode = true;
+    b.schema = {chemrefine_version:"2.0.0.dev3",engines:{
+        first:{backend_extras:["calc","training"]},second:{backend_extras:["training"]}}};
+    b.compute.targets = [target];
+    let allow = false;
+    window.confirm = message => { prompts.push(message); return allow; };
+    const deferred = () => {
+        let resolve;
+        const promise = new Promise(r => resolve=r);
+        return {promise,resolve};
+    };
+    const ready = {ready:true, partitions:["gpu-preempt","cpu-preempt"], message:"Ready"};
+    const plan = {approval:"sample-approval",files:["input.yaml"]};
+    const job = {profile:"Ganymede2",run_id:"r1",job_id:"700",state:"queued"};
+    const send = data => console.log(JSON.stringify(data));
+"""
+
+
+def _run(body: str) -> dict:
+    """Collect a single summary. Never forward the test requests to a server."""
+    script = "(async () => {\n" + _APP + body + "\n})()"
+    result = json.loads(_run_component_in_node(script))
+    assert isinstance(result, dict)
+    return result
+
+
+def test_g2_preset_registers_a_scheduler_only_target():
+    result = _run("""
+      b.compute.targets = [];
+      b.api=async(method,url,data)=>{
+        calls.push([method,url,data]);
+        return method==="GET" ? {aliases:["g2"]} : {targets:[data],services:[],clouds:[]};
+      };
+      await b.g2Preset();
+      const preset = {...b.connection};
+      await b.saveConnection();
+      const scheduled = b.clusterTargets(), form = b.clusterPayload();
+      b.compute.targets.push({name:"old",kind:"ssh",host:"ganymede2.circ.utdallas.edu"},
+                             {name:"desk",kind:"ssh",host:"work.example"});
+      Object.assign(b.connection,{name:"old",kind:"ssh",host:"g2"});
+      await b.saveConnection();
+      send({calls,preset,form,scheduled,ssh:b.sshTargets().map(s=>s.name),
+            notice:b.compute.message,canRun:b.canSelect(target),aliases:b.sshSetup.aliases});
+    """)
+    assert result["calls"] == [
+        ["GET", "/api/compute/ssh-aliases", None],
+        [
+            "POST",
+            "/api/compute",
+            {
+                "name": "Ganymede2",
+                "kind": "cluster",
+                "host": "g2",
+                "max_cores": 4,
+                "max_gpus": None,
+            },
+        ],
+    ]
+    assert result["aliases"] == ["g2"]
+    assert result["preset"]["host"] == "g2" and result["preset"]["kind"] == "cluster"
+    assert result["form"] == {
+        "account": "",
+        "name": "Ganymede2",
+        "cpus": 4,
+        "gpus": 0,
+        "minutes": 15,
+        "memory_gb": 8,
+        "partition": "cpu-preempt",
+        "directory": "",
+        "python": "~/.local/share/chemrefine/workers/2.0.0.dev3/bin/python",
+    }
+    assert result["ssh"] == ["desk"] and result["scheduled"] == [result["calls"][1][2]]
+    assert not result["canRun"] and "Remote Slurm" in result["notice"]
+
+
+def test_worker_install_needs_desktop_confirmation_and_never_overwrites_later_choices():
+    result = _run("""
+      const pending=deferred();
+      const installed={name:target.name,python:b.workerPython()};
+      b.privateRequest=async (kind,payload)=>{
+        calls.push([kind,payload]);
+        return calls.length===1 ? pending.promise : installed;
+      };
+      b.chooseCluster(target);
+      b.setupWorker.extra="calc";
+      b.desktopMode=false;await b.installWorker(target);
+      b.desktopMode=true;await b.installWorker(target);
+      allow=true;
+      const first=b.installWorker(target);
+      await b.installWorker(target);
+      const newer={...target,name:"Other",host:"another",max_cores:2};
+      b.chooseCluster(newer);
+      Object.assign(b.batch,{python:"/opt/worker/bin/python",partition:"local"});
+      pending.resolve(installed);
+      await first;
+      const selection=b.clusterPayload();
+      await b.installWorker(target);
+      send({selection,prompts,calls,extras:b.workerExtras(),current:b.clusterPayload(),
+            busy:b.setupWorker.busy,message:b.setupWorker.message});
+    """)
+    assert result["extras"] == ["calc", "training"]
+    assert (
+        result["calls"]
+        == [["install-worker", {"name": "Ganymede2", "confirm": True, "extra": "calc"}]] * 2
+    )
+    assert len(result["prompts"]) == 3
+    assert all("g2" in prompt and "calc" in prompt for prompt in result["prompts"])
+    assert result["selection"]["name"] == "Other" and result["selection"]["cpus"] == 2
+    assert result["selection"]["python"] == "/opt/worker/bin/python"
+    assert result["selection"]["partition"] == "local"
+    assert result["current"]["name"] == "Ganymede2" and not result["busy"]
+    assert result["current"]["python"] in result["message"]
+
+
+def test_scheduler_approval_is_single_use_and_binds_every_parameter():
+    result = _run("""
+      b.chooseCluster(target);
+      const sent=deferred();
+      b.batch.directory=" ~/Water study ";
+      b.api=async (method,url,payload)=>{
+        calls.push([url,payload]);
+        return url.endsWith("/check") ? ready : url.endsWith("/plan") ? plan : sent.promise;
+      };
+      await b.clusterAction("plan");
+      await b.clusterAction("launch"); // no check
+      await b.clusterAction("check");
+      await b.clusterAction("launch"); // no review after check
+      await b.clusterAction("plan");
+      const saved={...b.batch};
+      for(const [key,value] of Object.entries({
+        name:"other",python:"/env/bin/python",directory:"/other",account:"other",
+        partition:"private",cpus:2,gpus:1,memory:20,minutes:60})){
+        b.batch[key]=value;
+        await b.clusterAction("launch");
+        b.batch[key]=saved[key];
+      }
+      await b.clusterAction("launch"); // declined
+      allow=true;
+      const first=b.clusterAction("launch");
+      const consumed=!b.batch.plan && b.batch.busy;
+      await b.clusterAction("launch"); // duplicate click
+      sent.resolve(job); await first;
+      await b.clusterAction("launch"); // replay
+      send({calls,prompts,consumed,job:b.batch.runs[0],busy:b.batch.busy});
+    """)
+    assert [c[0] for c in result["calls"]] == [
+        "/api/cluster/plan",
+        "/api/cluster/check",
+        "/api/cluster/plan",
+        "/api/cluster/launch",
+    ]
+    payload = result["calls"][2][1]
+    assert payload["directory"] == "~/Water study"
+    assert result["calls"][1][1] == {"name": "Ganymede2", "python": payload["python"]}
+    assert result["calls"][3][1] == {**payload, "approve": "sample-approval"}
+    assert len(result["prompts"]) == 2
+    assert result["consumed"] and not result["busy"] and result["job"]["job_id"] == "700"
+
+
+def test_stale_checks_reviews_and_missing_workers_cannot_authorize_submission():
+    result = _run("""
+      b.chooseCluster(target);
+      let waiting=deferred();
+      b.api=async()=>waiting.promise;
+      const oldCheck=b.clusterAction("check");
+      b.resetCluster(true);
+      waiting.resolve(ready);
+      await oldCheck;
+      const outdated=b.batch.ready;
+      b.batch.directory="/study";
+      b.api=async (method,url,body)=>{
+        calls.push(url);
+        return url.endsWith("/check") ? {...ready, ready:false, message:"Missing worker"} : plan;
+      };
+      await b.clusterAction("check");
+      const unavailable=[b.batch.ready,b.batch.message];
+      await b.clusterAction("plan");
+      allow=true;await b.clusterAction("launch");
+      waiting=deferred();
+      b.api=async()=>waiting.promise;
+      const late=b.clusterAction("plan");
+      b.batch.directory="/changed";
+      b.resetCluster();
+      waiting.resolve(plan);
+      await late;
+      send({calls,prompts,unavailable,outdated,plan:b.batch.plan,busy:b.batch.busy});
+    """)
+    assert result == {
+        "calls": ["/api/cluster/check", "/api/cluster/plan"],
+        "prompts": [],
+        "unavailable": [False, "Missing worker"],
+        "outdated": False,
+        "plan": None,
+        "busy": False,
+    }
+
+
+def test_scheduler_reconnect_cancel_and_collect_use_receipts_not_arbitrary_job_ids():
+    result = _run("""
+      const other={...job,run_id:"r2",job_id:"701"};
+      let cancelled=deferred();
+      b.api=async(method,url,payload)=>{
+        calls.push([method,url,payload]);
+        if(url.endsWith("/runs"))return {runs:[job,other]};
+        if(url.endsWith("/cancel"))return cancelled.promise;
+        return {...other,state:"complete",result_sha256:"digest",results:"~/result"};
+      };
+      await b.clusterAction("runs");
+      await b.clusterAction("cancel",{...job,job_id:null});
+      await b.clusterAction("cancel",job); // declined
+      allow=true;
+      const first=b.clusterAction("cancel",job);
+      await b.clusterAction("cancel",job);
+      cancelled.resolve({...job,state:"cancelled"});
+      await first;
+      b.batch.name="unrelated";
+      await b.clusterAction("recover",other);
+      b.page="builder";await b.clusterAction("check");
+      send({calls,prompts,runs:b.batch.runs.map(r=>[r.run_id,r.state,r.results])});
+    """)
+    assert result["calls"] == [
+        ["GET", "/api/cluster/runs", None],
+        ["POST", "/api/cluster/cancel", {"run_id": "r1", "confirm": True}],
+        ["POST", "/api/cluster/recover", {"run_id": "r2"}],
+    ]
+    assert len(result["prompts"]) == 2 and all("700" in text for text in result["prompts"])
+    assert result["runs"] == [["r2", "complete", "~/result"], ["r1", "cancelled", None]]

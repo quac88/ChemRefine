@@ -10,6 +10,7 @@ import re
 import secrets
 import shutil
 import subprocess
+import sys
 import tempfile
 import time
 from pathlib import Path
@@ -55,6 +56,8 @@ def _target(name: str) -> tuple[compute.Target, ComputeResource]:
     resource = compute.get_resource(name)
     if not target.host or resource.route != "remote" or resource.kind != target.kind:
         raise ConfigError("Select a saved SSH workstation or existing cloud VM.")
+    if scheduler_host(target.host):
+        raise ConfigError("Ganymede 2 requires Remote Slurm. Add the g2 alias as a cluster.")
     return target, resource
 
 
@@ -136,7 +139,7 @@ def aliases() -> list[str]:
     return sorted(names)[:256]
 
 
-def _command(host: str, action: str) -> list[str]:
+def ssh_command(host: str, action: str) -> list[str]:
     """Both probes and transfers use the same strict OpenSSH trust and forwarding options."""
     executable = shutil.which("ssh")
     if executable is None or not Path(executable).is_absolute():
@@ -144,9 +147,9 @@ def _command(host: str, action: str) -> list[str]:
     return [executable, "-T", "-x", *[f"-o{item}" for item in _OPTIONS], "--", host, action]
 
 
-def _environment() -> dict[str, str]:
+def ssh_environment() -> dict[str, str]:
     """Do not forward service keys or workflow variables to the SSH client."""
-    return {
+    env = {
         k: os.environ[k]
         for k in (
             ("HOME", "USER", "PATH", "SSH_AUTH_SOCK")
@@ -154,23 +157,95 @@ def _environment() -> dict[str, str]:
         )
         if k in os.environ
     }
+    # Finder often starts with /usr/bin:/bin. The remote user's existing
+    # ProxyCommand may rely on the Homebrew installation of cloudflared.
+    if sys.platform == "darwin":
+        env["PATH"] = os.pathsep.join(
+            dict.fromkeys(
+                ["/opt/homebrew/bin", "/usr/local/bin", *env.get("PATH", os.defpath).split(":")]
+            )
+        )
+    env["LC_ALL"] = "C"
+    return env
+
+
+def scheduler_host(host: str) -> bool:
+    """Protect known G2 aliases and login hosts from direct execution."""
+    return host.lower().rstrip(".") in {
+        "g2",
+        "ganymede2",
+        "ganymede2.utdallas.edu",
+        "ganymede2.circ.utdallas.edu",
+        "g2-l-01",
+        "g2-l-02",
+    }
+
+
+def ssh_error(stderr: bytes) -> str:
+    """Translate typical OpenSSH failures without disclosing raw diagnostics."""
+    detail = stderr.lower()
+    for fragments, message in (
+        (
+            (b"remote host identification has changed",),
+            "Host key changed. Stop and verify the fingerprint with the host administrator.",
+        ),
+        (
+            (b"host key verification failed", b"no ed25519 host key", b"no ecdsa host key"),
+            "Unknown SSH host key. Verify its fingerprint with the administrator first.",
+        ),
+        (
+            (b"cloudflared", b"websocket: bad handshake"),
+            "Check Cloudflare Access and use the full cloudflared path in ProxyCommand.",
+        ),
+        (
+            (
+                b"permission denied",
+                b"sign_and_send_pubkey",
+                b"agent refused",
+                b"too many authentication failures",
+            ),
+            "SSH authentication failed. Check User and IdentityFile and unlock your key.",
+        ),
+        (
+            (b"could not resolve", b"name or service not known"),
+            "Unknown host. Check the alias in ~/.ssh/config and connect to the required VPN.",
+        ),
+        (
+            (b"connection refused", b"no route", b"timed out", b"unreachable"),
+            "Host is unreachable. Check VPN, network and SSH port.",
+        ),
+        (
+            (b"bad configuration", b"bad configuration option", b"bad owner or permissions"),
+            "Check the SSH configuration syntax and file permissions.",
+        ),
+    ):
+        if any(fragment in detail for fragment in fragments):
+            return message
+    return "SSH login failed. Check the host alias, network, verified host key and SSH agent."
+
+
+def _worker() -> str:
+    """Use the versioned private worker first, retaining standard python3 installations."""
+    return (
+        f'python="$HOME/.local/share/chemrefine/workers/{__version__}/bin/python"; '
+        '[ -x "$python" ] || python=python3; exec "$python"'
+    )
 
 
 def check_connection(name: str) -> dict[str, str]:
     """Probe only the saved host's noninteractive Python and the worker version."""
     target, _ = _target(name)
-    command = _command(
+    command = ssh_command(
         str(target.host),
-        "python3 -I -B -c 'import os,chemrefine,chemrefine.remote_worker; "
+        _worker() + " -I -B -c 'import os,chemrefine,chemrefine.remote_worker; "
         "print(os.name,chemrefine.__version__)'",
     )
     try:
         result = subprocess.run(  # noqa: S603 - strict saved host and fixed read-only probe
             command,
             stdin=subprocess.DEVNULL,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL,
-            env=_environment(),
+            capture_output=True,
+            env=ssh_environment(),
             timeout=25,
             check=False,
         )
@@ -179,12 +254,10 @@ def check_connection(name: str) -> dict[str, str]:
             "SSH timed out or failed to start. Check OpenSSH, VPN and hostname."
         ) from None
     if result.returncode == 255:
-        raise ConfigError(
-            "SSH login failed. Check the host alias, network, verified host key and SSH agent."
-        )
+        raise ConfigError(ssh_error(result.stderr or b""))
     if result.returncode or result.stdout.strip() != f"posix {__version__}".encode():
         raise ConfigError(
-            f"SSH connected. The remote noninteractive python3 needs ChemRefine {__version__} "
+            f"SSH connected. Install the private worker or provide ChemRefine {__version__} "
             "on a POSIX host and no extra login output."
         )
     return {"name": name, "version": __version__}
@@ -193,19 +266,19 @@ def check_connection(name: str) -> dict[str, str]:
 def _ssh(host: str, request: BinaryIO, response: BinaryIO) -> None:
     """Use a fixed remote command. All workflow material travels through standard input."""
     result = subprocess.run(  # noqa: S603 - validated SSH alias, constant remote command
-        _command(host, "python3 -I -m chemrefine.remote_worker"),
+        ssh_command(host, _worker() + " -I -B -m chemrefine.remote_worker"),
         stdin=request,
         stdout=response,
         stderr=subprocess.DEVNULL,
         timeout=1800,
         check=False,
-        env=_environment(),
+        env=ssh_environment(),
     )
     if result.returncode:
         raise ConfigError("SSH connection or remote command failed.")
 
 
-def _publish(path: Path, response: BinaryIO, receipt: wire.Receipt) -> None:
+def publish(path: Path, response: BinaryIO, receipt: wire.Receipt) -> None:
     """Verify the entire snapshot and all job outcomes before making results visible."""
     if not receipt.checksum:
         raise ValueError("Missing results digest.")
@@ -254,7 +327,7 @@ def _exchange(path: Path, run: _Run, host: str, upload: Path | None = None) -> _
                 raise ValueError("Unexpected worker identity.")
             if receipt.state in ("complete", "failed"):
                 state = "transfer_failed"
-                _publish(path, incoming, receipt)
+                publish(path, incoming, receipt)
             elif incoming.read(1) or receipt.checksum is not None:
                 raise ValueError("Unexpected data on unfinished job.")
             return run.model_copy(update={"state": receipt.state, "checksum": receipt.checksum})

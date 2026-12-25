@@ -194,6 +194,7 @@ def schema_document() -> dict[str, Any]:
     ``start_run`` accepts — served so no page keeps a copy of it.
     """
     from chemrefine.recovery import describe_actions
+    from chemrefine.role_bridge import directory
 
     descriptors = describe_engines()
     return {
@@ -203,4 +204,5 @@ def schema_document() -> dict[str, Any]:
         "engines": {d.name: dataclasses.asdict(d) for d in descriptors},
         "operations": sorted({op for d in descriptors for op in d.operations}),
         "actions": describe_actions(),
+        "roles": directory(),
     }

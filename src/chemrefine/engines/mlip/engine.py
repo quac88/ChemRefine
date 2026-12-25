@@ -29,6 +29,8 @@ class MlipEngine(MlipBackend, ScriptEngine[MlipOptions]):
 
     name: ClassVar[str] = "mlip"
     starter_operation: ClassVar[str] = "opt_sp"
+    script_roles: ClassVar[tuple[str, ...]] = ("opt_sp", "sp")
+    """A custom prediction script can score a fixed geometry without optimizing it."""
     label: ClassVar[str] = "MLIP"
     options_cls: ClassVar[type[MlipOptions]] = MlipOptions
     template_starter: ClassVar[str] = (

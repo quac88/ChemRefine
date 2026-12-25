@@ -1,13 +1,18 @@
 # Workflow library
 
-Start from an example that ships with your installation. Search by molecule, method,
-engine or DOI in **Workflow library** in the [local GUI](../workflow/builder.md).
-Filter by scientific goal or software, or choose **Paper examples** for entries with
+Start from an example that ships with your installation. Search by role, molecule,
+method, engine or DOI in **Workflow library** in the [local GUI](../workflow/builder.md).
+Filter by goal, role or software, or choose **Paper examples** for entries with
 citations. Check the included files. Select **Copy and open in builder** to create the
 suggested new folder on the displayed host. You can also type a new path or use
 **Browse…** to choose an existing parent folder. A relative folder name in the desktop
 app starts in your home directory. If a destination already exists, choose a different
 name. The copy will never replace an existing folder.
+
+Select a role in the example preview for its scientific contract. **Explore 61 roles**
+opens the full directory in Builder, including roles without a bundled example.
+Results and project versions also show role details where the stored records
+identify them. Reviewing a contract does not run a job or modify a saved version.
 
 ## Find and copy a workflow
 

@@ -709,7 +709,17 @@ class Config(BaseModel):
     @classmethod
     def _normalize_legacy_yaml(cls, data: Any) -> Any:
         """Rewrite v1.3.1's keys before validation."""
-        return config_legacy.normalize(data) if isinstance(data, dict) else data
+        raw = config_legacy.normalize(data) if isinstance(data, dict) else data
+        if isinstance(raw, dict) and raw.get("role_plan") is not None:
+            from chemrefine.roles import compile_plan
+
+            if not isinstance(raw["role_plan"], dict) or not raw["role_plan"]:
+                raise ValueError("Provide a versioned scientific role plan.")
+            try:
+                return {**compile_plan(raw), "role_plan": raw["role_plan"]}
+            except ConfigError as exc:
+                raise ValueError(str(exc)) from None
+        return raw
 
     template_dir: Annotated[Path, USER_PATH] = Path("./templates")
     scratch_dir: Annotated[Path | None, USER_PATH] = None
@@ -794,6 +804,12 @@ class Config(BaseModel):
     they are facts about the machine, not about a step: one install serves every step that
     uses it. Every value here is held to the same shell-safety rule and warned about when it
     names an absent path, whatever kind of path it is."""
+    role_plan: dict[str, Any] | None = Field(default=None, exclude_if=lambda value: value is None)
+    """Optional versioned scientific roles, evidence and directed record connections.
+
+    A draft may be saved before all references are resolved. Validation reviews
+    the entire plan and merges its explicit controls into the executable steps.
+    """
     steps: list[StepConfig]
 
     @field_validator("template_dir", "output_dir", "scratch_dir")

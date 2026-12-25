@@ -214,6 +214,15 @@ def _underscored_engine_imports(tree: ast.AST) -> list[str]:
 
 #: Core files that may name an engine, each with the reason it must.
 _CORE_MAY_NAME: dict[str, str] = {
+    # These five documentary tables are checked byte-for-byte against the reviewed
+    # task inventory. Implementation choices come only from the engine registry.
+    **dict.fromkeys(
+        (
+            f"data/roles/{table}.csv"
+            for table in ("tasks", "fields", "ports", "handoffs", "review-cases")
+        ),
+        "the published scientific catalog identifies the providers in its examples",
+    ),
     "compute_ibm.py": "the external IBM Runtime SDK names its distribution and account file",
     "cloud_worker.py": "pins the bundled software extra installed on default cloud workers",
     "config_legacy.py": "translates v1.3.1's spellings into the engines that replace them, "

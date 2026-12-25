@@ -46,6 +46,17 @@ class OrcaEngine(JobEngine):
 
     name: ClassVar[str] = "orca"
     label: ClassVar[str] = "ORCA"
+
+    @property
+    def supports_role_forces(self) -> bool:
+        """Restrict direct analytic gradient claims to this native writer."""
+        return self.name == OrcaEngine.name
+
+    @staticmethod
+    def role_intent(text: str) -> str:
+        """Read the concrete template role for the opt-in scientific plan."""
+        return inspect.role_intent(text)
+
     template_suffix: ClassVar[str] = "inp"
     output_suffix: ClassVar[str] = "out"
     template_starter: ClassVar[str] = (

@@ -228,6 +228,688 @@ function taskDescription(key) {
   return { title, input, result };
 }
 
+// The role graph records scientific intent. Its step references point into
+// the same steps used by the execution forms, the YAML editor and the runner.
+// Inference only affects the view until the user explicitly changes a role.
+function rolePlanner() {
+  return {
+    scientific: {
+      selected: "",
+      inferred: null,
+      report: null,
+      message: "",
+      revision: 0,
+      timer: null,
+      busy: false,
+      picking: false,
+      replacing: "",
+      query: "",
+      kind: "",
+      follows: "",
+      previous: null,
+      reference: "",
+      record: "",
+    },
+    rolesEnabled() {
+      return !this.staticMode && !!this.schema.roles?.roles?.length;
+    },
+    roleInfo(code) {
+      return this.schema.roles?.roles?.find((item) => item.id === code);
+    },
+    recordInfo(code) {
+      return this.schema.roles?.records?.find((item) => item.id === code);
+    },
+    roleName(code) {
+      return this.roleInfo(code)?.name || code || "Unassigned role";
+    },
+    recordName(code) {
+      return this.recordInfo(code)?.name || code;
+    },
+    roleNames(codes) {
+      return (Array.isArray(codes) ? codes : []).map((code) => this.roleName(code)).join(" → ");
+    },
+    roleMode(code) {
+      return (
+        {
+          calculation: "Calculation",
+          input: "Input",
+          attached: "Step option",
+          report: "Report",
+          review: "Local review",
+          external: "External work",
+        }[this.roleInfo(code)?.mode] || "Review required"
+      );
+    },
+    activeRolePlan() {
+      const plan = this.cfg.role_plan ?? this.scientific.inferred;
+      if (!Array.isArray(plan?.nodes) || (plan.links !== undefined && !Array.isArray(plan.links)))
+        return null;
+      const ids = new Set();
+      for (const node of plan.nodes) {
+        if (!node?.id || typeof node.id !== "string" || ids.has(node.id)) return null;
+        ids.add(node.id);
+      }
+      if (plan.links?.some((link) => !link || typeof link !== "object")) return null;
+      return plan.links ? plan : { ...plan, links: [] };
+    },
+    roleCounts() {
+      const count = (n, word) => n + " " + word + (n === 1 ? "" : "s");
+      return {
+        nodes: count(this.roleNodes().length, "role"),
+        steps: count(this.cfg.steps.length, "execution step"),
+        links: count(this.activeRolePlan()?.links.length || 0, "connection"),
+      };
+    },
+    roleNodes() {
+      return this.activeRolePlan()?.nodes ?? [];
+    },
+    selectedRole() {
+      const nodes = this.roleNodes();
+      return nodes.find((node) => node.id === this.scientific.selected) || nodes[0];
+    },
+    selectedRoleStep() {
+      if (this.scientific.picking) return null;
+      return this.selectedRole()?.step;
+    },
+    roleStep(node) {
+      return this.cfg.steps.find((step) => step.step === node?.step);
+    },
+    rolesAtStep(number) {
+      return this.roleNodes()
+        .filter((node) => node.step === number)
+        .map((node) => node.role);
+    },
+    scientificStepLabel(step) {
+      return (
+        this.roleNames(this.rolesAtStep(step.step)) ||
+        step.name ||
+        taskDescription(operationKey(step.operation)).title
+      );
+    },
+    roleNodeTitle(id) {
+      const index = this.roleNodes().findIndex((node) => node.id === id);
+      return index < 0
+        ? "Missing source"
+        : index + 1 + " · " + this.roleName(this.roleNodes()[index].role);
+    },
+    roleStatus(id) {
+      return this.scientific.report?.nodes?.find((item) => item.id === id);
+    },
+    linkStatus(link) {
+      return this.scientific.report?.links?.find(
+        (row) =>
+          row.source === link.source && row.target === link.target && row.record === link.record,
+      );
+    },
+    roleStatusText(status) {
+      return { ready: "Ready", review: "Review", blocked: "Blocked" }[status] || "Draft";
+    },
+    roleActivity(node) {
+      const step = this.roleStep(node);
+      const where = step
+        ? "Step " + step.step + " · " + this.softwareTitle(step.engine)
+        : this.roleMode(node.role);
+      return node.evidence?.revision ? where + " · Evidence recorded" : where;
+    },
+    selectRole(id) {
+      Object.assign(this.scientific, { selected: id, picking: false, replacing: "", record: "" });
+      this.showTab("left", "builder");
+      this.$nextTick?.(() => {
+        const section = this.$refs?.roleEditor;
+        if (
+          section &&
+          (section.getBoundingClientRect().top < 75 ||
+            section.getBoundingClientRect().top > window.innerHeight - 140)
+        )
+          section.scrollIntoView({ block: "start" });
+      });
+    },
+    async openRolesFromLibrary() {
+      await this.showPage("builder");
+      if (this.page === "builder") this.browseRoles();
+    },
+    browseRoles(replace = "", follows = "") {
+      Object.assign(this.scientific, {
+        picking: true,
+        replacing: replace,
+        query: "",
+        kind: "",
+        follows,
+      });
+      this.showTab("left", "builder");
+      this.showTab("right", "plan");
+      this.$nextTick?.(() => this.$refs?.roleSearch?.focus());
+    },
+    matchedRoles() {
+      const { kind, query, follows } = this.scientific;
+      const words = query.toLowerCase().trim().split(/\s+/);
+      const upstream = this.roleNodes().find((node) => node.id === follows);
+      const next = new Set(
+        (this.schema.roles?.handoffs || [])
+          .filter((h) => h.source === upstream?.role)
+          .map((h) => h.target),
+      );
+      return (this.schema.roles?.roles || []).filter((item) => {
+        if ((kind && kind !== item.kind) || (upstream && !next.has(item.id))) return false;
+        if (!query.trim()) return true;
+        const ports = [...item.inputs, ...item.outputs].flatMap((p) => [
+          p.record,
+          this.recordName(p.record),
+        ]);
+        const text = [item.id, item.name, item.kind, item.unit, item.inventory, ...ports]
+          .join(" ")
+          .toLowerCase();
+        return words.every((word) => text.includes(word));
+      });
+    },
+    libraryRoles() {
+      const offered = new Set(this.library.rows.flatMap((row) => row.roles || []));
+      return (this.schema.roles?.roles || []).filter((role) => offered.has(role.id));
+    },
+    roleKinds() {
+      return Array.from(new Set((this.schema.roles?.roles || []).map((item) => item.kind)));
+    },
+    roleHandoffs(source, target) {
+      return (this.schema.roles?.handoffs || []).filter(
+        (item) => item.source === source && (!target || item.target === target),
+      );
+    },
+    roleCases(code) {
+      return (this.schema.roles?.cases || []).filter((item) => item.tasks?.includes(code));
+    },
+    rolePorts(code, direction) {
+      const ports = this.roleInfo(code)?.[direction] || [];
+      return Array.from(new Set(ports.map((p) => p.record)));
+    },
+    roleHighlights(code, direction) {
+      const ports = this.roleInfo(code)?.[direction] || [];
+      const primary = ports.filter((port) => ["Requires", "Produces"].includes(port.role));
+      return (
+        (primary.length ? primary : ports)
+          .slice(0, 3)
+          .map((port) => this.recordName(port.record))
+          .join(" · ") || "See contract"
+      );
+    },
+    inspectRole(code) {
+      this.scientific.record = "";
+      this.scientific.reference = code;
+      this.$nextTick?.(() => {
+        const panel = this.$refs?.roleReference;
+        if (panel) {
+          panel.scrollTop = 0;
+          if (!panel.open) panel.showModal();
+        }
+      });
+    },
+    roleLinks(id) {
+      return (this.activeRolePlan()?.links || []).filter((edge) => edge.target === id);
+    },
+    roleSourceOptions(node, record) {
+      const nodes = this.roleNodes();
+      return nodes
+        .slice(
+          0,
+          nodes.findIndex((item) => item.id === node.id),
+        )
+        .filter((item) => this.rolePorts(item.role, "outputs").includes(record));
+    },
+    roleLinkInputs(node) {
+      return this.rolePorts(node.role, "inputs").filter(
+        (code) => this.roleSourceOptions(node, code).length,
+      );
+    },
+    roleConnected(node, record) {
+      return this.roleLinks(node.id).find((edge) => edge.record === record)?.source || "";
+    },
+    linkConditions(edge) {
+      const source = this.roleNodes().find((node) => node.id === edge.source);
+      const target = this.roleNodes().find((node) => node.id === edge.target);
+      if (!source?.role || !target?.role) return "";
+      return this.roleHandoffs(source.role, target.role)
+        .map((rule) => rule.requirement)
+        .join(" ");
+    },
+    roleChoices(node) {
+      return this.roleInfo(node?.role)?.bindings || [];
+    },
+    roleBindingTitle(option) {
+      return [this.softwareTitle(option.engine), option.operation, option.algorithm]
+        .filter(Boolean)
+        .join(" · ");
+    },
+    roleBindingIndex(node) {
+      const step = this.roleStep(node);
+      if (!step?.engine) return -1;
+      return this.roleChoices(node).findIndex(
+        (item) =>
+          foldEngineName(item.engine) === foldEngineName(step.engine)?.replaceAll?.("_", "-") &&
+          (!item.operation ||
+            !step.operation ||
+            operationKey(item.operation) === operationKey(step.operation)) &&
+          (!item.algorithm || item.algorithm === this.methodName(step)),
+      );
+    },
+    // Imported roles inherit the actual settings from their bound execution
+    // step. For instance a selection of five structures must never display one.
+    settingSource(code, step) {
+      if (code === "T06") return step;
+      if (["T28", "T29", "T30"].includes(code)) return step?.sample;
+      if (code === "T37") return step?.options?.circuit_export;
+      return step?.options;
+    },
+    roleSettings(node) {
+      const source = this.settingSource(node.role, this.roleStep(node));
+      const fallbackFromStep = node.role === "T06" ? this.cfg : {};
+      return Object.entries(this.roleInfo(node.role)?.defaults || {}).map(([key, fallback]) => ({
+        key,
+        fallback,
+        value: node.settings?.[key] ?? source?.[key] ?? fallbackFromStep[key] ?? fallback,
+        title: key.replaceAll("_", " "),
+      }));
+    },
+    // Lock out execution while editing a role plan, even if the last check
+    // returned ready. A manually loaded step-only document retains its old run path.
+    roleRunBlocked() {
+      return (
+        !!this.cfg.role_plan &&
+        (this.dirty() ||
+          this.rawEdit ||
+          this._timer !== null ||
+          !this.scientific.report?.ready ||
+          this.scientific.busy)
+      );
+    },
+    queueRoleReview() {
+      if (!this.rolesEnabled()) return;
+      const ui = this.scientific;
+      clearTimeout(ui.timer);
+      ui.revision++;
+      ui.report = null;
+      ui.message = "";
+      ui.busy = false;
+      if (!this.cfg.role_plan && !this.cfg.steps.length) {
+        ui.inferred = null;
+        return;
+      }
+      ui.busy = true;
+      ui.timer = setTimeout(() => this.reviewRoles(), 180);
+    },
+    async reviewRoles(compile = false) {
+      if (!this.rolesEnabled()) return;
+      const ui = this.scientific;
+      clearTimeout(ui.timer);
+      ui.timer = null;
+      if (this.rawEdit || !this.methodOptionsReady()) {
+        ui.busy = false;
+        return;
+      }
+      ui.busy = true;
+      ui.message = "";
+      const revision = ++ui.revision;
+      const sent = JSON.stringify(this.cfg);
+      let message = "Could not check the role plan. Reconnect and try again.";
+      try {
+        const report = await this.api(
+          "POST",
+          compile ? "/api/roles/compile" : "/api/roles/preview",
+          { config: JSON.parse(sent) },
+          {
+            quiet: true,
+            onFailure: (reply) => {
+              message = reply.error || message;
+            },
+          },
+        );
+        if (revision !== ui.revision || this.rawEdit || sent !== JSON.stringify(this.cfg)) return;
+        if (!report) {
+          ui.message = message;
+          return;
+        }
+        ui.report = report;
+        ui.inferred = report.plan;
+        if (compile && report.ready && report.config) {
+          const config = this.withSteps(report.config);
+          if (this.cfg.role_plan && !config.role_plan) config.role_plan = this.cfg.role_plan;
+          this.commitPlan(
+            config,
+            this.selectedRole()?.id,
+            "Applied the plan to execution settings. Review and save before running.",
+          );
+        }
+      } finally {
+        if (revision === ui.revision) ui.busy = false;
+      }
+    },
+    resetRoleView() {
+      const ui = this.scientific;
+      clearTimeout(ui.timer);
+      Object.assign(ui, {
+        selected: "",
+        inferred: null,
+        report: null,
+        picking: false,
+        replacing: "",
+        follows: "",
+        kind: "",
+        query: "",
+        message: "",
+        busy: false,
+        previous: null,
+        record: "",
+        revision: ui.revision + 1,
+      });
+    },
+    planCopy() {
+      if (this.rawEdit || !this.methodOptionsReady()) return null;
+      const plan = this.activeRolePlan();
+      if (
+        (!plan && (this.cfg.steps.length || this.cfg.role_plan)) ||
+        (!this.cfg.role_plan && this.scientific.busy)
+      ) {
+        this.flash = "Check the existing plan before editing its roles.";
+        return null;
+      }
+      return JSON.parse(
+        JSON.stringify({ ...this.cfg, role_plan: plan || { version: 1, nodes: [], links: [] } }),
+      );
+    },
+    commitPlan(config, selected, notice = "") {
+      const previous = {
+        before: JSON.stringify(this.cfg),
+        after: JSON.stringify(config),
+        selected: this.selectedRole()?.id,
+      };
+      this.cfg = config;
+      this.rekeySteps();
+      Object.assign(this.scientific, {
+        previous,
+        picking: false,
+        replacing: "",
+        selected,
+        record: "",
+      });
+      this.flash = notice;
+      this.syncYaml();
+    },
+    canUndoPlan() {
+      const prior = this.scientific.previous;
+      return (
+        !!prior &&
+        !this.rawEdit &&
+        !Object.keys(this.methodDrafts).length &&
+        prior.after === JSON.stringify(this.cfg)
+      );
+    },
+    undoPlan() {
+      if (!this.canUndoPlan()) return;
+      const prior = this.scientific.previous;
+      this.cfg = JSON.parse(prior.before);
+      this.rekeySteps();
+      this.resetRoleView();
+      this.scientific.selected = prior.selected;
+      this.syncYaml();
+    },
+    invalidateEvidence(plan, id) {
+      const changed = new Set([id]);
+      const queue = [id];
+      while (queue.length) {
+        const source = queue.pop();
+        for (const link of plan.links) {
+          if (link.source === source && !changed.has(link.target)) {
+            changed.add(link.target);
+            queue.push(link.target);
+          }
+        }
+      }
+      for (const node of plan.nodes) {
+        if (changed.has(node.id)) delete node.evidence;
+      }
+    },
+    roleInputs(node) {
+      const merged = { ...node.inputs };
+      for (const edge of this.roleLinks(node.id)) {
+        const producer = this.roleNodes().find((item) => item.id === edge.source);
+        const outputs = producer?.evidence?.outputs;
+        if (outputs && Object.hasOwn(outputs, edge.record))
+          merged[edge.record] = outputs[edge.record];
+      }
+      return JSON.parse(JSON.stringify(merged));
+    },
+    writeRoleEvidence(id, evidence, inputs) {
+      const config = this.planCopy();
+      const node = config?.role_plan.nodes.find((item) => item.id === id);
+      if (!node || evidence?.role !== node.role) return false;
+      if (this.roleInfo(node.role)?.mode === "report") delete node.step;
+      this.invalidateEvidence(config.role_plan, id);
+      Object.assign(node, { evidence, inputs, settings: evidence.settings || {} });
+      this.commitPlan(config, id, "Evidence added to this role. Save to retain it.");
+      return true;
+    },
+    chooseRole(code) {
+      const role = this.roleInfo(code);
+      if (!role) return;
+      const config = this.planCopy();
+      if (!config) return;
+      const plan = config.role_plan;
+      const target = plan.nodes.find((node) => node.id === this.scientific.replacing);
+      if (target) {
+        if (target.role !== code) {
+          if (target.step && !this.soleCalculation(target) && role.mode === "calculation") {
+            delete target.step;
+          } else if (target.step && this.soleCalculation(target) && role.mode !== "calculation") {
+            this.flash =
+              "This role owns a calculation. Replace it with another calculation or remove it first.";
+            return;
+          } else if (!["attached", "report", "calculation"].includes(role.mode)) delete target.step;
+          if (
+            !window.confirm(
+              "Replace this role and remove its connections and review evidence? Existing step options are kept for review.",
+            )
+          )
+            return;
+          this.invalidateEvidence(plan, target.id);
+          plan.links = plan.links.filter(
+            (link) => link.source !== target.id && link.target !== target.id,
+          );
+          delete target.settings;
+          delete target.inputs;
+          target.role = code;
+        }
+        this.commitPlan(config, target.id);
+        return;
+      }
+      let id;
+      do {
+        id = "r" + ++this._uid;
+      } while (plan.nodes.some((node) => node.id === id));
+      const node = { id, role: code };
+      plan.nodes.push(node);
+      this.commitPlan(config, id);
+    },
+    soleCalculation(node) {
+      return !!node.step && !["attached", "report"].includes(this.roleInfo(node.role)?.mode);
+    },
+    orderRoleSteps(config, removed = null) {
+      const plan = config.role_plan;
+      const order = plan.nodes
+        .filter((node) => this.soleCalculation(node))
+        .map((node) => node.step);
+      const steps = config.steps.filter((step) => step.step !== removed);
+      const numbers = new Set(steps.map((step) => step.step));
+      if (numbers.size !== steps.length || !steps.every((step) => Number.isInteger(step.step))) {
+        this.flash = "Repair duplicate or invalid step numbers in the YAML first.";
+        return false;
+      }
+      const inOrder = Array.from(new Set([...order.filter((n) => numbers.has(n)), ...numbers]));
+      const number = new Map(inOrder.map((old, i) => [old, i + 1]));
+      for (const node of plan.nodes) {
+        if (node.step === removed) delete node.step;
+        else if (number.has(node.step)) node.step = number.get(node.step);
+      }
+      config.steps = inOrder.map((old, i) => {
+        const step = steps.find((item) => item.step === old);
+        step.step = i + 1;
+        const source = step.options?.source;
+        if (source && typeof source === "object" && number.has(source.step))
+          source.step = number.get(source.step);
+        return step;
+      });
+      return true;
+    },
+    bindRole(id, value) {
+      const config = this.planCopy();
+      const node = config?.role_plan.nodes.find((item) => item.id === id);
+      const binding = this.roleChoices(node)[Number(value)];
+      if (!node || !binding || value === "") return;
+      let step = config.steps.find((item) => item.step === node.step);
+      if (!step) {
+        step = { step: Math.max(0, ...config.steps.map((item) => item.step)) + 1 };
+        config.steps.push(step);
+        node.step = step.step;
+      } else if (
+        step.engine &&
+        (step.template || step.options || this.savedPath) &&
+        !window.confirm(
+          "Update the implementation? Review all retained settings and template files before running.",
+        )
+      )
+        return;
+      this.invalidateEvidence(config.role_plan, id);
+      step.engine = binding.engine;
+      if (binding.operation) step.operation = binding.operation;
+      if (binding.algorithm && binding.algorithm !== this.methodName(step))
+        step.options = { ...step.options, algorithm: binding.algorithm };
+      if (!this.orderRoleSteps(config)) return;
+      this.commitPlan(
+        config,
+        id,
+        binding.template ? "Check the requested calculation in the method template." : "",
+      );
+    },
+    attachRole(id, value) {
+      const config = this.planCopy();
+      const node = config?.role_plan.nodes.find((item) => item.id === id);
+      if (!node) return;
+      this.invalidateEvidence(config.role_plan, id);
+      if (value === "") delete node.step;
+      else {
+        node.step = Number(value);
+        delete node.inputs;
+        for (const field of this.roleSettings(node)) {
+          const source = this.settingSource(node.role, this.roleStep(node));
+          if (
+            source?.[field.key] !== undefined ||
+            (field.key === "count" && source?.window_kcalmol != null)
+          )
+            continue;
+          node.settings ||= {};
+          node.settings[field.key] = field.value;
+        }
+      }
+      this.commitPlan(config, id);
+    },
+    editRoleSetting(id, field, raw) {
+      const config = this.planCopy();
+      const node = config?.role_plan.nodes.find((item) => item.id === id);
+      if (!node) return;
+      this.invalidateEvidence(config.role_plan, id);
+      node.settings ||= {};
+      const bound = config.steps.find((step) => step.step === node.step);
+      const source = this.settingSource(node.role, bound);
+      if (raw === "") {
+        delete node.settings[field.key];
+      } else {
+        const value = typeof field.fallback === "number" ? Number(raw) : raw;
+        node.settings[field.key] = value;
+        // If compilation or a previous workflow already materialized this value,
+        // track the user's edit there as well so the two views remain consistent.
+        if (source && typeof source === "object" && Object.hasOwn(source, field.key))
+          source[field.key] = value;
+      }
+      this.commitPlan(config, id);
+    },
+    wireRole(id, record, source) {
+      const config = this.planCopy();
+      if (!config) return;
+      const plan = config.role_plan;
+      const node = plan.nodes.find((item) => item.id === id);
+      if (!node) return;
+      if (source && !this.roleSourceOptions(node, record).some((from) => from.id === source))
+        return;
+      if (source === this.roleConnected(node, record)) return;
+      this.invalidateEvidence(plan, id);
+      plan.links = plan.links.filter((link) => link.target !== id || link.record !== record);
+      if (source) plan.links.push({ source, target: id, record });
+      this.commitPlan(config, id);
+    },
+    moveRole(id, delta) {
+      const config = this.planCopy();
+      if (!config) return;
+      const plan = config.role_plan;
+      const i = plan.nodes.findIndex((item) => item.id === id);
+      if (i < 0 || i + delta < 0 || i + delta >= plan.nodes.length) return;
+      const [node] = plan.nodes.splice(i, 1);
+      plan.nodes.splice(i + delta, 0, node);
+      const position = new Map(plan.nodes.map((item, index) => [item.id, index]));
+      if (plan.links.some((edge) => position.get(edge.source) >= position.get(edge.target))) {
+        this.flash =
+          "A source must come before its consumers. Disconnect the input before moving it.";
+        return;
+      }
+      if (!this.orderRoleSteps(config)) return;
+      this.commitPlan(
+        config,
+        id,
+        "Check template paths and previous-step references after reordering.",
+      );
+    },
+    removeRole(id) {
+      const config = this.planCopy();
+      if (!config) return;
+      const plan = config.role_plan;
+      const i = plan.nodes.findIndex((item) => item.id === id);
+      const node = plan.nodes[i];
+      if (!node) return;
+      const drop =
+        this.soleCalculation(node) &&
+        !plan.nodes.some(
+          (item) => item.id !== id && this.soleCalculation(item) && item.step === node.step,
+        )
+          ? node.step
+          : null;
+      if (
+        drop &&
+        config.steps.some(
+          (item) =>
+            item.step !== drop &&
+            (item.options?.source?.step === drop ||
+              (this.roleStep(node)?.name &&
+                item.options?.source?.step === this.roleStep(node).name)),
+        )
+      ) {
+        this.flash =
+          "Another step uses this result. Change its source before removing the calculation.";
+        return;
+      }
+      if (
+        !window.confirm(
+          "Remove this role and its connections? " +
+            (drop
+              ? "Its execution step is removed and any attached roles will need reassignment."
+              : "Other execution settings are kept."),
+        )
+      )
+        return;
+      this.invalidateEvidence(plan, id);
+      plan.nodes.splice(i, 1);
+      plan.links = plan.links.filter((edge) => edge.source !== id && edge.target !== id);
+      if (drop && !this.orderRoleSteps(config, drop)) return;
+      this.commitPlan(config, plan.nodes[Math.min(i, plan.nodes.length - 1)]?.id || "");
+    },
+  };
+}
+
 function desktopLink(event) {
   const link = event.target.closest?.("a[href]");
   if (!link || (link.protocol === "https:" && link.target === "_blank")) return;
@@ -240,6 +922,7 @@ function desktopLink(event) {
 // biome-ignore lint/correctness/noUnusedVariables: the page is the caller
 function builder() {
   return {
+    ...rolePlanner(),
     token: sessionToken(),
     staticMode: false,
     serverHost: "",
@@ -361,6 +1044,7 @@ function builder() {
     library: {
       rows: [],
       scope: "All",
+      role: "",
       query: "",
       engine: "",
       category: "",
@@ -383,8 +1067,245 @@ function builder() {
       result: "",
     },
     ssh: { name: "", directory: "", runs: [], plan: null, busy: false, message: "", revision: 0 },
+    batch: {
+      name: "",
+      directory: "",
+      partition: "cpu-preempt",
+      account: "",
+      cpus: 4,
+      gpus: 0,
+      memory: 8,
+      minutes: 15,
+      python: "",
+      partitions: [],
+      checked: "",
+      ready: false,
+      busy: false,
+      plan: null,
+      runs: [],
+      message: "",
+      epoch: 0,
+    },
+    setupWorker: { busy: false, name: "", message: "", extra: "core" },
+    workerPython() {
+      return "~/.local/share/chemrefine/workers/" + this.schema.chemrefine_version + "/bin/python";
+    },
+    workerExtras() {
+      return [
+        ...new Set(Object.values(this.schema.engines || {}).flatMap((d) => d.backend_extras || [])),
+      ].sort();
+    },
+    async installWorker(machine) {
+      const w = this.setupWorker;
+      if (
+        this.staticMode ||
+        !this.desktopMode ||
+        this.page !== "compute" ||
+        !machine.host ||
+        w.busy ||
+        !this.supports("remote")
+      )
+        return;
+      const extra = w.extra;
+      const epoch = this.batch.epoch;
+      if (
+        !window.confirm(
+          "Install ChemRefine " +
+            this.schema.chemrefine_version +
+            " (" +
+            extra +
+            ") on " +
+            machine.host +
+            "? This creates a private environment under ~/.local/share/chemrefine/workers and downloads Python dependencies on that host. No jobs will run.",
+        )
+      )
+        return;
+      Object.assign(w, {
+        busy: true,
+        name: machine.name,
+        message: "Preparing the private worker… This can take several minutes.",
+      });
+      try {
+        const reply = await this.privateRequest("install-worker", {
+          name: machine.name,
+          confirm: true,
+          extra,
+        });
+        w.message = reply
+          ? "Installed · " + reply.python + ". Test the connection to verify access."
+          : this.flash;
+        if (
+          reply &&
+          machine.kind === "cluster" &&
+          this.page === "compute" &&
+          epoch === this.batch.epoch &&
+          !this.batch.busy
+        ) {
+          this.chooseCluster(machine);
+          this.batch.python = reply.python;
+        }
+      } finally {
+        w.busy = false;
+      }
+    },
+    schedulerHost(host) {
+      return /^(g2|ganymede2(?:\.(?:circ\.)?utdallas\.edu)?|g2-l-0[12])\.?$/i.test(host || "");
+    },
+    chooseClusterByName() {
+      const target = this.clusterTargets().find((t) => t.name === this.batch.name);
+      this.resetCluster(true);
+      if (target) this.chooseCluster(target);
+    },
+    clusterTargets() {
+      return this.compute.targets.filter((t) => t.kind === "cluster");
+    },
+    async g2Preset() {
+      if (this.page !== "compute" || this.compute.busy) return;
+      this.connection.kind = "cluster";
+      const pending = this.connectionChanged();
+      Object.assign(this.connection, { name: "Ganymede2", host: "g2", cores: "4", gpus: "" });
+      await pending;
+      this.$nextTick?.(() => this.$refs?.sshHost?.focus());
+    },
+    chooseCluster(machine) {
+      const b = this.batch;
+      if (!machine || b.busy) return;
+      this.resetCluster(true);
+      Object.assign(b, {
+        name: machine.name,
+        partition: this.schedulerHost(machine.host) ? "cpu-preempt" : "",
+        cpus: Math.min(4, machine.max_cores),
+        gpus: 0,
+        account: "",
+        python: "",
+        minutes: 15,
+        memory: 8,
+      });
+      this.$nextTick?.(() => this.$refs?.batchPanel?.scrollIntoView({ block: "nearest" }));
+    },
+    resetCluster(connection = false) {
+      const b = this.batch;
+      b.epoch++;
+      b.plan = null;
+      b.message = "";
+      if (connection) Object.assign(b, { checked: "", ready: false, partitions: [] });
+    },
+    clusterPayload() {
+      const b = this.batch;
+      return {
+        name: b.name,
+        directory: b.directory.trim(),
+        partition: b.partition.trim(),
+        account: b.account.trim(),
+        cpus: Number(b.cpus),
+        gpus: Number(b.gpus),
+        memory_gb: Number(b.memory),
+        minutes: Number(b.minutes),
+        python: b.python.trim() || this.workerPython(),
+      };
+    },
+    async clusterAction(action, run = null) {
+      const b = this.batch;
+      if (this.staticMode || b.busy || this.page !== "compute") return;
+      const payload = this.clusterPayload();
+      if (!this.supports("remote") && !["plan", "runs"].includes(action)) return;
+      const connection = { name: payload.name, python: payload.python };
+      const id = JSON.stringify(connection);
+      const snapshot = JSON.stringify(payload);
+      let request;
+      if (action === "check") {
+        if (!b.name) return;
+        this.resetCluster(true);
+        request = connection;
+      } else if (action === "plan") {
+        if (!b.name || !payload.directory || !payload.partition) return;
+        this.resetCluster();
+        request = payload;
+      } else if (action === "launch") {
+        if (!b.ready || b.checked !== id || !b.plan?.approval || b.plan.snapshot !== snapshot)
+          return;
+        if (
+          !window.confirm(
+            "Submit one Slurm job to " +
+              b.name +
+              " on " +
+              payload.partition +
+              " for up to " +
+              payload.minutes +
+              " minutes? Only submit trusted workflows.",
+          )
+        )
+          return;
+        request = { ...payload, approve: b.plan.approval };
+        b.plan = null;
+      } else if (action === "recover" || action === "cancel") {
+        if (!run?.run_id) return;
+        request = { run_id: run.run_id };
+        if (action === "cancel") {
+          if (
+            !run.job_id ||
+            !window.confirm(
+              "Cancel Slurm job " +
+                run.job_id +
+                " on " +
+                run.profile +
+                "? Running work may be lost.",
+            )
+          )
+            return;
+          request.confirm = true;
+        }
+      } else if (action !== "runs") return;
+      const epoch = b.epoch;
+      b.busy = true;
+      b.message = {
+        plan: "Reviewing local files…",
+        check: "Checking the scheduler, partitions and worker…",
+        launch: "Transferring and submitting once…",
+        recover: "Checking Slurm and verifying any completed results…",
+        cancel: "Requesting cancellation…",
+        runs: "Reading local receipts…",
+      }[action];
+      try {
+        const response = await this.api(
+          request ? "POST" : "GET",
+          "/api/cluster/" + action,
+          request,
+        );
+        if (epoch !== b.epoch || this.page !== "compute") return;
+        if (!response) {
+          b.message = this.flash;
+          return;
+        }
+        b.message = "";
+        if (action === "check") {
+          b.partitions = response.partitions;
+          b.ready = response.ready;
+          b.checked = id;
+          b.message = response.message;
+          if (!b.partition && b.partitions.length === 1) b.partition = b.partitions[0];
+        } else if (action === "plan") {
+          if (snapshot === JSON.stringify(this.clusterPayload()))
+            b.plan = { ...response, snapshot };
+        } else if (action === "runs") {
+          b.runs = response.runs;
+          if (!b.runs.length) b.message = "No Slurm runs on this device.";
+        } else {
+          b.runs = [response, ...b.runs.filter((row) => row.run_id !== response.run_id)];
+          b.message =
+            response.message ||
+            (action === "launch"
+              ? "Submission recorded. Use Check and collect to refresh status."
+              : "Updated the saved job receipt.");
+        }
+      } finally {
+        b.busy = false;
+      }
+    },
     sshTargets() {
-      return this.compute.targets.filter((t) => t.host);
+      return this.compute.targets.filter(
+        (t) => t.host && t.kind !== "cluster" && !this.schedulerHost(t.host),
+      );
     },
     clearSSH() {
       this.ssh.revision++;
@@ -587,7 +1508,7 @@ function builder() {
       if (this.connection.kind === "elastic") {
         this.connection.kind = "ibm";
         await this.showPage("cloud");
-      } else if (this.desktopMode && ["ssh", "cloud"].includes(this.connection.kind)) {
+      } else if (this.desktopMode && ["ssh", "cloud", "cluster"].includes(this.connection.kind)) {
         const reply = await this.api("GET", "/api/compute/ssh-aliases", undefined, { quiet: true });
         if (revision === setup.revision) setup.aliases = reply?.aliases || [];
       }
@@ -666,7 +1587,9 @@ function builder() {
     },
     poolTargets() {
       return [
-        ...this.compute.targets.map((item) => ({ name: item.name, label: this.targetName(item) })),
+        ...this.compute.targets
+          .filter((t) => t.kind !== "cluster" && !this.schedulerHost(t.host))
+          .map((item) => ({ name: item.name, label: this.targetName(item) })),
         ...this.compute.clouds.map((item) => ({
           name: item.name,
           label: `${item.name} · ${item.provider.toUpperCase()} · ${item.region}`,
@@ -1548,6 +2471,7 @@ function builder() {
       return {
         create: "Create a project",
         workflow: "Register a workflow",
+        working: "Register a saved role workflow",
         result: "Add a local result",
         dataset: "Assemble a dataset",
         publish: "Review publication",
@@ -1558,6 +2482,7 @@ function builder() {
       return {
         create: "Create project",
         workflow: "Save workflow version",
+        working: "Save role workflow version",
         result: "Add result",
         dataset: "Save dataset",
         publish: "Publish to readers",
@@ -1745,6 +2670,7 @@ function builder() {
       t.error = "";
       const d = this.draft;
       d.kind = kind;
+      if (kind === "working") d.source = this.savedPath || "";
       if (kind) this.$nextTick?.(() => this.$refs.teamDraft?.scrollIntoView({ block: "nearest" }));
       if (kind === "workflow") {
         const data = await this.teamCall("/api/workflows", undefined);
@@ -1849,7 +2775,14 @@ function builder() {
       const d = this.draft,
         t = this.team;
       const change = { kind: d.kind };
-      if (d.kind === "workflow") change.identifier = d.source;
+      if (d.kind === "working")
+        Object.assign(change, {
+          path: d.source.trim(),
+          key: d.key.trim(),
+          version: d.version.trim(),
+          title: d.title.trim(),
+        });
+      else if (d.kind === "workflow") change.identifier = d.source;
       else if (d.kind === "result")
         Object.assign(change, { revision: d.source, workflow: d.workflow || null });
       else if (d.kind === "dataset")
@@ -1946,6 +2879,7 @@ function builder() {
       this.cloud.refreshId++;
       clearTimeout(this.cloud.timer);
       if (this.page === "compute" && page !== "compute") {
+        this.resetCluster(true);
         this.resetIBM();
         this.sshSetup.revision++;
         this.sshSetup.busy = false;
@@ -1974,6 +2908,8 @@ function builder() {
       return Array.from(new Set(this.library.rows.map((entry) => entry.category))).sort();
     },
     libraryTasks(row) {
+      if (row?.roles?.length && this.rolesEnabled())
+        return row.roles.map((id) => this.roleName(id));
       return (row?.operations || []).map((name) => {
         const engine = this.schema.engines?.[name];
         return taskDescription(engine ? engine.starter_operation || "@template" : name).title;
@@ -1994,6 +2930,7 @@ function builder() {
       const { rows, engine, query, scope, category } = this.library;
       const words = query.toLowerCase().trim().split(/\s+/);
       return rows.filter(({ xyz: _xyz, suggested_folder: _folder, ...item }) => {
+        if (this.library.role && !item.roles?.includes(this.library.role)) return false;
         if (category && item.category !== category) return false;
         if (engine && !item.engines.includes(engine)) return false;
         if (scope === "Paper examples" && !item.doi) return false;
@@ -2207,6 +3144,7 @@ function builder() {
     },
 
     async updateInventory(method, url, body) {
+      this.resetCluster(true);
       this.clearSSH();
       if (this.compute.busy) return false;
       this.clearFit();
@@ -2233,7 +3171,13 @@ function builder() {
       return this.updateInventory("GET", "/api/compute");
     },
     targetName(machine) {
-      const types = { local: "Local", slurm: "Slurm", ssh: "SSH", cloud: "Cloud VM" };
+      const types = {
+        local: "Local",
+        slurm: "Slurm",
+        ssh: "SSH",
+        cluster: "Remote Slurm",
+        cloud: "Cloud VM",
+      };
       return machine.name === "here" ? "This computer" : `${machine.name} · ${types[machine.kind]}`;
     },
     targetSummary(machine) {
@@ -2260,13 +3204,21 @@ function builder() {
       else {
         profile.max_cores = Number(cores);
         profile.max_gpus = gpus === "" ? null : Number(gpus);
-        if (kind === "ssh" || kind === "cloud") profile.host = host.trim();
+        if (["ssh", "cloud", "cluster"].includes(kind)) profile.host = host.trim();
+        if (kind !== "cluster" && this.schedulerHost(profile.host)) {
+          this.compute.message = "Ganymede 2 requires Remote Slurm. Choose Remote Slurm via SSH.";
+          return;
+        }
       }
       if (await this.updateInventory("POST", "/api/compute", profile)) {
         Object.assign(this.connection, { name: "", account: "", instance: "", host: "" });
         this.compute.message =
           kind === "ibm" ? "Reference saved. Test access to verify it." : "Target saved.";
-        if (profile.host) {
+        if (profile.kind === "cluster") {
+          this.chooseCluster(profile);
+          this.compute.message =
+            "Cluster saved. Check the scheduler and partitions before submitting.";
+        } else if (profile.host) {
           this.ssh.name = profile.name;
           this.sshSetup.checked = "";
           this.compute.message = "Target saved. Choose Test connection under Execution targets.";
@@ -2509,7 +3461,7 @@ function builder() {
         "slurm_array",
       ];
       const rank = Object.fromEntries(curated.map((key, i) => [key, i]));
-      return fieldSpecs(this.schema.config, ["steps", "executables"]).sort(
+      return fieldSpecs(this.schema.config, ["steps", "executables", "role_plan"]).sort(
         (a, b) => (rank[a.key] ?? 99) - (rank[b.key] ?? 99),
       );
     },
@@ -2963,6 +3915,7 @@ function builder() {
     // ---------------- the two panes ----------------
     syncYaml() {
       if (this.rawEdit) return; // text is the source of truth right now
+      this.queueRoleReview();
       this.report = null;
       clearTimeout(this._timer);
       this._timer = setTimeout(() => this.emitYaml(), 150);
@@ -3023,14 +3976,16 @@ function builder() {
     // treatment without any YAML to parse. The starter step lives here, so a stepless file
     // shows the same seeded step whether opened from the command line or through Open….
     refreshForm() {
+      this.resetRoleView();
       this.seedWorkflowDefaults(); // the form shows them; the file states them
       this.rekeySteps();
-      if (!this.cfg.steps.length) this.addStep();
+      if (!this.cfg.steps.length && !this.rolesEnabled()) this.addStep();
       this.syncExecRows();
     },
     async applyRaw() {
       if (await this.adopt(this.yamlText)) {
         this.rawEdit = false;
+        this.queueRoleReview();
         this.flash = "text applied to the form";
       }
     },
@@ -3181,7 +4136,7 @@ function builder() {
       return this.actionSpec(action).takes_target;
     },
     async launch(action) {
-      if (!this.supports("run")) return;
+      if (!this.supports("run") || this.roleRunBlocked()) return;
       // Only the four that accept one, and only when a step is actually chosen.
       const target = this.takesTarget(action) && this.runTarget ? this.runTarget : null;
       const where = target ? ` step ${target} of ` : " on ";
@@ -3873,7 +4828,10 @@ function builder() {
       if (!(await this.adopt(data.yaml_text))) return false;
       this.savedPath = data.path;
       this.pendingReload = null;
-      this.rawEdit = false;
+      if (this.rawEdit) {
+        this.rawEdit = false;
+        this.queueRoleReview();
+      }
       this.recents = rememberRecent(this.recents, data.path);
       this.forgetPreviousWorkflow();
       await this.recordOnDisk();
@@ -4196,6 +5154,143 @@ function builder() {
     },
 
     // ---------------- template editor ----------------
+    observation: {
+      role: "",
+      node: "",
+      source: "",
+      inputs: "",
+      settings: "",
+      pending: false,
+      result: null,
+      error: "",
+      demo: false,
+    },
+    inspectRoleInputs(code, id) {
+      const node = this.roleNodes().find((item) => item.id === id && item.role === code);
+      const action = this.schema.roles?.actions?.[code];
+      if (!node || !action) return;
+      const inputs = this.roleInputs(node);
+      this.observation = {
+        node: id,
+        role: code,
+        source: JSON.stringify(this.cfg),
+        pending: false,
+        error: "",
+        inputs: JSON.stringify(inputs, null, 2),
+        settings: JSON.stringify(
+          Object.keys(node.settings || {}).length ? node.settings : action.settings,
+          null,
+          2,
+        ),
+        result: null,
+        demo: false,
+      };
+      this.$refs.roleAction.showModal();
+    },
+    exampleEvidence() {
+      const a = this.observation;
+      const example = this.schema.roles?.actions?.[a.role];
+      if (!example || a.pending) return;
+      if (
+        a.inputs !== "{}" &&
+        !window.confirm(
+          "Replace the open editor inputs with this synthetic example? The saved workflow stays unchanged.",
+        )
+      )
+        return;
+      Object.assign(a, {
+        result: null,
+        error: "",
+        demo: true,
+        inputs: JSON.stringify(example.inputs, null, 2),
+        settings: JSON.stringify(example.settings, null, 2),
+      });
+    },
+    async importRoleRecords(event) {
+      const a = this.observation;
+      const file = event.target.files?.[0];
+      if (!file || a.pending) return;
+      event.target.value = "";
+      try {
+        if (file.size > 1048576) throw new Error();
+        const text = await file.text();
+        let data;
+        if (file.name.toLowerCase().endsWith(".xyz")) {
+          if (!["T50", "T51"].includes(a.role)) throw new Error();
+          const lines = text.trim().split(/\r?\n/);
+          const count = Number(lines[0]);
+          if (!Number.isInteger(count) || count < 1 || count > 96 || lines.length !== count + 2)
+            throw new Error();
+          const atoms = [],
+            xyz = [];
+          for (const line of lines.slice(2)) {
+            const [element, ...values] = line.trim().split(/\s+/);
+            if (
+              !/^[A-Z][a-z]?$/.test(element) ||
+              values.length !== 3 ||
+              !values.map(Number).every(Number.isFinite)
+            )
+              throw new Error();
+            atoms.push({ id: element + (atoms.length + 1), element, isotope: 0 });
+            xyz.push(values.map(Number));
+          }
+          data = {
+            D01: { id: "frame-1", unit: "angstrom", atoms, xyz },
+            D13: { scope: "isolated Cartesian XYZ with row-local atom IDs" },
+          };
+        } else {
+          data = JSON.parse(text);
+          if (!data || typeof data !== "object" || Array.isArray(data)) throw new Error();
+        }
+        const node = this.roleNodes().find((n) => n.id === a.node);
+        a.inputs = JSON.stringify(
+          { ...data, ...this.roleInputs({ ...node, inputs: {} }) },
+          null,
+          2,
+        );
+        a.demo = false;
+        a.result = null;
+        a.error = "";
+      } catch {
+        a.error =
+          "Choose a JSON object up to 1 MiB. Contact evidence also accepts a single plain XYZ frame in angstrom with up to 96 atoms.";
+      }
+    },
+    async evaluateEvidence() {
+      const a = this.observation;
+      if (a.pending || this.staticMode) return;
+      a.pending = true;
+      a.result = null;
+      a.error = "";
+      const original = a.inputs,
+        settings = a.settings;
+      try {
+        const response = await this.api("POST", "/api/roles/evaluate", {
+          role: a.role,
+          inputs: JSON.parse(original),
+          settings: JSON.parse(settings),
+        });
+        if (original !== a.inputs || settings !== a.settings) return;
+        if (response) a.result = response;
+        else a.error = this.flash;
+      } catch {
+        a.error = "Enter valid JSON objects for both the scientific inputs and settings.";
+      } finally {
+        a.pending = false;
+      }
+    },
+    applyEvidence() {
+      const a = this.observation;
+      if (!a.result || a.pending || a.demo) return;
+      if (
+        a.source !== JSON.stringify(this.cfg) ||
+        !this.writeRoleEvidence(a.node, a.result, a.result.inputs)
+      ) {
+        a.error = "The plan changed. Reopen this task and evaluate its current inputs.";
+        return;
+      }
+      this.$refs.roleAction.close();
+    },
     async openTemplate(step) {
       const key = step.name || step.step;
       const data = await this.api(

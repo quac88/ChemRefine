@@ -288,7 +288,9 @@ def test_ssh_is_strict_noninteractive_and_transmits_no_ambient_secrets(source, m
     monkeypatch.setattr(subprocess, "run", command)
     remote._ssh("lab", io.BytesIO(), io.BytesIO())
     argv = command.call_args.args[0]
-    assert argv[-3:] == ["--", "lab", "python3 -I -m chemrefine.remote_worker"]
+    assert argv[-3:-1] == ["--", "lab"]
+    assert argv[-1].endswith('exec "$python" -I -B -m chemrefine.remote_worker')
+    assert ".local/share/chemrefine/workers/" in argv[-1] and "python=python3" in argv[-1]
     for option in (
         "BatchMode=yes",
         "StrictHostKeyChecking=yes",

@@ -2277,3 +2277,387 @@ button.ibm-instance {
     font-size: 14px;
   }
 }
+
+/* Roles, record contracts and the scientific workflow. */
+.role-toolbar,
+.role-tags,
+.role-controls,
+.role-search,
+.role-settings {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.role-toolbar {
+  justify-content: space-between;
+  color: #49687b;
+  font-size: 13px;
+}
+.role-toolbar small,
+.role-connection,
+.role-note,
+.role-alert,
+.role-evidence,
+.role-reference {
+  font-size: 13px;
+  line-height: 1.5;
+}
+.role-tags {
+  margin: 10px 0;
+}
+.role-tags button,
+.role-code,
+.role-status {
+  padding: 3px 8px;
+  background: #eaf2fb;
+  color: #235a90;
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+.role-tags button:hover {
+  background: #d7eafa;
+}
+.role-code {
+  font-family: ui-monospace, monospace;
+  white-space: nowrap;
+}
+.role-kind,
+.role-status,
+.role-mode {
+  font-size: 12px;
+  color: #49687b;
+  margin-left: auto;
+}
+.role-status[data-state="blocked"] {
+  color: #962b26;
+  background: #fcebe6;
+}
+.role-status[data-state="review"] {
+  color: #8b5111;
+  background: #fff2da;
+}
+.role-status[data-state="ready"],
+.role-evidence {
+  background: #e8f6ef;
+  color: #196655;
+}
+button.add-role {
+  border-radius: 8px;
+  font-weight: 600;
+  font-size: 14px;
+  padding: 9px 14px;
+}
+#workspace .library-tools select {
+  max-width: min(100%, 190px);
+  min-width: 0;
+}
+.science-editor {
+  scroll-margin-top: 120px;
+  margin: 14px 0 10px;
+}
+.science-editor .mini,
+.role-reference .mini,
+.scientific-plan .mini {
+  padding: 5px;
+  font-size: 13px;
+}
+.role-picker,
+.role-card {
+  padding: 15px;
+  margin-top: 10px;
+  border-radius: 12px;
+  border: 1px solid #cbdbe9;
+  background: white;
+  overflow-wrap: anywhere;
+}
+.role-editor-title,
+.role-picker h3,
+.role-card h3,
+.role-reference h2 {
+  margin: 5px 0 7px;
+  color: #193653;
+  font-size: 18px;
+  letter-spacing: -0.2px;
+  text-transform: none;
+}
+.role-card h4,
+.role-reference h3 {
+  margin: 14px 0 5px;
+  font-weight: 650;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: #486279;
+  font-size: 12px;
+}
+.role-card .task-route {
+  margin-bottom: 5px;
+}
+.role-search {
+  margin: 10px 0;
+}
+.role-search input,
+.role-search select,
+.role-field select,
+.role-field input:not([type="checkbox"]) {
+  min-width: 0;
+  box-sizing: border-box;
+  padding: 9px;
+  border-radius: 7px;
+  background: #fff;
+  border: 1px solid #becfdf;
+  font: inherit;
+  font-weight: 400;
+  font-size: 14px;
+  color: var(--ink);
+}
+.role-search input {
+  flex: 1 1 190px;
+}
+.role-search select {
+  max-width: 100%;
+}
+.roles-list {
+  overflow-y: auto;
+  max-height: clamp(295px, 48vh, 610px);
+  border-top: 1px solid #dae4ee;
+  margin: 7px -5px 0;
+}
+.role-choice {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  border-bottom: 1px solid #e0e9f2;
+}
+.role-choice:hover {
+  background: #f4f9ff;
+}
+.role-pick {
+  flex: 1 1 auto;
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  text-align: left;
+  font: inherit;
+  padding: 13px 5px;
+  color: #214260;
+  background: none;
+  min-width: 0;
+}
+.role-pick small,
+.role-pick b {
+  display: block;
+  overflow-wrap: anywhere;
+}
+.role-pick small {
+  font-size: 12px;
+  margin-top: 2px;
+  color: #55718b;
+}
+.role-kind {
+  flex-shrink: 0;
+  padding-top: 3px;
+}
+.role-controls {
+  gap: 3px;
+  margin-left: auto;
+}
+.role-field {
+  display: block;
+  font-weight: 600;
+  font-size: 13px;
+  color: #294762;
+  margin: 10px 0 7px;
+}
+.role-settings .role-field {
+  flex: 1 1 140px;
+  min-width: 0;
+}
+.role-field select,
+.role-field input:not([type="checkbox"]) {
+  margin-top: 4px;
+  display: block;
+  width: 100%;
+}
+.role-connections {
+  border-top: 1px solid #dfe8ee;
+  margin-top: 12px;
+}
+.role-connection,
+.role-evidence,
+.role-alert {
+  margin-top: 10px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  overflow-wrap: anywhere;
+}
+.role-connection {
+  background: #eff6fc;
+}
+.role-connection[data-state="blocked"],
+.role-alert {
+  background: #fff4df;
+  color: #774d19;
+}
+.role-alert p,
+.role-evidence p,
+.role-connection p {
+  margin: 3px 0;
+}
+.role-evidence button {
+  margin-top: 6px;
+}
+.role-evidence small {
+  margin-left: 6px;
+}
+.role-note {
+  margin: 6px 0;
+  color: #546e84;
+}
+.scientific-plan .role-toolbar {
+  margin-top: 12px;
+}
+.scientific-plan li button[aria-pressed="true"] {
+  background: #edf5ff;
+  box-shadow: inset 3px 0 #256ba7;
+}
+.scientific-plan li .role-flow {
+  color: #12675b;
+  margin-top: 4px;
+}
+.role-reference {
+  border: 1px solid #c8daea;
+  border-radius: 14px;
+  padding: 0 22px 22px;
+  background: white;
+  color: #25435c;
+  width: min(730px, calc(100vw - 24px));
+  max-height: 88vh;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+}
+.role-reference::backdrop {
+  background: rgba(14, 31, 50, 0.45);
+}
+.role-reference .role-toolbar {
+  position: sticky;
+  top: 0;
+  padding: 14px 0 10px;
+  background: white;
+  border-bottom: 1px solid #dce5ef;
+}
+.role-reference h2 {
+  margin-top: 14px;
+}
+.role-reference summary small {
+  margin-left: auto;
+  font-size: 12px;
+}
+.role-reference dl div {
+  display: grid;
+  gap: 3px;
+  padding-block: 8px;
+  border-top: 1px solid #e5ecf2;
+}
+.role-reference dt {
+  font:
+    600 13px ui-monospace,
+    monospace;
+}
+.role-reference dd {
+  margin: 0;
+}
+.role-reference dd:first-of-type {
+  color: #246f6b;
+}
+@media (max-width: 600px) {
+  .role-pick {
+    flex-wrap: wrap;
+    gap: 5px;
+  }
+  .role-pick > span:nth-child(2) {
+    flex-basis: 100%;
+    order: 3;
+  }
+  .role-kind {
+    padding-top: 0;
+  }
+  .role-search select {
+    flex: 1 1 120px;
+  }
+  .role-reference {
+    padding-inline: 12px;
+  }
+  .scientific-plan li button {
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .scientific-plan .task-head {
+    flex: 1 1 140px;
+  }
+}
+.batch-panel fieldset {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+.batch-panel .secondary,
+.resource .file-details button {
+  margin: 10px 0 0;
+}
+.batch-heading {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  flex-wrap: wrap;
+  justify-content: space-between;
+}
+.batch-limits {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(98px, 1fr));
+  gap: 10px;
+}
+.batch-panel .help-panel,
+.batch-panel .ssh-run {
+  overflow-wrap: anywhere;
+}
+.record-evaluation {
+  width: min(900px, 94vw);
+  overflow-wrap: anywhere;
+}
+.evidence-editors {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(280px, 100%), 1fr));
+  gap: 16px;
+  margin-block: 14px;
+}
+.evidence-editors label {
+  font-size: 13px;
+  color: #284661;
+  font-weight: 600;
+  display: block;
+}
+.evidence-editors textarea,
+.record-evaluation pre {
+  display: block;
+  width: 100%;
+  box-sizing: border-box;
+  padding: 12px;
+  border: 1px solid #cad9e7;
+  background: #f8fafc;
+  color: #1f3749;
+  border-radius: 8px;
+  margin-top: 8px;
+  font:
+    12px / 1.5 ui-monospace,
+    monospace;
+  white-space: pre-wrap;
+  overflow: auto;
+  max-height: 320px;
+}

@@ -52,6 +52,17 @@ class QchemEngine(JobEngine):
 
     name: ClassVar[str] = "qchem"
     label: ClassVar[str] = "Q-Chem"
+
+    @staticmethod
+    def role_intent(text: str) -> str:
+        """Interpret a stationary search or a standalone frequency request."""
+        info = inspect.inspect_template(text)
+        if info.is_ts:
+            return "T13"
+        if info.has_freq and info.operation == "sp":
+            return "T20"
+        return info.operation
+
     template_suffix: ClassVar[str] = "in"
     output_suffix: ClassVar[str] = "out"
     # The comment deliberately never spells a section name: the input writer's block regexes

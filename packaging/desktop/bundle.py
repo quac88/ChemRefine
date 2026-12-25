@@ -154,7 +154,13 @@ def stage(args: argparse.Namespace) -> None:
     shutil.copyfile(wheel, python / "chemrefine-wheel" / wheel.name)
     shutil.copyfile(HERE / "launch.py", payload / "launch.py")
     shutil.copyfile(ROOT / "LICENSE", payload / "LICENSE")
+    # A Mac or Windows controller can prepare a Linux worker with the same fork.
+    portable = args.worker_wheels or args.wheels
+    (worker,) = portable.glob(f"chemrefine-{VERSION}-py3-none-any.whl")
+    (python / "worker-wheel").mkdir()
+    shutil.copyfile(worker, python / "worker-wheel" / worker.name)
     manifest = {
+        "worker_sha256": digest(worker),
         "edition": edition,
         "version": VERSION,
         "revision": args.revision,
@@ -175,6 +181,7 @@ if __name__ == "__main__":
     parser.add_argument("--target", choices=RUNTIMES, required=True)
     parser.add_argument("--edition", choices=("main", "python"), required=True)
     parser.add_argument("--revision", required=True)
+    parser.add_argument("--worker-wheels", type=Path)
     for name in ("payload", "cache", "wheels"):
         parser.add_argument("--" + name, type=Path, required=True)
     stage(parser.parse_args())

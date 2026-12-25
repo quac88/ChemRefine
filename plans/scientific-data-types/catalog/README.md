@@ -1,6 +1,6 @@
 # How to read the scientific task catalog
 
-**Design proposal · 24 December 2026.** These five tables are review material. They do not configure a job or define a released file format. Open a CSV on GitHub to filter by a task such as **T15** or a record such as **D38**.
+The [installed planner](../implementation.md) includes a versioned copy of these five definition tables. A role in the inventory describes the intended scientific meaning. Available jobs depend on the implementation selected for that role. Open a CSV on GitHub to filter by a task such as **T15** or a record such as **D38**.
 
 | Question | Table | What a row means |
 | --- | --- | --- |
