@@ -29,6 +29,7 @@ from chemrefine.config import STEP_OPTION_PATHS, Config
 from chemrefine.engines.api import AuxFileConsuming, ExecutablesDeclaring, JobExecutable, get_engine
 from chemrefine.errors import ConfigError, EngineNotFoundError, WriteRefusedError
 from chemrefine.resource_jobs import engine_requirements, job_request
+from chemrefine.resources import ComputeResource
 from chemrefine.scaffold import plan_templates
 from chemrefine.state import PipelineState
 from chemrefine.step import build_context
@@ -113,13 +114,16 @@ def _external(value: Any) -> bool:
     return isinstance(value, str) and bool(re.search(r"(^[~/]|(?:^|/)\.\.(?:/|$)|://|\\)", value))
 
 
-def _config(raw: bytes, profile: CloudProfile, notes: set[str]) -> tuple[Config, bytes]:
+def _config(raw: bytes, resource: ComputeResource, notes: set[str]) -> tuple[Config, bytes]:
     """Constrain site-specific fields without changing the user's source configuration."""
     if any(isinstance(token, yaml.tokens.AliasToken) for token in yaml.scan(raw)):
         raise ConfigError("Expand YAML aliases before staging cloud workflows.")
     config = Config.model_validate(yaml.safe_load(raw))
-    if config.dispatch == "slurm":
-        raise ConfigError("Cloud workers require dispatch: local or auto.")
+    dispatch = "slurm" if resource.kind == "slurm" else "local"
+    if config.dispatch not in ("auto", dispatch):
+        raise ConfigError(f"These workers require dispatch: {dispatch} or auto.")
+    if dispatch == "slurm" and config.slurm_array:
+        raise ConfigError("Slurm pools require individual jobs. Set slurm_array: false.")
     if config.template_dir != Path("templates") or config.output_dir != Path("outputs"):
         raise ConfigError("Use template_dir: ./templates and output_dir: ./outputs.")
     staged = config.model_dump(mode="json", exclude_unset=True)
@@ -148,9 +152,9 @@ def _config(raw: bytes, profile: CloudProfile, notes: set[str]) -> tuple[Config,
             notes.add(f"Use {key} from the worker PATH in place of its absolute executable path.")
         elif not _NAME.fullmatch(value):
             raise ConfigError("Use a bare executable command installed on the cloud image.")
-    cores, gpus = profile.to_resource().limits(config.max_cores, config.max_gpus)
+    cores, gpus = resource.limits(config.max_cores, config.max_gpus)
     staged.update(
-        dispatch="local",
+        dispatch=dispatch,
         output_dir="./outputs",
         max_cores=cores,
         max_gpus=gpus,
@@ -190,7 +194,7 @@ def _guests(
     }
 
 
-def _validate(root: Path, files: dict[Path, bytes], profile: CloudProfile) -> bool:
+def _validate(root: Path, files: dict[Path, bytes], resource: ComputeResource) -> bool:
     """Check an isolated snapshot against the worker's allocation, never this host's GPUs."""
     needs_gpu = False
     report = validate_config_file(root / "input.yaml")
@@ -211,10 +215,10 @@ def _validate(root: Path, files: dict[Path, bytes], profile: CloudProfile) -> bo
         if isinstance(engine, AuxFileConsuming) and ctx.template is not None:
             allowed.update(_guests(root, ctx.template, files, engine))
         if isinstance(engine, JobExecutable):
-            request = job_request(engine, ctx, local=True)
+            request = job_request(engine, ctx, local=resource.kind != "slurm")
             needs_gpu |= request.gpus > 0
             memory = request.concurrent_memory_mb(config.max_cores, config.max_gpus)
-            if memory and memory > profile.memory_gb * 1000:
+            if memory and resource.memory_gb is not None and memory > resource.memory_gb * 1000:
                 raise ConfigError("Declared concurrent job memory exceeds the worker profile.")
     if files.keys() - allowed:
         raise ConfigError("Remove unrelated template files before staging.")
@@ -233,21 +237,30 @@ def _write(root: Path, files: dict[Path, bytes]) -> None:
 
 
 def _prepare(
-    profile: CloudProfile, directory: Path, workers: int, temporary: Path
+    profile: CloudProfile | ComputeResource, directory: Path, workers: int, temporary: Path
 ) -> dict[str, Any]:
     """Build the reviewed manifest from private, normalized copies in stable order."""
     if type(workers) is not int or not 1 <= workers <= profile.max_workers:
         raise ConfigError("Worker count must be a positive integer within the profile limit.")
-    minutes = profile.max_minutes + _GRACE
-    price = (Decimal(str(profile.hourly_usd)) * workers * minutes / 60).quantize(
-        Decimal("0.01"), rounding=ROUND_CEILING
-    )
-    if price > Decimal(str(profile.budget_usd)):
-        raise ConfigError("Estimated worker cost with ten minutes of cleanup exceeds the budget.")
+    resource = profile.to_resource() if isinstance(profile, CloudProfile) else profile
+    pricing: dict[str, Any] = {}
+    if isinstance(profile, CloudProfile):
+        minutes = profile.max_minutes + _GRACE
+        price = (Decimal(str(profile.hourly_usd)) * workers * minutes / 60).quantize(
+            Decimal("0.01"), rounding=ROUND_CEILING
+        )
+        if price > Decimal(str(profile.budget_usd)):
+            raise ConfigError(
+                "Estimated worker cost with ten minutes of cleanup exceeds the budget."
+            )
+        pricing = {"estimated_usd": float(price), "grace_minutes": _GRACE}
+    elif resource.kind == "elastic":
+        raise ConfigError("Elastic deployment requires a reviewed cloud profile.")
     root = directory.absolute()
     if root.resolve(strict=True) != root:
         raise ConfigError("Choose a workflow directory without symlinks or parent traversal.")
-    notes = {"Pin local dispatch and cap concurrent CPU and GPU use to the worker profile."}
+    placement = "Slurm" if resource.kind == "slurm" else "local"
+    notes = {f"Pin {placement} dispatch and cap concurrent CPU and GPU use to the worker profile."}
     names: list[str] = []
     total = 0
     parsed: dict[bytes, tuple[Config, bytes]] = {}
@@ -265,7 +278,7 @@ def _prepare(
             with _directory(Path(folder), batch) as handle:
                 raw = _read(handle, "input.yaml", min(_MAX_CONFIG, _MAX_TOTAL - total))
                 if raw not in parsed:
-                    parsed[raw] = _config(raw, profile, notes)
+                    parsed[raw] = _config(raw, resource, notes)
                 config, encoded = parsed[raw]
                 seed = config.input or config.default_input()
                 if not _relative(str(seed)) or seed.suffix not in (".xyz", ".csv"):
@@ -299,7 +312,7 @@ def _prepare(
                 # validator reads the seed's presence, never its contents.
                 key = tuple((p, body) for p, body in files.items() if p != seed)
                 if key not in checked:
-                    needs_gpu = _validate(dest, files, profile) or needs_gpu
+                    needs_gpu = _validate(dest, files, resource) or needs_gpu
                     checked.add(key)
                 for path, data in sorted(files.items()):
                     names.append(str(Path(folder) / path))
@@ -310,24 +323,26 @@ def _prepare(
     engines = {step.engine for config, _ in parsed.values() for step in config.steps}
     summary = {
         "engines": sorted(engines),
-        "image_required": cloud_worker.requires_image(
-            engines, needs_gpu=needs_gpu, prepared=profile.image_id is not None
+        "image_required": resource.kind == "elastic"
+        and cloud_worker.requires_image(
+            engines, needs_gpu=needs_gpu, prepared=resource.prepared_image
         ),
         "sources": sources,
         "workflows": len(sources),
         "workers": workers,
         "bytes": total,
-        "estimated_usd": float(price),
-        "grace_minutes": _GRACE,
+        **pricing,
         "files": names,
         "normalizations": sorted(notes),
     }
+    if isinstance(profile, ComputeResource):
+        summary["needs_gpu"] = needs_gpu
     digest.update(json.dumps([profile.model_dump(), summary], sort_keys=True).encode())
     return {**summary, "digest": digest.hexdigest()}
 
 
 def _snapshot(
-    profile: CloudProfile,
+    profile: CloudProfile | ComputeResource,
     directory: Path,
     workers: int,
     destination: Path | None = None,
@@ -381,3 +396,15 @@ def stage(
 ) -> None:
     """Recreate the plan in a private directory and reject any mismatch before launch."""
     _snapshot(profile, directory, workers, destination, expected_digest)
+
+
+def transport_plan(resource: ComputeResource, directory: Path) -> dict[str, Any]:
+    """Review isolated, local or scheduler-bound copies without allocating machines."""
+    return _snapshot(resource, directory, 1)
+
+
+def transport_stage(
+    resource: ComputeResource, directory: Path, destination: Path, expected_digest: str
+) -> None:
+    """Recheck the exact reviewed input set before publishing its numbered folders."""
+    _snapshot(resource, directory, 1, destination, expected_digest)

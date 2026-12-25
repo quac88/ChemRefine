@@ -41,10 +41,10 @@ def isolated(tmp_path, monkeypatch):
 
 def test_resource_is_immutable_and_export_drops_the_private_alias():
     lab = ComputeResource(name="lab", host="private-box", cpus=32, gpus=2, memory_gb=128)
-    assert lab.route == "bookmark" and lab.kind == "ssh"
+    assert lab.route == "remote" and lab.kind == "ssh"
     assert "private-box" not in repr(lab) + lab.model_dump_json()
     exported = ComputeResource.model_validate_json(lab.model_dump_json())
-    assert exported.host is None and exported.route == "bookmark"
+    assert exported.host is None and exported.route == "remote"
     assert exported.model_dump() == lab.model_dump()
     with pytest.raises(ValidationError):
         setattr(lab, "cpus", 2)  # noqa: B010
@@ -170,7 +170,7 @@ def test_real_gpu_fit_offline_never_touches_profiles_or_project(tmp_path, monkey
     assert "Step 2" in rows["cpu"]["issues"][0]
     assert rows["cpu"]["steps"][1]["gpus"] == 1
     assert rows["cluster"]["status"] == rows["burst"]["status"] == "fits"
-    assert rows["vm"]["status"] == "blocked" and rows["vm"]["route"] == "bookmark"
+    assert rows["vm"]["status"] == "unknown" and rows["vm"]["route"] == "remote"
     assert "service" not in rows and "very-private" not in json.dumps(rows)
     assert contents() == before
     assert not (source / "outputs").exists()

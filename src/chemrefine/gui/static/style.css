@@ -1246,3 +1246,62 @@ body:has(.workspace:not([style*="display: none"]))::before {
     padding: 14px;
   }
 }
+
+/* Pool limits describe the full batch. Keep each member's estimates together. */
+.pool-page .pool-first {
+  margin-top: 0;
+}
+.pool-members {
+  margin-top: 24px;
+}
+.pool-member {
+  padding: 12px;
+  margin-top: 12px;
+  border-radius: 9px;
+  background: #f2f6fa;
+}
+.pool-assignment {
+  display: grid;
+  gap: 2px;
+  padding: 11px 0;
+  font-size: 13px;
+  color: #415970;
+  overflow-wrap: anywhere;
+}
+.pool-assignment + .pool-assignment {
+  border-top: 1px solid #e4ebf1;
+}
+.pool-page .pool-assignment .file-details {
+  border: none;
+  margin: 0;
+  padding: 0;
+}
+.pool-page .pool-alternative {
+  background: #f0f7f7;
+  border-left: 3px solid #177a77;
+  color: #215f60;
+  margin: 8px 0 12px;
+  padding: 8px 12px;
+  font-weight: 600;
+}
+.pool-path {
+  overflow-wrap: anywhere;
+}
+.pool-page .file-details {
+  margin-top: 14px;
+}
+
+.ssh-panel {
+  margin-bottom: 26px;
+}
+.ssh-panel .ssh-run {
+  border-top: 1px solid var(--line);
+  padding: 15px 0;
+  overflow-wrap: anywhere;
+}
+.ssh-panel .file-details {
+  margin: 12px 0;
+}
+.ssh-panel form > label:first-child {
+  margin-top: 0;
+}

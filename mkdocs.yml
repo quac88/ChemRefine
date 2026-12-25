@@ -159,7 +159,11 @@ nav:
   - Running a workflow:
       - Command line: running/cli.md
       - Compute profiles: running/compute.md
+      - SSH workstations and VMs: running/remote.md
+      - Compute pools: running/pools.md
       - Cloud workers: running/cloud.md
+      - OpenTofu deployments: running/opentofu.md
+      - Sharing a pool: running/sharing.md
       - Local & cluster (SLURM): running/clusters.md
       - Execution history: running/executions.md
       - Caching & resume: running/caching.md

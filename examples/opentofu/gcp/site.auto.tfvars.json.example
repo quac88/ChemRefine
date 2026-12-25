@@ -1,0 +1,12 @@
+{
+  "site": {
+    "project": "REPLACE_PROJECT_ID",
+    "zone": "us-central1-a",
+    "subnetwork": "REPLACE_PRIVATE_SUBNETWORK",
+    "worker_tag": "REPLACE_RESTRICTED_FIREWALL_TAG",
+    "image": "projects/REPLACE_PROJECT/global/images/REPLACE_TRUSTED_IMAGE",
+    "machine_type": "e2-standard-2",
+    "prefix": "lab",
+    "private_ips": ["10.24.8.41", "10.24.8.42"]
+  }
+}

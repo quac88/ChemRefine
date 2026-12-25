@@ -188,16 +188,24 @@ def decode_object(data: bytes) -> dict[str, Any]:
     return obj
 
 
-def _path() -> Path:
+def config_directory() -> Path:
     """Honor only an absolute XDG location, never a directory relative to the project."""
     base = Path(os.environ.get("XDG_CONFIG_HOME", ""))
     if not base.is_absolute():
         base = Path.home() / ".config"
-    return base / "chemrefine" / "compute.json"
+    return base / "chemrefine"
 
 
-def _check_directory(path: Path) -> None:
+def _path() -> Path:
+    """Location of the versioned profile store."""
+    return config_directory() / "compute.json"
+
+
+def check_config_directory(path: Path, *, create: bool = False) -> None:
     """Reject symlinks and directories another user could write to."""
+    if create:
+        with io.user_write(path):
+            path.mkdir(mode=0o700, parents=True, exist_ok=True)
     info = path.lstat()
     if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o022:
         raise ConfigError("Use a user-owned ChemRefine config directory writable only by you.")
@@ -206,7 +214,7 @@ def _check_directory(path: Path) -> None:
 def _read(path: Path) -> dict[str, _Profile]:
     """Read a complete snapshot. Only a missing file permits starting from scratch."""
     try:
-        _check_directory(path.parent)
+        check_config_directory(path.parent)
         info = path.lstat()
         if not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o077:
             raise ConfigError("Use a user-owned regular compute.json file with mode 0600.")
@@ -354,15 +362,14 @@ def inventory() -> dict[str, Any]:
     return _inventory(_read(_path()))
 
 
-def _update(name: str, entry: _Profile | None) -> dict[str, Any]:
+def _update(name: str, entry: list[_Profile] | None) -> dict[str, Any]:
     """Serialize edits across processes on a stable lock file, then replace atomically."""
     if name == _RESERVED:
         raise ConfigError("The built-in target cannot be changed.")
     path = _path()
     try:
         with io.user_write(path):
-            path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-            _check_directory(path.parent)
+            check_config_directory(path.parent, create=True)
             flags = os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW
             with os.fdopen(os.open(path.with_suffix(".lock"), flags, 0o600), "r+b") as lock:
                 fcntl.flock(lock, fcntl.LOCK_EX)
@@ -371,9 +378,10 @@ def _update(name: str, entry: _Profile | None) -> dict[str, Any]:
                     if profiles.pop(name, None) is None:
                         raise ConfigError("Unknown compute profile. Refresh the list.")
                 else:
-                    if name in profiles:
-                        raise ConfigError("That profile name is already in use.")
-                    profiles[name] = entry
+                    for item in entry:
+                        if item.name in profiles or item.name == _RESERVED:
+                            raise ConfigError("That profile name is already in use.")
+                        profiles[item.name] = item
                 store = _Store(version=1, profiles=list(profiles.values()))
                 io.atomic_write(path, store.model_dump_json(indent=2).encode(), mode=0o600)
     except WriteRefusedError:
@@ -390,10 +398,27 @@ def add(payload: object) -> dict[str, Any]:
             "Invalid compute profile. Check the name, required fields and limits. "
             "Use saved account names only. Never enter a key or token."
         ) from None
-    return _update(entry.name, entry)
+    return _update(entry.name, [entry])
 
 
 def remove(name: str) -> dict[str, Any]:
     """Forget a local reference without changing any provider account or running job."""
     _check_name(name)
     return _update(name, None)
+
+
+def add_hosts(prefix: str, aliases: list[str], cpus: int, gpus: int) -> list[str]:
+    """Register a complete set of SSH aliases in one locked profile-store transaction."""
+    if not 1 <= len(aliases) <= 256 or len({a.casefold() for a in aliases}) != len(aliases):
+        raise ConfigError("Expected 1 to 256 distinct SSH aliases.")
+    try:
+        entries = [
+            Target(
+                name=f"{prefix}-{i:03d}", kind="cloud", host=alias, max_cores=cpus, max_gpus=gpus
+            )
+            for i, alias in enumerate(aliases)
+        ]
+    except ValidationError:
+        raise ConfigError("Invalid SSH alias, profile prefix or resource limits.") from None
+    _update(entries[0].name, list(entries))
+    return [entry.name for entry in entries]

@@ -3,7 +3,9 @@
 Open **Compute** in the [local GUI](../workflow/builder.md) to save a machine or
 link an IBM account. A compute target selects where ChemRefine runs. A service
 profile refers to a provider account. To provision temporary workers, see
-[Cloud workers](cloud.md).
+[Cloud workers](cloud.md). To use several machines in one batch, open
+[Pools](pools.md). Operators can also [provision an SSH inventory](opentofu.md)
+or [share a pool](sharing.md) with Linux users.
 
 ## Check workflow fit
 
@@ -58,13 +60,16 @@ the YAML unchanged.
 | --- | --- |
 | `here` or a saved local target | Run on the host where ChemRefine is running, even if `sbatch` is installed. Check the hostname when the browser connects over SSH. |
 | Slurm | Submit from this host using its `sbatch` command and the workflow's [cluster headers](clusters.md). Missing `sbatch` stops the launch. |
-| SSH workstation or cloud VM | Save an SSH alias as a bookmark. This bookmark cannot transfer files, create a VM or launch jobs remotely. Run ChemRefine [on the destination host](../workflow/builder.md#from-a-cluster) to use it. |
+| SSH workstation or cloud VM | Save a verified OpenSSH alias. Under **SSH runs**, [review the transfer](remote.md) before launching on an existing machine. Use **Check and collect** to retrieve results. |
 
-These commands list targets and preview a local run without launching jobs.
+The CLI can also manage profiles. These commands create a four-CPU target,
+list targets, preview a local run and remove the example profile.
 
 ```bash
+chemrefine compute add office --kind local --cpus 4 --gpus 0
 chemrefine compute list
-chemrefine resume input.yaml --compute here --dry-run
+chemrefine resume input.yaml --compute office --dry-run
+chemrefine compute remove office
 ```
 
 With `dispatch: auto`, the selected target determines dispatch for this invocation.
@@ -72,7 +77,7 @@ An incompatible `dispatch: local` or `dispatch: slurm` in YAML stops the launch.
 profiled dry run checks for `sbatch` on a Slurm target and can probe local GPUs
 when a positive ceiling caps automatic detection. It contacts no scheduler or provider.
 
-Use `--compute` with `run`, `resume`, `rerun` or `rerun-errors`. Omit it to keep the
+Use `--compute` for local and Slurm targets with `run`, `resume`, `rerun` or `rerun-errors`. Omit it to keep the
 workflow's own [dispatch rules](clusters.md). In an agent request, pass
 `compute_profile="here"` to `start_run`. The `target` argument still identifies a step.
 The rebuild commands have no `--compute` option. They ignore the target selected in

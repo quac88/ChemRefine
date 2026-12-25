@@ -61,6 +61,10 @@ from chemrefine.cloud_commands import app as cloud_app
 from chemrefine.compute_commands import app as compute_app
 from chemrefine.compute_commands import workflows_app
 from chemrefine.errors import ChemRefineError, refusal_text
+from chemrefine.pool_commands import app as pool_app
+from chemrefine.remote_commands import app as remote_app
+from chemrefine.sharing_commands import app as share_app
+from chemrefine.tofu_commands import app as tofu_app
 
 if TYPE_CHECKING:
     from chemrefine.config import Config
@@ -639,6 +643,10 @@ app.add_typer(backends_app, name="backends")
 app.add_typer(compute_app, name="compute")
 app.add_typer(cloud_app, name="cloud")
 app.add_typer(workflows_app, name="workflows")
+app.add_typer(pool_app, name="pool")
+app.add_typer(remote_app, name="remote")
+app.add_typer(tofu_app, name="tofu")
+app.add_typer(share_app, name="share")
 
 
 @backends_app.command("install")

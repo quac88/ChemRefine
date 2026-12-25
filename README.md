@@ -64,7 +64,8 @@ chemrefine gui
 
 The [workflow library](docs/tutorials/library.md) lets you search examples by molecule,
 method or engine and copy their inputs into a new directory. In [Compute](docs/running/compute.md),
-select local or Slurm limits, save remote addresses or link a named IBM Quantum account
+select local or Slurm limits, [transfer work over SSH](docs/running/remote.md)
+or link a named IBM Quantum account
 for read-only device discovery. API keys stay out of the workflow.
 
 Use **Check workflow fit** or `chemrefine compute resources --config input.yaml`
@@ -77,6 +78,12 @@ workers. Review inputs and estimated costs offline before approving a launch.
 Use a dedicated SkyPilot account environment per provider. Credentials on its
 server can be copied to workers. Keep the launch host online for result collection
 and verify teardown in your provider account.
+
+[Pools](docs/running/pools.md) compares cost and completion time for a batch
+of similar workflows. Combine the current machine, Slurm, SSH and optional
+temporary cloud workers. Review the destination of each folder before launch.
+Operators can [provision persistent SSH workers with OpenTofu](docs/running/opentofu.md)
+and [grant Linux users access to approved workflows](docs/running/sharing.md).
 
 ## Execution history and recovery
 

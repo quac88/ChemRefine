@@ -1,26 +1,22 @@
 # Compute access for ChemRefine
 
-**First implementation on the compute-access branch.** The [workflow library](../docs/tutorials/library.md)
-and [compute guide](../docs/running/compute.md) document what is available now. The
-library, private JSON profiles, local and single-job Slurm selection, SSH and VM
-bookmarks, IBM account setup and read-only device checks are implemented.
-[Cloud workers](../docs/running/cloud.md) add independent, on-demand SkyPilot
-batches with approval, local results and automatic teardown. The roadmap's managed
-queues and shared allocation service remain future work. Slurm arrays
-with a profile await the shared-budget fix. This branch has no QPU submission path.
+## Implementation on the compute-access branch
 
-**Phase 2.** [Execution history](../docs/running/executions.md) records the
-driver invocation, resource selection, per-step outcomes, submission intents
-and receipts. One ordered task list belongs to each scheduler submission.
-The driver lock and leases protect a single output tree. Cloud recovery
-uses its separate worker identities and transfer records. Neither journal
-is a shared allocation service. Scientific output validation still belongs
-to the existing manifest, parser and cache checks.
+| Phase | Available now | Boundary |
+| --- | --- | --- |
+| 1. Resources | [Workflow library](../docs/tutorials/library.md), [private profiles and device checks](../docs/running/compute.md) and a shared [resource API](../docs/api/resources.md) | IBM access is read-only. |
+| 2. Execution history | [Run journals, scheduler receipts](../docs/running/executions.md) and [cloud recovery](../docs/running/cloud.md) | Scientific validation stays with the manifest, parser and cache checks. |
+| 3. Remote execution | [Detached SSH runs and verified downloads](../docs/running/remote.md) | Preconfigured, trusted hosts with matching installations and local dispatch. |
+| 4. Pools | [Review and run batches](../docs/running/pools.md) across direct local, Slurm, SSH and temporary cloud workers | Slurm profiles require individual jobs pending shared array accounting. |
+| 5. Provisioning | [OpenTofu deployments](../docs/running/opentofu.md) and SSH inventory import | Operators review each change, including teardown. |
+| 6. Scaling | Size each batch to the backlog, then collect results and release temporary workers | No continuous admission or automatic destruction of persistent machines. |
+| 7. Placement | Compare estimated cost and finish time under CPU, GPU, worker and budget limits | Estimates come from the operator. Provider billing and queue time can vary. |
+| 8. Sharing | [Linux service](../docs/running/sharing.md) with pool and member grants and a reviewed catalog | One service host. Operators retain the results. |
 
-**Roadmap below.** The examples under “Proposed interface” describe future commands
-and a possible site configuration format. The current JSON user store remains the
-source of private settings. An agent or catalog entry must never supply site policy.
-The Qiskit, core and scientific-data development branches are separate integration targets.
+The sections below also describe longer-term design goals. Proposed commands
+and TOML illustrate possible extensions. The current private settings use JSON.
+An agent or catalog entry must never supply site policy. The Qiskit, core and
+scientific-data development branches remain separate integration targets.
 
 ## What the researcher sees
 

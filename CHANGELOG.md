@@ -48,7 +48,17 @@ for those and the full map.
 - A searchable workflow library shared by the GUI, documentation, Python and
   `chemrefine workflows`. Copies include the starting structures and templates.
 - Private local and Slurm profiles for the GUI and `--compute`, SSH and cloud VM
-  bookmarks, and named IBM Quantum connections with read-only device discovery.
+  profiles, and named IBM Quantum connections with read-only device discovery.
+- Reviewed transfers to SSH workstations and existing VMs, with detached
+  execution and verified collection by run ID. SSH and VM profiles now report
+  the `remote` route in the resource API.
+- A Pools tab and `chemrefine pool` for batch placement, worker sizing,
+  cost and time comparisons, graceful stop and recovery across local,
+  Slurm, SSH and optional temporary cloud workers.
+- Operator commands for reviewed OpenTofu provisioning and SSH inventory
+  import. Includes local, AWS and Google Cloud examples.
+- A Linux sharing service for approved workflows, with member and pool
+  limits, expiring grants, revocation and a private SQLite ledger.
 
 - **A per-step gradient timeout for the ExtOpt engines.** `gradient_timeout_seconds`
   (default `600`) bounds one call of the bridge ORCA invokes per geometry, where v1.3.1's

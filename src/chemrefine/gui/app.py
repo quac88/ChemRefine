@@ -53,6 +53,7 @@ from chemrefine import agent_tools, introspect, io, workflows
 from chemrefine.errors import ChemRefineError, ConfigError
 from chemrefine.gui import STATIC_DIR
 from chemrefine.gui.compute import routes as compute_routes
+from chemrefine.gui.fleet import routes as fleet_routes
 from chemrefine.io import expand_user_path
 
 
@@ -395,6 +396,7 @@ def create_app(*, token: str, config_path: Path | None = None) -> Flask:
     app = Flask("chemrefine-gui", static_folder=str(STATIC_DIR), static_url_path="/static")
     app.config["PROPAGATE_EXCEPTIONS"] = True
     app.register_blueprint(compute_routes)
+    app.register_blueprint(fleet_routes)
 
     def _authorized() -> bool:
         """Whether this request carries the session token."""

@@ -109,11 +109,11 @@ class ComputeResource(_Value):
         return self
 
     @property
-    def route(self) -> Literal["run", "bookmark", "cloud"]:
+    def route(self) -> Literal["run", "remote", "cloud"]:
         """How to use this resource. Only the run route permits direct dispatch."""
         if self.kind == "elastic":
             return "cloud"
-        return "bookmark" if self.kind in ("ssh", "cloud") else "run"
+        return "remote" if self.kind in ("ssh", "cloud") else "run"
 
     def limits(self, max_cores: int, max_gpus: int | None) -> tuple[int, int | None]:
         """Intersect validated run limits with this resource. Preserve automatic GPU mode."""

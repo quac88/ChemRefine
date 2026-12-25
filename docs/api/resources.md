@@ -11,7 +11,7 @@ lab = ComputeResource(name="laboratory", host="lab-server", cpus=32, gpus=2, mem
 job = ResourceRequest(ntasks=2, cpus_per_task=4, gpus=1, memory_mb=16000)
 print(job.cpus)  # 8
 print(lab.assess(job).status)  # fits
-print(lab.route)  # bookmark
+print(lab.route)  # remote
 ```
 
 This example compares numeric limits. Constructing a value neither saves a profile
@@ -39,7 +39,7 @@ resources and a POST accepts a JSON object with a single `config_path` string.
 | --- | --- |
 | `resources` | Worker descriptions in profile order, starting with `here` |
 | `basis` | `host` for this process, `profile` for saved ceilings, `request` for an on-demand worker |
-| `route` | `run` for direct execution, `bookmark` for a saved remote address, `cloud` for a separately approved deployment |
+| `route` | `run` for direct execution, `remote` for a [reviewed SSH transfer](../running/remote.md), `cloud` for a separately approved deployment |
 | `cpus`, `gpus`, `memory_gb` | Declared resource limits or the requested size of one cloud worker. A null value means unknown. |
 | `max_cores`, `max_gpus` | Effective concurrent limits when the request can be placed, after applying the saved workflow settings |
 | `steps` | Per-job task count, CPUs per task, GPU count and memory in MB where the engine can supply them |

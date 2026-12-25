@@ -303,6 +303,75 @@ function builder() {
       checked: "",
       result: "",
     },
+    ssh: { name: "", directory: "", runs: [], plan: null, busy: false, message: "", revision: 0 },
+    sshTargets() {
+      return this.compute.targets.filter((t) => t.host);
+    },
+    clearSSH() {
+      this.ssh.revision++;
+      this.ssh.message = "";
+      this.ssh.plan = null;
+    },
+    sshFromBuilder() {
+      if (!this.savedPath) return;
+      this.clearSSH();
+      this.ssh.directory = parentDir(this.savedPath);
+      this.ssh.message = "Review checks files saved to disk. Unsaved edits are excluded.";
+    },
+    async sshRequest(action, runId) {
+      const s = this.ssh;
+      if (this.staticMode || s.busy || this.page !== "compute") return;
+      const name = s.name,
+        directory = s.directory.trim();
+      let body;
+      if (action === "plan") {
+        if (!name || !directory) return;
+        this.clearSSH();
+        body = { name, directory };
+      } else if (action === "launch") {
+        if (
+          !s.plan ||
+          s.plan.profile !== name ||
+          s.plan.directory !== directory ||
+          !s.plan.approval
+        )
+          return;
+        if (
+          !window.confirm(
+            `Send ${s.plan.files.length} files to ${name} and run ${s.plan.workflows} workflows? Only approve trusted inputs.`,
+          )
+        )
+          return;
+        body = { name, directory, approve: s.plan.approval };
+        this.clearSSH();
+      } else if (action === "recover") body = { run_id: runId };
+      const revision = s.revision;
+      s.busy = true;
+      s.message = action === "plan" ? "Checking local inputs…" : "Reading SSH run records…";
+      try {
+        const response = await this.api(
+          body ? "POST" : "GET",
+          body ? `/api/remote/${action}` : "/api/remote",
+          body,
+        );
+        if (s.revision !== revision) return;
+        if (!response) {
+          s.message = this.flash;
+          return;
+        }
+        s.message = "";
+        if (action === "list") s.runs = response.runs;
+        else if (action === "plan") s.plan = { ...response, directory };
+        else {
+          s.runs = [response, ...s.runs.filter((r) => r.run_id !== response.run_id)];
+          if (!response.result_sha256)
+            s.message =
+              "Use Check and collect to retrieve the original run. Do not resubmit if the connection was interrupted.";
+        }
+      } finally {
+        s.busy = false;
+      }
+    },
     fit: { generation: 0, busy: false, resources: [], message: "" },
     connection: {
       kind: "ibm",
@@ -312,6 +381,216 @@ function builder() {
       host: "",
       cores: "4",
       gpus: "",
+    },
+
+    // Pools assign independent workflows to existing profiles. Editing a pool
+    // never changes a workflow or gives the placement planner launch authority.
+    pools: {
+      rows: [],
+      runs: [],
+      name: "",
+      directory: "",
+      busy: false,
+      message: "",
+      formMessage: "",
+      plan: null,
+      confirmed: false,
+      revision: 0,
+    },
+    poolDraft: {
+      name: "",
+      members: [{ key: 0, profile: "here", minutes: "15", startup_minutes: "0", hourly_usd: "0" }],
+      strategy: "cost",
+      max_workers: "1",
+      max_cpus: "4",
+      max_gpus: "0",
+      deadline_minutes: "60",
+      budget_usd: "0",
+      allow_cloud: false,
+    },
+    poolCount(n, unit) {
+      return `${n} ${unit}${n === 1 ? "" : "s"}`;
+    },
+    poolComparison(plan) {
+      const other = plan?.comparison;
+      if (
+        !other ||
+        ["workers", "forecast_minutes", "estimated_usd"].every((key) => other[key] === plan[key])
+      )
+        return "";
+      const priority = other.strategy === "time" ? "Favor speed" : "Favor lower cost";
+      return `${priority} · ${this.poolCount(other.workers, "worker")} · ${other.forecast_minutes} min · $${other.estimated_usd.toFixed(2)}`;
+    },
+    poolTargets() {
+      return [
+        ...this.compute.targets.map((item) => ({ name: item.name, label: this.targetName(item) })),
+        ...this.compute.clouds.map((item) => ({
+          name: item.name,
+          label: `${item.name} · ${item.provider.toUpperCase()} · ${item.region}`,
+        })),
+      ];
+    },
+    poolCloud(name) {
+      return this.compute.clouds.some((item) => item.name === name);
+    },
+    poolUsed(name) {
+      return this.poolDraft.members.some((member) => member.profile === name);
+    },
+    addPoolMember() {
+      const available = this.poolTargets().find((item) => !this.poolUsed(item.name));
+      if (!available) return;
+      this.poolDraft.members.push({
+        key: ++this._uid,
+        profile: available.name,
+        minutes: "15",
+        startup_minutes: "0",
+        hourly_usd: "0",
+      });
+    },
+    poolDefinition() {
+      const draft = this.poolDraft;
+      const members = draft.members.map((item) => ({
+        profile: item.profile,
+        minutes: Number(item.minutes),
+        startup_minutes: Number(item.startup_minutes),
+        hourly_usd: this.poolCloud(item.profile) ? 0 : Number(item.hourly_usd),
+      }));
+      const policy = { strategy: draft.strategy, allow_cloud: draft.allow_cloud };
+      for (const k of ["max_workers", "max_cpus", "max_gpus", "deadline_minutes", "budget_usd"])
+        policy[k] = Number(draft[k]);
+      return { name: draft.name.trim(), members, policy };
+    },
+    selectedPool() {
+      return this.pools.rows.find((pool) => pool.name === this.pools.name);
+    },
+    clearPoolReview() {
+      this.pools.revision++;
+      this.pools.plan = null;
+      this.pools.confirmed = false;
+      this.pools.message = "";
+    },
+    async updatePools(action = "refresh") {
+      const state = this.pools;
+      if (state.busy || this.staticMode) return;
+      const creating = action === "save";
+      const removing = action === "remove";
+      if (
+        removing &&
+        (!this.selectedPool() ||
+          !window.confirm(`Remove ${state.name} from saved pools? Existing runs will continue.`))
+      )
+        return;
+      const definition = this.poolDefinition();
+      if (
+        creating &&
+        !definition.policy.allow_cloud &&
+        definition.members.some((item) => this.poolCloud(item.profile))
+      ) {
+        state.formMessage = "Enable cloud use or remove the cloud profile.";
+        return;
+      }
+      this.clearPoolReview();
+      state.formMessage = "";
+      state.busy = true;
+      try {
+        if (!creating && !removing) await this.refreshCompute();
+        const body = creating ? definition : removing ? { name: state.name } : undefined;
+        const reply = await this.api(
+          body ? "POST" : "GET",
+          removing ? "/api/pools/remove" : "/api/pools",
+          body,
+        );
+        if (!reply) {
+          if (creating) state.formMessage = this.flash;
+          else state.message = this.flash;
+          return;
+        }
+        state.rows = reply.pools;
+        state.runs = reply.runs;
+        if (creating) {
+          state.name = definition.name;
+          this.poolDraft.name = "";
+          state.formMessage = "Pool saved. Review a batch before launching.";
+        }
+        if (!this.selectedPool()) state.name = state.rows[0]?.name || "";
+      } finally {
+        state.busy = false;
+      }
+    },
+    poolFromBuilder() {
+      if (!this.savedPath) return;
+      this.clearPoolReview();
+      this.pools.directory = parentDir(this.savedPath);
+      this.pools.message = "Review uses the folder on disk. Unsaved edits are excluded.";
+    },
+    async reviewPool() {
+      const state = this.pools;
+      if (state.busy || this.staticMode || !this.selectedPool() || !state.directory.trim()) return;
+      this.clearPoolReview();
+      const { revision, name, directory } = state;
+      state.busy = true;
+      state.message = "Checking inputs and comparing schedules…";
+      try {
+        const plan = await this.api("POST", "/api/pools/plan", {
+          name,
+          directory: directory.trim(),
+        });
+        if (state.revision !== revision || name !== state.name || directory !== state.directory)
+          return;
+        state.message = plan ? "" : this.flash;
+        if (plan) state.plan = { ...plan, requestedDirectory: directory };
+      } finally {
+        state.busy = false;
+      }
+    },
+    poolActive(run) {
+      return ["pending", "running", "recovery_required"].includes(run.state);
+    },
+    async poolAction(action, run = null) {
+      const state = this.pools;
+      if (state.busy || this.staticMode) return;
+      let body;
+      if (action === "launch") {
+        const plan = state.plan;
+        if (
+          !plan ||
+          !state.confirmed ||
+          plan.name !== state.name ||
+          plan.requestedDirectory !== state.directory ||
+          !plan.approval
+        )
+          return;
+        if (
+          !window.confirm(
+            `Launch ${this.poolCount(plan.workflows, "workflow")} on ${this.poolCount(plan.workers, "worker")} in ${plan.name}? Files may leave this host and charges may exceed the estimate.`,
+          )
+        )
+          return;
+        body = { name: plan.name, directory: plan.directory, approve: plan.approval };
+      } else {
+        if (!["recover", "stop"].includes(action) || !run || !this.poolActive(run)) return;
+        if (
+          action === "stop" &&
+          !window.confirm(
+            `Stop new work for ${run.run_id}? Already submitted jobs may finish and incur charges.`,
+          )
+        )
+          return;
+        body = { run_id: run.run_id };
+      }
+      this.clearPoolReview();
+      state.busy = true;
+      try {
+        const result = await this.api("POST", `/api/pools/${action}`, body);
+        if (!result) {
+          state.message = this.flash;
+          return;
+        }
+        state.runs = [result, ...state.runs.filter((entry) => entry.run_id !== result.run_id)];
+        state.message = "Request recorded. Refresh to check progress.";
+      } finally {
+        state.busy = false;
+      }
     },
 
     // Paid work is separate from ordinary Run. Only reviewing a particular
@@ -596,11 +875,14 @@ function builder() {
     },
 
     async showPage(page) {
+      this.clearSSH();
+      this.clearPoolReview();
       this.clearFit();
       this.clearExecutions();
       this.cloud.refreshId++;
       clearTimeout(this.cloud.timer);
       this.page = page;
+      if (page === "pools") await this.updatePools();
       if (page === "cloud") await this.openCloud();
       if (page === "compute") await this.refreshCompute();
       if (page === "library" && !this.library.rows.length) {
@@ -781,7 +1063,7 @@ function builder() {
     },
     fitName(resource) {
       if (resource.route === "cloud") return this.cloudLabel(resource);
-      if (resource.route === "bookmark") return `${resource.name} · Bookmark only`;
+      if (resource.route === "remote") return `${resource.name} · SSH transfer`;
       return this.targetName(resource);
     },
     fitStatus(status) {
@@ -806,6 +1088,7 @@ function builder() {
     },
 
     async updateInventory(method, url, body) {
+      this.clearSSH();
       if (this.compute.busy) return false;
       this.clearFit();
       this.compute.busy = true;

@@ -26,6 +26,32 @@ def report() -> Iterator[None]:
         raise typer.Exit(exc.exit_code) from None
 
 
+@app.command("add")
+def add_target(
+    name: str,
+    kind: Annotated[str, typer.Option(help="local, slurm, ssh or cloud (an existing VM).")],
+    cpus: Annotated[int, typer.Option(min=1)],
+    gpus: Annotated[int | None, typer.Option(min=0)] = None,
+    host: Annotated[str | None, typer.Option(help="OpenSSH alias for ssh or cloud.")] = None,
+) -> None:
+    """Save one target locally, without connecting or starting work."""
+    from chemrefine import compute
+
+    with report():
+        compute.add({"name": name, "kind": kind, "max_cores": cpus, "max_gpus": gpus, "host": host})
+        typer.echo(json.dumps({"added": name}))
+
+
+@app.command("remove")
+def remove_target(name: str) -> None:
+    """Forget a local, Slurm or SSH target without stopping any jobs."""
+    from chemrefine import compute
+
+    with report():
+        compute.remove(compute.get_target(name).name)
+        typer.echo(json.dumps({"removed": name}))
+
+
 @app.command("list")
 def list_compute() -> None:
     """List targets and service references on this host without contacting providers."""

@@ -37,10 +37,10 @@ def _placement(config: Config, resource: ComputeResource, sbatch: bool) -> Confi
     from chemrefine.compute_run import placement
     from chemrefine.config import Config
 
-    if resource.route != "cloud":
+    if resource.route == "run":
         return placement(config, resource, sbatch=sbatch)
     if config.dispatch == "slurm":
-        raise ConfigError("Cloud workers require dispatch: local or auto.")
+        raise ConfigError("Remote workers require dispatch: local or auto.")
     cores, gpus = resource.limits(config.max_cores, config.max_gpus)
     return Config.model_validate(
         config.model_copy(update={"dispatch": "local", "max_cores": cores, "max_gpus": gpus})
@@ -72,9 +72,9 @@ def workflow_fit(config: Config, resource: ComputeResource, *, sbatch: bool) -> 
         engine, hardware = engine_requirements(step)
         label = f"Step {step.step}"
         if hardware:
-            if resource.route == "cloud":
+            if resource.route != "run":
                 issues.append(
-                    f"{label} requires separate hardware access unavailable on cloud workers."
+                    f"{label} requires separate hardware access unavailable on remote workers."
                 )
             else:
                 unknowns.append(f"{label} requires independent hardware authorization.")

@@ -3728,7 +3728,7 @@ def test_workflow_fit_is_explicit_read_only_and_uses_the_saved_path():
     assert "Unsaved edits are excluded." in INDEX.read_text(encoding="utf-8")
 
 
-def test_fit_messages_distinguish_unknowns_from_zero_and_bookmarks_from_workers():
+def test_fit_messages_distinguish_unknowns_from_zero_and_remote_routes():
     """The report cannot infer availability from missing data or resource names."""
     output = _run_component_in_node("""
       const b=builder();
@@ -3736,14 +3736,14 @@ def test_fit_messages_distinguish_unknowns_from_zero_and_bookmarks_from_workers(
                       accelerator:"A100",memory_gb:32,provider:"aws",region:"north"};
       console.log(JSON.stringify([
         ["fits","blocked","unknown","unassessed"].map(s=>b.fitStatus(s)),
-        b.fitName(resource), b.fitName({name:"desk",route:"bookmark"}),
+        b.fitName(resource), b.fitName({name:"desk",route:"remote"}),
         b.fitLimits(resource), b.fitLimits({cpus:8,gpus:null,memory_gb:null}),
         b.fitStep({step:2,engine:"demo",ntasks:3,cpus_per_task:4,gpus:0,memory_mb:null})
       ]));
     """)
     statuses, cloud, bookmark, limits, unknown, job = json.loads(output)
     assert statuses == ["Fits declared limits", "Blocked", "Unknown", "Not assessed"]
-    assert "north" in cloud and "Bookmark only" in bookmark
+    assert "north" in cloud and "SSH transfer" in bookmark
     assert "1 \u00d7 A100" in limits and "32 GB per worker" in limits
     assert "GPU unknown" in unknown and "Memory unknown" in unknown
     assert "3 tasks \u00d7 4 CPUs" in job and "GPU 0" in job and "Memory unspecified" in job
@@ -3886,3 +3886,239 @@ def test_cloud_recovery_only_reattaches_and_respects_verified_result_directories
     assert "cleanup" in notes[2]
     assert result == "000-0123456789abcdef/000004 · study"
     assert can_stop and can_recover and not busy
+
+
+def test_pool_form_posts_only_member_rates_and_explicit_cloud_policy():
+    """No profile body or stale price can enter the policy as part of a selection."""
+    out = _run_component_in_node("""
+    (async()=>{
+      const b=builder(), calls=[];
+      b.compute.targets=[{name:"here",kind:"local"}];
+      b.compute.clouds=[{name:"away",kind:"elastic",provider:"aws",region:"north",hourly_usd:4}];
+      b.compute.services=[{name:"service",account:"private"}];
+      b.poolDraft.name="lab";
+      b.addPoolMember(); b.addPoolMember();
+      b.poolDraft.members[1].hourly_usd="8";
+      b.api=async(method,url,body)=>{
+        calls.push([method,url,body]);
+        return {pools:[body],runs:[]};
+      };
+      await b.updatePools("save");
+      const refused=b.pools.formMessage;
+      b.poolDraft.allow_cloud=true;
+      b.poolDraft.max_workers="3";
+      await b.updatePools("save");
+      console.log(JSON.stringify([refused,calls,b.pools.name]));
+    })()
+    """)
+    refused, calls, name = json.loads(out)
+    assert "Enable cloud" in refused and name == "lab"
+    [(method, endpoint, payload)] = calls
+    assert method == "POST" and endpoint == "/api/pools"
+    assert payload["members"] == [
+        {"profile": p, "minutes": 15, "startup_minutes": 0, "hourly_usd": 0}
+        for p in ("here", "away")
+    ]
+    assert payload["policy"] == {
+        "strategy": "cost",
+        "allow_cloud": True,
+        "max_workers": 3,
+        "max_cpus": 4,
+        "max_gpus": 0,
+        "deadline_minutes": 60,
+        "budget_usd": 0,
+    }
+
+
+def test_pool_plan_requires_current_saved_inputs_review_and_consent():
+    """Returning from another page or changing folders retires a previous review."""
+    out = _run_component_in_node("""
+    (async()=>{
+      const b=builder(), calls=[];
+      b.savedPath="/work/input.yaml"; b.pools.rows=[{name:"lab"}]; b.pools.name="lab";
+      b.poolFromBuilder();
+      b.api=async(method,url,body)=>{
+        calls.push([method,url,body]);
+        if(url.endsWith("/plan")) return {...body,approval:"ticket",workers:1,workflows:2};
+        return {run_id:"new",state:"pending"};
+      };
+      global.window.confirm=()=>true;
+      await b.poolAction("launch");
+      await b.reviewPool();
+      await b.poolAction("launch");
+      b.pools.confirmed=true;
+      b.pools.directory="/changed";
+      await b.poolAction("launch");
+      await b.showPage("builder");
+      const stale=[b.pools.plan,b.pools.confirmed];
+      b.poolFromBuilder();
+      await b.reviewPool();
+      b.pools.confirmed=true;
+      global.window.confirm=()=>false;
+      await b.poolAction("launch");
+      global.window.confirm=()=>true;
+      await Promise.all([b.poolAction("launch"),b.poolAction("launch")]);
+      console.log(JSON.stringify([calls,stale,b.pools.plan,b.pools.confirmed,b.pools.runs]));
+    })()
+    """)
+    calls, stale, plan, consent, runs = json.loads(out)
+    request = {"name": "lab", "directory": "/work"}
+    assert calls == [
+        ["POST", "/api/pools/plan", request],
+        ["POST", "/api/pools/plan", request],
+        ["POST", "/api/pools/launch", {**request, "approve": "ticket"}],
+    ]
+    assert stale == [None, False] and plan is None and not consent
+    assert runs == [{"run_id": "new", "state": "pending"}]
+
+
+def test_pool_recovery_and_graceful_stop_never_submit_or_repeat_a_plan():
+    """Existing runs use only their server-issued ID, independent of pool editor fields."""
+    out = _run_component_in_node("""
+    (async()=>{
+      const b=builder(), calls=[], run={run_id:"existing",state:"recovery_required"};
+      b.api=async(method,url,body)=>{
+        calls.push([method,url,body]);
+        if (url.endsWith("/plan")) { b.clearPoolReview(); return {approval:"stale"}; }
+        return run;
+      };
+      b.pools.name="lab"; b.pools.rows=[{name:"lab"}]; b.pools.directory="/p";
+      await b.reviewPool();
+      const stale=b.pools.plan;
+      global.window.confirm=()=>false;
+      await b.poolAction("stop",run);
+      await b.poolAction("recover",{...run,state:"complete"});
+      await b.poolAction("recover",run);
+      global.window.confirm=()=>true;
+      await b.poolAction("stop",run);
+      console.log(JSON.stringify([calls,stale,b.pools.runs]));
+    })()
+    """)
+    calls, stale, runs = json.loads(out)
+    assert calls == [
+        ["POST", "/api/pools/plan", {"name": "lab", "directory": "/p"}],
+        ["POST", "/api/pools/recover", {"run_id": "existing"}],
+        ["POST", "/api/pools/stop", {"run_id": "existing"}],
+    ]
+    assert stale is None and len(runs) == 1
+
+
+def test_pool_comparison_is_optional_and_only_shows_a_different_forecast():
+    """The other policy is illustrative and never replaces the approved choice."""
+    out = _run_component_in_node("""
+      const b=builder();
+      const plan={workers:1,forecast_minutes:40,estimated_usd:1};
+      const same={...plan,strategy:"time"};
+      const speed={...same,workers:2,forecast_minutes:20,estimated_usd:2};
+      const cost={...same,strategy:"cost",estimated_usd:0.75};
+      console.log(JSON.stringify([undefined,same,speed,cost].map(
+        comparison=>b.poolComparison({...plan,comparison}))));
+    """)
+    absent, same, speed, cost = json.loads(out)
+    assert absent == same == ""
+    assert speed == "Favor speed · 2 workers · 20 min · $2.00"
+    assert cost == "Favor lower cost · 1 worker · 40 min · $0.75"
+
+
+def test_ssh_transfer_needs_a_review_and_explicit_confirmation_once():
+    """Only a confirmed matching folder and profile may send the server-issued approval."""
+    out = _run_component_in_node("""
+    (async()=>{
+      const b=builder(), calls=[], prompts=[];
+      b.compute.targets=[{name:"here"},{name:"desk",host:"private-alias"}];
+      b.savedPath="/saved/study/input.yaml"; b.yamlText="unsaved text";
+      b.ssh.name="desk"; b.sshFromBuilder();
+      b.api=async(method,url,body)=>{
+        calls.push([method,url,body]);
+        if(url.endsWith("/plan")) return {
+          profile:"desk", files:["input.yaml","sample.xyz"], workflows:1, approval:"reviewed"
+        };
+        return {run_id:"existing",profile:"desk",state:"running",result_sha256:null};
+      };
+      let confirm=false;
+      global.window.confirm=message=>{prompts.push(message);return confirm;};
+      await b.sshRequest("plan"); // outside Compute
+      b.page="compute"; b.staticMode=true;
+      await b.sshRequest("plan");
+      b.staticMode=false;
+      await b.sshRequest("launch");
+      await b.sshRequest("plan");
+      await b.sshRequest("launch"); // decline
+      confirm=true;
+      await Promise.all([b.sshRequest("launch"),b.sshRequest("launch")]);
+      await b.sshRequest("launch");
+      console.log(JSON.stringify([b.sshTargets().map(t=>t.name),calls,prompts,
+                                   b.ssh.plan,b.ssh.runs,b.ssh.message]));
+    })()
+    """)
+    targets, calls, prompts, plan, runs, message = json.loads(out)
+    assert targets == ["desk"]
+    request = {"name": "desk", "directory": "/saved/study"}
+    assert calls == [
+        ["POST", "/api/remote/plan", request],
+        ["POST", "/api/remote/launch", {**request, "approve": "reviewed"}],
+    ]
+    assert len(prompts) == 2 and all("2 files" in p and "desk" in p for p in prompts)
+    assert plan is None and runs[0]["run_id"] == "existing" and "Check and collect" in message
+
+
+def test_ssh_changed_inputs_and_late_review_cannot_authorize_a_transfer():
+    """Guard both edited selectors and reviews that arrive after switching pages."""
+    out = _run_component_in_node("""
+    (async()=>{
+      const b=builder(), calls=[];
+      b.page="compute"; b.ssh.name="desk"; b.ssh.directory="/first";
+      const review={profile:"desk",files:["input.yaml"],workflows:1,approval:"old"};
+      let finish;
+      b.api=async(method,url)=>{
+        calls.push(url);
+        if(url==="/api/compute") return {targets:[]};
+        if(calls.length===3) return new Promise(done=>{finish=done;});
+        return review;
+      };
+      global.window.confirm=()=>{throw Error("asked to transfer a stale plan");};
+      await b.sshRequest("plan");
+      b.ssh.directory="/second"; await b.sshRequest("launch");
+      b.ssh.directory="/first"; b.ssh.name="other"; await b.sshRequest("launch");
+      b.ssh.name="desk"; await b.refreshCompute();
+      const cleared=b.ssh.plan;
+      const late=b.sshRequest("plan");
+      await b.showPage("builder");
+      finish(review); await late;
+      console.log(JSON.stringify([calls,cleared,b.ssh.plan,b.ssh.busy]));
+    })()
+    """)
+    calls, cleared, late, busy = json.loads(out)
+    assert calls == ["/api/remote/plan", "/api/compute", "/api/remote/plan"]
+    assert cleared is None and late is None and not busy
+
+
+def test_ssh_collect_uses_the_original_run_id_and_preserves_other_receipts():
+    """Reconnection retries collection without sending a fresh folder, profile or approval."""
+    out = _run_component_in_node("""
+    (async()=>{
+      const b=builder(), calls=[];
+      b.page="compute"; b.ssh.name="unrelated"; b.ssh.directory="/different";
+      const receipt={run_id:"existing",state:"running",result_sha256:null};
+      b.api=async(method,url,body)=>{
+        calls.push([method,url,body]);
+        if(url==="/api/remote") return {runs:[receipt,{run_id:"older"}]};
+        if(calls.length===2){ b.flash="Worker unavailable"; return null; }
+        return {...receipt,state:"complete",result_sha256:"verified",results:"/saved/results"};
+      };
+      await b.sshRequest("list");
+      await b.sshRequest("recover","existing");
+      const failed=[b.ssh.message,b.ssh.runs[0].state,b.ssh.busy];
+      await b.sshRequest("recover","existing");
+      console.log(JSON.stringify([calls,failed,b.ssh.runs,b.ssh.message]));
+    })()
+    """)
+    calls, failed, runs, message = json.loads(out)
+    assert calls == [
+        ["GET", "/api/remote", None],
+        ["POST", "/api/remote/recover", {"run_id": "existing"}],
+        ["POST", "/api/remote/recover", {"run_id": "existing"}],
+    ]
+    assert failed == ["Worker unavailable", "running", False]
+    assert [row["run_id"] for row in runs] == ["existing", "older"]
+    assert runs[0]["result_sha256"] == "verified" and not message

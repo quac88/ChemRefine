@@ -44,9 +44,23 @@ before confirming an attempt. For temporary cloud workers, see
 | `workflows list [--query TEXT] [--json]` | Search the [workflow library](../tutorials/library.md) that ships with this installation. |
 | `workflows copy ID DESTINATION` | Copy a workflow into a new directory. No jobs are launched. |
 | `compute list` | Show local capabilities and saved [profiles](compute.md) without contacting providers. |
+| `compute add NAME --kind KIND --cpus N [--gpus N] [--host ALIAS]` | Save a local or Slurm profile, SSH workstation or existing VM. Use `compute remove NAME` to forget it. |
 | `compute resources [--config PATH] [--json]` | List worker and service capabilities or [compare a workflow with worker limits](compute.md#check-workflow-fit). |
 | `compute setup-ibm --account NAME --instance INSTANCE` | Save a new named IBM SDK account at a private terminal. [Read the storage warning first](compute.md#link-ibm-quantum). |
 | `compute test NAME` | Contact IBM using the named service profile and list available devices. |
+
+## Remote and pooled execution
+
+Use the same arguments for planning and launching. Review the exact files,
+destinations and any potential charges before supplying an approval.
+
+| Command group | Guide |
+| --- | --- |
+| `remote plan DIRECTORY --profile NAME` | [SSH launch, status, wait and recovery](remote.md) |
+| `pool plan NAME DIRECTORY [--workers N]` | [Create pools, compare schedules, launch, stop and recover](pools.md) |
+| `cloud plan DIRECTORY --profile NAME --workers N` | [Temporary workers and automatic teardown](cloud.md) |
+| `tofu plan NAME DIRECTORY --workers N` | [Operator provisioning, import and destruction](opentofu.md). Planning can contact providers. |
+| `share plan POOL WORKFLOW --socket PATH` | [Member requests and operator grants](sharing.md) |
 
 ## Config tooling (`validate`, `scaffold`, `schema`, `engines`)
 

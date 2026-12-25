@@ -38,6 +38,7 @@
     <button type="button" @click="showPage('builder')" :aria-pressed="page === 'builder'">Builder</button>
     <button type="button" @click="showPage('compute')" :aria-pressed="page === 'compute'">Compute</button>
     <button type="button" @click="showPage('cloud')" :aria-pressed="page === 'cloud'">Cloud</button>
+    <button type="button" @click="showPage('pools')" :aria-pressed="page === 'pools'">Pools</button>
   </div>
   <span class="muted current-file" x-show="!staticMode && page === 'builder'"
         x-text="savedPath ? savedPath : 'unsaved workflow'"></span>
@@ -210,7 +211,7 @@
               <div class="item-main">
                 <b x-text="targetName(machine)"></b>
                 <span x-text="targetSummary(machine)"></span>
-                <span x-show="machine.host">Saved address only · remote launch unavailable</span>
+                <span x-show="machine.host">SSH transfer · review in SSH runs below</span>
                 <span x-show="machine.kind === 'slurm' && !compute.machine.slurm">sbatch missing on this host</span>
               </div>
               <button type="button" class="secondary" x-show="!machine.host" :disabled="!canSelect(machine)"
@@ -221,6 +222,50 @@
           </template>
         </div>
         <p class="help">Selection applies to this tab’s Run panel. Leaving it unset keeps the workflow’s dispatch settings.</p>
+        <div class="group-title">SSH runs</div>
+        <div class="sheet sheet-body ssh-panel">
+          <p class="help" x-show="!sshTargets().length">Add an SSH workstation or cloud VM to transfer a workflow. Install ChemRefine on both hosts and verify the host key first.</p>
+          <form x-show="sshTargets().length" @submit.prevent="sshRequest('plan')">
+            <label>Remote destination
+              <select x-model="ssh.name" @change="clearSSH()" required>
+                <option value="">Choose a saved machine</option>
+                <template x-for="machine in sshTargets()" :key="machine.name">
+                  <option :value="machine.name" :selected="ssh.name === machine.name" x-text="targetName(machine)"></option>
+                </template>
+              </select>
+            </label>
+            <label>Workflow or batch folder on <span x-text="serverHost"></span>
+              <input x-model="ssh.directory" @input="clearSSH()" placeholder="~/studies/batch" autocomplete="off" required>
+            </label>
+            <button type="button" class="text-action" x-show="savedPath" @click="sshFromBuilder()">Use saved workflow folder</button>
+            <button type="submit" class="primary-wide" :disabled="!ssh.name || !ssh.directory.trim() || ssh.busy">Review transfer</button>
+          </form>
+          <template x-if="ssh.plan">
+            <div>
+              <p><b x-text="ssh.plan.profile"></b> · <span x-text="ssh.plan.workflows + ' workflows · ' + ssh.plan.bytes.toLocaleString() + ' input bytes'"></span></p>
+              <details class="file-details">
+                <summary x-text="'View ' + ssh.plan.files.length + ' files and worker settings'"></summary>
+                <template x-for="note in ssh.plan.normalizations" :key="note"><p class="help" x-text="note"></p></template>
+                <template x-for="file in ssh.plan.files" :key="file"><code x-text="file"></code></template>
+              </details>
+              <p class="help">This sends files and executes trusted templates on the selected host. You manage this machine and its costs.</p>
+              <button type="button" class="primary-wide" :disabled="ssh.busy" @click="sshRequest('launch')">Transfer and run</button>
+            </div>
+          </template>
+          <span class="feedback" x-text="ssh.message" role="status"></span>
+          <button class="text-action" type="button" @click="sshRequest('list')" :disabled="ssh.busy">Show recent SSH runs</button>
+          <template x-for="run in ssh.runs" :key="run.run_id">
+            <div class="ssh-run">
+              <div class="cloud-actions">
+                <b x-text="run.profile + ' · ' + run.state.replaceAll('_', ' ')"></b>
+                <button type="button" class="secondary" :disabled="ssh.busy"
+                        x-show="!run.result_sha256" @click="sshRequest('recover',run.run_id)">Check and collect</button>
+              </div>
+              <p class="help" x-text="'Run ' + run.run_id"></p>
+              <p class="help" x-show="run.result_sha256" x-text="'Verified results · ' + run.results"></p>
+            </div>
+          </template>
+        </div>
         <div class="group-title">Service connections</div>
         <div class="sheet">
           <div class="empty-note" x-show="!compute.services.length">
@@ -249,8 +294,8 @@
               <option value="ibm">IBM Quantum</option>
               <option value="local">Local CPU / GPU</option>
               <option value="slurm">Slurm on this host</option>
-              <option value="ssh">Desktop via SSH · bookmark</option>
-              <option value="cloud">Cloud VM · bookmark</option>
+              <option value="ssh">SSH workstation</option>
+              <option value="cloud">Cloud VM via SSH</option>
             </select>
           </label>
           <label>Profile name
@@ -277,7 +322,7 @@
               <template x-if="['ssh', 'cloud'].includes(connection.kind)">
                 <label>SSH config alias
                   <input required x-model="connection.host" placeholder="lab-station" autocomplete="off">
-                  <span class="help">Save an address for later. To run there now, start ChemRefine on that host.</span>
+                  <span class="help">Use a trusted SSH alias with a verified host key. Enter no password or private key.</span>
                 </label>
               </template>
               <div class="caps">
@@ -291,6 +336,166 @@
           <button type="submit" class="primary-wide" :disabled="compute.busy"
                   x-text="connection.kind === 'ibm' ? 'Link saved account' : 'Save target'"></button>
           <span role="status" class="feedback" x-text="compute.message"></span>
+        </form>
+      </div>
+    </div>
+  </section>
+  <section x-show="page === 'pools'" class="cloud-page pool-page" aria-label="Compute pools">
+    <div class="workspace-title">
+      <div><h2>Compute pools</h2>
+        <p>Distribute independent workflows across saved targets within a deadline and budget.</p>
+      </div>
+      <button type="button" class="secondary" @click="updatePools()" :disabled="pools.busy">Refresh</button>
+    </div>
+    <div class="library-layout">
+      <div>
+        <div class="group-title">Plan a batch</div>
+        <div class="sheet sheet-body">
+          <div x-show="!pools.rows.length">
+            <h2>Create your first pool</h2>
+            <p>Start with this computer or add profiles in Compute and Cloud. Set the limits in New pool, then save it here.</p>
+          </div>
+          <form x-show="pools.rows.length" @submit.prevent="reviewPool()">
+            <label>Saved pool
+              <select x-model="pools.name" @change="clearPoolReview()" required :disabled="pools.busy">
+                <template x-for="pool in pools.rows" :key="pool.name">
+                  <option :value="pool.name" :selected="pools.name === pool.name" x-text="pool.name"></option>
+                </template>
+              </select>
+            </label>
+            <template x-if="selectedPool()">
+              <div class="cloud-profile">
+                <b x-text="selectedPool().policy.strategy === 'time' ? 'Favor speed' : 'Favor lower cost'"></b>
+                <span x-text="poolCount(selectedPool().policy.max_workers, 'worker') + ' · CPU ' + selectedPool().policy.max_cpus + ' · GPU ' + selectedPool().policy.max_gpus + ' · ' + selectedPool().policy.deadline_minutes + ' min · $' + selectedPool().policy.budget_usd + ' budget'"></span>
+                <template x-for="member in selectedPool().members" :key="member.profile">
+                  <span x-text="member.profile + ' · ' + member.minutes + ' min per workflow · ' + member.startup_minutes + ' min setup · ' + (poolCloud(member.profile) ? 'cloud profile rate' : '$' + member.hourly_usd + '/hour')"></span>
+                </template>
+              </div>
+            </template>
+            <label>Batch folder on <span x-text="serverHost"></span>
+              <input required x-model="pools.directory" @input="clearPoolReview()" placeholder="~/studies/batch" autocomplete="off">
+            </label>
+            <div class="cloud-actions">
+              <button type="button" class="text-action" x-show="savedPath" @click="poolFromBuilder()">Use saved workflow folder</button>
+              <button type="button" class="text-action" :disabled="pools.busy" @click="updatePools('remove')">Remove pool</button>
+            </div>
+            <p class="help">Use a clean workflow folder or a folder of similar, independent studies. Only saved inputs are reviewed.</p>
+            <button type="submit" class="primary-wide" :disabled="pools.busy || !pools.name || !pools.directory.trim()">Review pool plan</button>
+          </form>
+          <span class="feedback" role="status" x-text="pools.message"></span>
+        </div>
+        <template x-if="pools.plan">
+          <div class="sheet sheet-body plan-review">
+            <div class="eyebrow">Offline estimate</div>
+            <div class="cloud-total">
+              <h2 x-text="'$' + pools.plan.estimated_usd.toFixed(2)"></h2>
+              <span x-text="pools.plan.forecast_minutes + ' min forecast · ' + pools.plan.max_minutes + ' min reserved'"></span>
+            </div>
+            <p class="pool-alternative" x-show="poolComparison(pools.plan)" x-text="poolComparison(pools.plan)"></p>
+            <p class="pool-path" x-text="pools.plan.directory"></p>
+            <p x-text="poolCount(pools.plan.workflows, 'workflow') + ' · ' + poolCount(pools.plan.workers, 'worker') + ' · CPU ' + pools.plan.cpus + ' · GPU ' + pools.plan.gpus"></p>
+            <template x-for="group in pools.plan.assignments" :key="group.profile">
+              <div class="pool-assignment">
+                <b x-text="group.profile + ' · ' + (group.provider ? group.provider.toUpperCase() + ' · ' + group.region : group.kind)"></b>
+                <span x-text="group.cpus + ' CPU · ' + group.gpus + ' GPU ' + (group.accelerator || '') + ' per worker'"></span>
+                <span x-text="poolCount(group.jobs, 'workflow') + ' · ' + poolCount(group.workers, 'worker') + ' · ' + group.forecast_minutes + ' min · $' + group.estimated_usd.toFixed(2)"></span>
+                <details class="file-details">
+                  <summary>Assigned folders</summary>
+                  <template x-for="source in group.sources" :key="source"><code x-text="source"></code></template>
+                </details>
+              </div>
+            </template>
+            <template x-for="skip in pools.plan.skipped" :key="skip.profile">
+              <span class="feedback" x-text="'Skipped ' + skip.profile + ' · ' + skip.reason"></span>
+            </template>
+            <details class="file-details">
+              <summary x-text="'Review ' + pools.plan.files.length + ' files and staging changes'"></summary>
+              <template x-for="note in pools.plan.normalizations" :key="note"><p class="help" x-text="note"></p></template>
+              <template x-for="file in pools.plan.files" :key="file"><code x-text="file"></code></template>
+            </details>
+            <p class="help">Estimates do not guarantee a finish time or cap provider bills. SkyPilot may copy credentials to cloud workers. Isolate credentials before approving.</p>
+            <label class="cloud-consent">
+              <input type="checkbox" x-model="pools.confirmed">
+              I trust these workflows and approve the listed destinations, transfers and possible charges.
+            </label>
+            <button type="button" class="primary-wide" :disabled="!pools.confirmed || pools.busy" @click="poolAction('launch')">Launch batch</button>
+          </div>
+        </template>
+        <div class="group-title cloud-heading">Recent pool runs</div>
+        <div class="sheet">
+          <div class="empty-note" x-show="!pools.runs.length">No pool runs on this host.</div>
+          <template x-for="batch in pools.runs" :key="batch.run_id">
+            <div class="cloud-run">
+              <div class="cloud-actions">
+                <b x-text="batch.name + ' · ' + batch.state.replaceAll('_',' ')"></b>
+                <div class="cloud-actions" x-show="poolActive(batch)">
+                  <button type="button" class="secondary" :disabled="pools.busy" @click="poolAction('recover',batch)">Recover</button>
+                  <button type="button" class="secondary" :disabled="pools.busy || !!batch.stopping" @click="poolAction('stop',batch)">Stop new work</button>
+                </div>
+              </div>
+              <p x-text="batch.run_id + ' · ' + poolCount(batch.workflows, 'workflow')"></p>
+              <p class="help" x-show="poolActive(batch)">Recover reconnects to existing work. Stopping prevents new submissions. Jobs already submitted may still run.</p>
+              <p class="help" x-text="'Results · ' + batch.results"></p>
+              <template x-for="group in batch.groups" :key="group.profile">
+                <div class="pool-assignment">
+                  <b x-text="group.profile + ' · ' + group.state.replaceAll('_',' ') + ' · ' + group.finished + ' of ' + poolCount(group.jobs, 'job') + ' finished'"></b>
+                  <span x-show="group.child_id" x-text="group.child_id"></span>
+                  <span x-show="group.results" x-text="group.results"></span>
+                </div>
+              </template>
+            </div>
+          </template>
+        </div>
+      </div>
+      <div>
+        <div class="group-title">New pool</div>
+        <form class="sheet sheet-body" @submit.prevent="updatePools('save')">
+          <label class="pool-first">Pool name
+            <input required maxlength="64" pattern="[A-Za-z0-9][A-Za-z0-9_.\-]*" x-model="poolDraft.name" placeholder="e.g. lab" autocomplete="off">
+          </label>
+          <div class="caps">
+            <label>Prefer
+              <select x-model="poolDraft.strategy">
+                <option value="cost">Lower cost</option>
+                <option value="time">Faster finish</option>
+              </select>
+            </label>
+            <label>Budget (USD)<input required type="number" min="0" step="any" x-model="poolDraft.budget_usd"></label>
+          </div>
+          <div class="caps">
+            <label>Worker limit<input required type="number" min="1" max="256" x-model="poolDraft.max_workers"></label>
+            <label>Deadline (min)<input required type="number" min="1" max="10080" x-model="poolDraft.deadline_minutes"></label>
+          </div>
+          <div class="caps">
+            <label>CPU limit<input required type="number" min="1" max="262144" x-model="poolDraft.max_cpus"></label>
+            <label>GPU limit<input required type="number" min="0" max="4096" x-model="poolDraft.max_gpus"></label>
+          </div>
+          <label class="cloud-consent"><input type="checkbox" x-model="poolDraft.allow_cloud">Allow on-demand cloud workers</label>
+          <div class="cloud-actions pool-members">
+            <b>Members</b>
+            <button type="button" class="secondary" @click="addPoolMember()" :disabled="poolTargets().length <= poolDraft.members.length">Add member</button>
+          </div>
+          <p class="help">Estimate setup time and runtime per workflow for each saved profile. Set free capacity to $0 per hour.</p>
+          <template x-for="(member, index) in poolDraft.members" :key="member.key">
+            <div class="pool-member">
+              <label class="pool-first">Profile
+                <select required x-model="member.profile">
+                  <template x-for="item in poolTargets()" :key="item.name">
+                    <option :value="item.name" :selected="item.name === member.profile" :disabled="item.name !== member.profile && poolUsed(item.name)" x-text="item.label"></option>
+                  </template>
+                </select>
+              </label>
+              <div class="caps">
+                <label>Min / workflow<input required type="number" min="1" max="10080" x-model="member.minutes"></label>
+                <label>Setup min<input required type="number" min="0" max="10080" x-model="member.startup_minutes"></label>
+                <label x-show="!poolCloud(member.profile)">USD / hour<input type="number" required min="0" step="any" :disabled="poolCloud(member.profile)" x-model="member.hourly_usd"></label>
+              </div>
+              <p class="help" x-show="poolCloud(member.profile)">Uses the hourly ceiling from the cloud profile.</p>
+              <button type="button" class="text-action" x-show="poolDraft.members.length > 1" @click="poolDraft.members.splice(index,1)">Remove member</button>
+            </div>
+          </template>
+          <button type="submit" class="primary-wide" :disabled="pools.busy">Save pool</button>
+          <span class="feedback" role="status" x-text="pools.formMessage"></span>
         </form>
       </div>
     </div>

@@ -17,8 +17,8 @@ def _bounded(config: Config, resource: ComputeResource) -> Config:
         )
     if resource.route != "run":
         raise ConfigError(
-            f"Compute target {resource.name!r} needs remote staging, which is not yet supported. "
-            "Run ChemRefine on the destination host."
+            f"Compute target {resource.name!r} needs remote staging and review. "
+            "Use 'chemrefine remote plan' to review the transfer."
         )
     if config.dispatch not in ("auto", resource.kind):
         raise ConfigError(
