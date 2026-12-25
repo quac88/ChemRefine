@@ -2,14 +2,18 @@
 
 from __future__ import annotations
 
+import errno
 import hashlib
 import io
 import json
 import os
+import platform
 import runpy
+import select
 import subprocess
 import sys
 import time
+from collections import namedtuple
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -37,6 +41,7 @@ def host(tmp_path, monkeypatch):
     root = base / "workers" / __version__
     state = SimpleNamespace(root=root, commands=[], reply="pass", journal=None, token=0)
     popen = subprocess.Popen
+    state.popen_class = popen
 
     def process(args, **kwargs):
         state.commands.append((args, kwargs["env"].get("PIP_CONFIG_FILE")))
@@ -48,16 +53,25 @@ def host(tmp_path, monkeypatch):
 
     monkeypatch.setattr(subprocess, "Popen", process)
 
-    def launch(*, data=APP, entry=None, content=CONTENTS, extra="pyscf"):
+    def launch(
+        *,
+        data=APP,
+        entry=None,
+        content=CONTENTS,
+        extra="pyscf",
+        runtime=(3, 12),
+        header=None,
+        broken_digest=False,
+    ):
+        """Model the remote interpreter independently of the controller CI Python."""
+        version = namedtuple("RemotePython", "major minor")(*runtime)
         state.token += 1
         attempt = f"{state.token:024x}"
         proof = "-"
         if entry is not None:
-            header = (
-                json.dumps([f"{sys.version_info.major}.{sys.version_info.minor}", [entry]]).encode()
-                + b"\n"
-            )
-            proof = digest(header)
+            header = json.dumps(["3.12", [entry]]).encode() + b"\n"
+        if header is not None:
+            proof = digest(b"wrong" if broken_digest else header)
             data += header + content
         state.journal = base / "worker-logs" / (attempt + ".jsonl")
         monkeypatch.setattr(sys, "stdin", SimpleNamespace(buffer=io.BytesIO(data)))
@@ -66,7 +80,14 @@ def host(tmp_path, monkeypatch):
             "argv",
             [str(SCRIPT), __version__, digest(APP), extra, "10", attempt, str(len(APP)), proof],
         )
-        runpy.run_path(str(SCRIPT), run_name="__main__")
+        original = os.umask(0o077)
+        try:
+            with monkeypatch.context() as m:
+                m.setattr(sys, "version_info", version)
+                m.setattr(platform, "machine", lambda: "x86_64")
+                runpy.run_path(str(SCRIPT), run_name="__main__")
+        finally:
+            os.umask(original)
 
     state.launch = launch
     return state
@@ -84,17 +105,11 @@ def host(tmp_path, monkeypatch):
 def test_unsafe_incoming_archive_never_reaches_venv(host, content, name, tmp_path):
     with pytest.raises(SystemExit) as exc:
         host.launch(entry=[name, len(CONTENTS), digest(CONTENTS)], content=content)
-    assert exc.value.code in (40, 51) and not host.commands
+    assert exc.value.code == 40 and not host.commands
     assert not host.root.exists() and not (tmp_path / "evil.whl").exists()
     assert "failure" in host.journal.read_text()
 
 
-@pytest.mark.skipif(
-    sys.version_info[:2] not in {(3, 11), (3, 12)} or os.uname().machine != "x86_64"
-    if hasattr(os, "uname")
-    else True,
-    reason="Pinned ABIs only",
-)
 def test_offline_only_uses_supplied_files_and_checks_existing_worker(host):
     host.launch(entry=[FILE, len(CONTENTS), digest(CONTENTS)])
     assert (host.root / ".ready").read_text() == "pyscf"
@@ -155,7 +170,7 @@ def test_dependency_timeout_is_distinct_and_does_not_remove_existing_worker(host
     assert error.value.code == 48
     assert not host.root.exists()
     assert '"current": 48' in host.journal.read_text()
-    host.root.mkdir()
+    host.root.mkdir(mode=0o700)
     protected = host.root / "existing"
     protected.touch()
     with pytest.raises(SystemExit) as error:
@@ -167,3 +182,119 @@ def test_bad_worker_payload_never_runs_pip(host):
     with pytest.raises(SystemExit) as error:
         host.launch(data=b"invalid")
     assert error.value.code == 40 and not host.commands
+
+
+@pytest.mark.parametrize(
+    ("changes", "status"),
+    [
+        ({"extra": "../wrong"}, 40),
+        ({"runtime": (3, 9)}, 41),
+        ({"runtime": (3, 11), "entry": [FILE, len(CONTENTS), digest(CONTENTS)]}, 51),
+        ({"header": b'["3.12",[]]\n'}, 40),
+        ({"header": b"instant failure\n"}, 40),
+        ({"header": b"[]\n", "broken_digest": True}, 40),
+    ],
+)
+def test_bad_arguments_or_manifest_never_create_an_environment(host, changes, status):
+    with pytest.raises(SystemExit) as error:
+        host.launch(**changes)
+    assert error.value.code == status and not host.commands
+    assert not host.root.exists()
+
+
+@pytest.mark.parametrize("kind", ["linked", "shared", "version"])
+def test_refuse_unsafe_storage_before_launch(host, kind, tmp_path):
+    parent = host.root.parent
+    parent.parent.mkdir(parents=True)
+    if kind == "linked":
+        parent.symlink_to(tmp_path)
+    elif kind == "shared":
+        parent.mkdir()
+        parent.chmod(0o777)
+    else:
+        parent.mkdir(mode=0o700)
+        host.root.mkdir()
+        host.root.chmod(0o755)
+    with pytest.raises(SystemExit) as error:
+        host.launch()
+    assert error.value.code == 42 and not host.commands
+    assert parent.exists()
+
+
+@pytest.mark.parametrize(
+    ("number", "status"), [(errno.ENOSPC, 50), (errno.EPERM, 53), (errno.EIO, 55)]
+)
+def test_os_errors_are_classified_and_a_failed_recheck_preserves_worker(
+    host, number, status, monkeypatch
+):
+    host.launch()
+    original = (host.root / ".ready").read_bytes()
+
+    def unavailable(*args, **kwargs):
+        raise OSError(number, "secret-token")
+
+    monkeypatch.setattr(subprocess, "Popen", unavailable)
+    with pytest.raises(SystemExit) as error:
+        host.launch()
+    assert error.value.code == status
+    assert (host.root / ".ready").read_bytes() == original
+    assert "secret-token" not in host.journal.read_text()
+    assert json.loads(host.journal.read_text().splitlines()[-1])["current"] == status
+
+
+def test_silent_install_has_heartbeat_and_only_public_stage_names(host, monkeypatch):
+    now = time.monotonic
+    original = select.select
+    offset = 0
+
+    def delay(*args):
+        nonlocal offset
+        if not offset and len(host.commands) == 2:
+            offset = 12
+            return ([], [], [])
+        return original(*args)
+
+    monkeypatch.setattr(select, "select", delay)
+    monkeypatch.setattr(time, "monotonic", lambda: now() + offset)
+    host.reply = "print('Collecting secret-token');print('Installing collected packages: fake')"
+    host.launch(extra="core")
+    stages = [json.loads(line)["stage"] for line in host.journal.read_text().splitlines()]
+    assert "heartbeat" in stages and "unpacking" in stages and "resolving" in stages
+    assert "secret-token" not in host.journal.read_text()
+    assert host.commands[1][0][-1].endswith(".whl")
+
+
+def test_exhausted_deadline_never_spawns_the_next_stage(host, monkeypatch):
+    now = time.monotonic
+
+    def clock():
+        return now() + (610 if list(host.root.glob("*.whl")) else 0)
+
+    monkeypatch.setattr(time, "monotonic", clock)
+    with pytest.raises(SystemExit) as error:
+        host.launch()
+    assert error.value.code == 48 and len(host.commands) == 1
+    assert not host.root.exists()
+
+
+def test_eof_before_timeout_handles_a_child_disappearing_during_termination(host, monkeypatch):
+    """An installer may close its output and still not exit within the allotted time."""
+    PopenClass = host.popen_class
+    original = PopenClass.wait
+    kill = os.killpg
+
+    def wait(child, timeout=None):
+        if timeout is not None and len(host.commands) == 2:
+            raise subprocess.TimeoutExpired("redacted", timeout)
+        return original(child, timeout=timeout)
+
+    def disappeared(pid, sig):
+        kill(pid, sig)
+        raise ProcessLookupError
+
+    monkeypatch.setattr(PopenClass, "wait", wait)
+    monkeypatch.setattr(os, "killpg", disappeared)
+    host.reply = "import os,time; os.close(1); os.close(2); time.sleep(8)"
+    with pytest.raises(SystemExit) as error:
+        host.launch()
+    assert error.value.code == 48 and not host.root.exists()
