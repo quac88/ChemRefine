@@ -56,6 +56,7 @@ class SpacetimeExperimentOptions(BaseModel):
 @EXPERIMENTS.register(
     "spacetime_postselection",
     SpacetimeExperimentOptions,
+    operation="circuit_analysis",
     requires=frozenset({"sampler"}),
     capabilities=frozenset({"cuda"}),
     status="experimental",

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any, Literal
 
@@ -11,7 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field, StrictInt
 
 from chemrefine.engines.qiskit.options import ComponentSelection
 from chemrefine.engines.qiskit.registry import SAMPLERS
-from chemrefine.engines.qiskit.sampling import SampleBatch, SamplingSession
+from chemrefine.engines.qiskit.sampling import SampleBatch, SamplingSession, check_sampler_budget
 from chemrefine.errors import ConfigError
 
 
@@ -37,6 +38,62 @@ class MeasurementGroup:
     z_masks: tuple[int, ...]
     signs: tuple[int, ...]
     tableau: NDArray[np.uint8]
+
+
+def measurement_group_count(observable: Mapping[str, float], options: MeasurementOptions) -> int:
+    """Estimate the worker's group count for a validated Pauli map without importing Qiskit.
+
+    Color the incompatibility graph in decreasing degree order, breaking ties in
+    input order. Each column contributes conflicts between distinct nonidentity
+    axes. QWC forbids any conflict, while full commutation allows even parity.
+    The worker checks its actual SDK grouping before opening a provider.
+    """
+    terms = [label for label, value in observable.items() if value]
+    if len(terms) > options.max_terms:
+        raise ConfigError("observable exceeds measurement max_terms")
+    labels = [label for label in terms if set(label) != {"I"}]
+    if options.grouping == "none" or not labels:
+        return len(labels)
+    if 24 * len(labels) ** 2 > options.max_memory_mb * 1024**2:
+        raise ConfigError("measurement storage estimate exceeds max_memory_mb")
+
+    # Bit sets avoid a (terms x terms x qubits) temporary array during preview.
+    conflicts = [0] * len(labels)
+    for column in zip(*labels, strict=True):
+        masks = dict.fromkeys("IXYZ", 0)
+        for index, axis in enumerate(column):
+            masks[axis] |= 1 << index
+        active = masks["X"] | masks["Y"] | masks["Z"]
+        for index, axis in enumerate(column):
+            if axis == "I":
+                continue
+            different = active ^ masks[axis]
+            if options.grouping == "qwc":
+                conflicts[index] |= different
+            else:
+                conflicts[index] ^= different
+    groups: list[int] = []
+    for term in sorted(range(len(labels)), key=lambda i: -conflicts[i].bit_count()):
+        for index, members in enumerate(groups):
+            if not members & conflicts[term]:
+                groups[index] |= 1 << term
+                break
+        else:
+            groups.append(1 << term)
+    return len(groups)
+
+
+def check_measurement_budget(
+    groups: int, options: MeasurementOptions, sampler: ComponentSelection
+) -> None:
+    """Reserve the full pilot and production budget before the first acquisition."""
+    if not groups:
+        return
+    if options.shots < groups * (options.pilot_shots + 2):
+        raise ConfigError(
+            "measurement shot budget requires pilots plus two production shots per group"
+        )
+    check_sampler_budget(sampler, jobs=2 * groups, shots=options.shots)
 
 
 def _independent(paulis: Any) -> list[str]:
@@ -196,11 +253,8 @@ def measure_observable(
             "pilot_policy": "independent_allocation_only",
             "groups": [],
         }
+    check_measurement_budget(len(groups), options, sampler)
     remaining = options.shots - len(groups) * options.pilot_shots
-    if remaining < 2 * len(groups):
-        raise ConfigError(
-            "measurement shot budget requires pilots plus two production shots per group"
-        )
     pilots, pilot_metadata = [], []
     records = []
     expectation, variance_of_mean = constant, 0.0
@@ -212,6 +266,15 @@ def measure_observable(
         scale = np.sqrt(pilots)
         if not np.any(scale):
             scale = np.ones(len(groups))
+        else:
+            # A pilot can miss rare outcomes. Floor its allocation weight at
+            # the group's half-range bound times 1/sqrt(n), the fluctuation
+            # scale of an outcome with probability of order 1/n. Leave both
+            # the recorded pilot variance and production covariance untouched.
+            floors = np.array([np.sum(np.abs(g.coefficients)) for g in groups]) / np.sqrt(
+                options.pilot_shots
+            )
+            scale = np.maximum(scale, floors)
         fractional = (remaining - 2 * len(groups)) * scale / scale.sum()
         allocation = np.floor(fractional).astype(int) + 2
         for index in np.argsort(-(fractional - np.floor(fractional)), kind="stable")[

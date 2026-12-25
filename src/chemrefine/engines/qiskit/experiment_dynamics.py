@@ -9,7 +9,7 @@ from pydantic import Field, field_validator
 
 from chemrefine.engines.qiskit.dynamics import VariationalDynamicsOptions, variational_dynamics
 from chemrefine.engines.qiskit.experiment import EXPERIMENTS, ExperimentResult
-from chemrefine.engines.qiskit.experiment_measurement import PauliCircuitInput, read_circuit
+from chemrefine.engines.qiskit.experiment_measurement import PauliCircuitInput
 from chemrefine.engines.qiskit.options import ComponentSelection
 
 
@@ -43,6 +43,7 @@ class VariationalExperimentOptions(PauliCircuitInput):
 @EXPERIMENTS.register(
     "variational_dynamics",
     VariationalExperimentOptions,
+    operation="dynamics",
     requires=frozenset({"estimator"}),
     capabilities=frozenset({"cuda"}),
     status="experimental",
@@ -58,7 +59,11 @@ def variational_experiment(
     """Run the selected estimator and retain trajectory arrays without molecular energies."""
     from qiskit.quantum_info import SparsePauliOp
 
-    circuit = read_circuit(Path(options.circuit_path), max_bytes=options.max_circuit_bytes)
+    from chemrefine.engines.qiskit.checkpoints import read_parameterized_circuit
+
+    circuit = read_parameterized_circuit(
+        Path(options.circuit_path), max_bytes=options.max_circuit_bytes
+    )
     result = variational_dynamics(
         circuit,
         SparsePauliOp.from_list(list(options.observable.items())),

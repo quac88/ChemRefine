@@ -109,8 +109,11 @@ flowchart LR
   A["import chemrefine.engines"] --> B["auto-discovers every\nbare-named engines/&lt;pkg&gt;/"]
   B --> C["each engine module runs\n@register('name')"]
   C --> D["ENGINES['name'] = EngineClass"]
-  E["step.run_step"] --> F["get_engine('name')"]
+  E["step.run_step"] --> S["get_step_engine(step)"] --> F["get_engine(step.engine)"]
   F --> D --> G["fresh EngineClass() instance"]
+  G --> H{"StepVariants?"}
+  H -->|yes| I["for_step(step)"]
+  H -->|no| J["use instance directly"]
 ```
 
 ```python
@@ -261,8 +264,15 @@ provider jobs. A missing or corrupt product raises `OutputParseError`.
 
 For nested component selections, `ComponentCatalogDeclaring` exposes the same option
 schemas and requirements used in validation through SDK-free introspection. Qiskit's
-[component extension recipe](../engines/qiskit.md#extending-the-registries) demonstrates
+[component extension recipe](qiskit-components.md#extending-the-registries) demonstrates
 these declarations within one engine package.
+
+When operations need different templates or execution contracts, implement
+`StepVariants` on the registered engine. Its `operation_profiles()` describes
+the supported methods, options and capabilities for discovery. Its `for_step`
+selects the execution object before template lookup. The [Qiskit engine](../api/engines_qiskit.md)
+also uses `LinkedInputs` to request upstream exports and bind accepted products
+to matching structure IDs. See the [contract reference](../api/engines_api.md).
 
 Add `tests/test_engines_<name>*.py`, mirroring the existing engine tests. New code ships at 100%
 line+branch coverage with a docstring on every public symbol.

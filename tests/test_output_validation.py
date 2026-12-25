@@ -212,7 +212,7 @@ def test_rebuild_classifies_invalid_per_structure_payloads_without_submission(tm
     engine = _BundleEngine()
     run_step(config, config.steps[0], _seeds(), engine=engine)
     _inputs(config).files[0][1].with_suffix(".bin").unlink()
-    with patch("chemrefine.step.get_engine", return_value=engine):
+    with patch("chemrefine.step.get_step_engine", return_value=engine):
         rebuilt = rebuild_cache_step(config, config.steps[0], _seeds())
     assert [s.id for s in rebuilt.state.structures] == ["1"]
     assert engine.submitted == ["0", "1"]
@@ -253,7 +253,7 @@ def test_rebuild_refuses_corrupt_artifact_and_accepts_repaired_local_product(tmp
     payload = _inputs(config).files[0][1].with_suffix(".bin")
     payload.write_bytes(b"corrupt")
     cache.invalidate(config.step_dir(config.steps[0]))
-    with patch("chemrefine.step.get_engine", return_value=engine):
+    with patch("chemrefine.step.get_step_engine", return_value=engine):
         with pytest.raises(OutputParseError, match="payload mismatch"):
             rebuild_cache_step(config, config.steps[0], _seeds())
         assert cache.load(config.step_dir(config.steps[0])) is None

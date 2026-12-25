@@ -28,6 +28,15 @@ pytestmark = pytest.mark.filterwarnings(
 )
 
 
+@pytest.fixture(autouse=True)
+def enable_mock_transport():
+    """Authorize only the in-memory sampler used by the offline adapter."""
+    from chemrefine.hardware_access import allow_hardware
+
+    with allow_hardware("offline"):
+        yield
+
+
 def _acquire(kind, selection):
     """Run real multi-request acquisition through the selected adapter."""
     preparation = QuantumCircuit(2)

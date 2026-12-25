@@ -38,6 +38,7 @@ class DoubleFactorizedExperimentOptions(BaseModel):
 @EXPERIMENTS.register(
     "double_factorized_evolution",
     DoubleFactorizedExperimentOptions,
+    operation="dynamics",
     status="experimental",
     supported_domains=(
         "complex shared-spin one-body with real shared-spin chemist two-body integrals",

@@ -5,9 +5,11 @@ import io
 import numpy as np
 import pytest
 
+from chemrefine.config import StepConfig
+from chemrefine.engines.api import get_step_engine
 from chemrefine.engines.qiskit.bundles import read_bundle
 from chemrefine.engines.qiskit.data import ElectronicStructureData
-from chemrefine.engines.qiskit.experiment import QiskitExperimentEngine, run_experiment
+from chemrefine.engines.qiskit.experiment import run_experiment
 from chemrefine.engines.qiskit.integral_io import save_integrals
 from chemrefine.errors import ConfigError
 
@@ -62,22 +64,28 @@ def test_double_factorized_worker_preserves_complex_states_and_executable_circui
     assert all(
         record["reference_state_error"] < 1e-12 for record in bundle.metadata["observations"]
     )
-    engine = QiskitExperimentEngine()
-    assert engine.input_file_options(options) == (
-        ("experiment", "options", "integral_bundle_path"),
+    step = StepConfig(
+        step=1,
+        engine="qiskit",
+        operation="dynamics",
+        options={"algorithm": options["experiment"], "cores": options["cores"]},
+    )
+    engine = get_step_engine(step)
+    assert engine.input_file_options(step.options) == (
+        ("algorithm", "options", "integral_bundle_path"),
     )
     from pathlib import Path
 
     dependencies = engine.input_file_dependencies(
-        options,
+        step.options,
         {
-            "/experiment/options/integral_bundle_path": Path(
+            "/algorithm/options/integral_bundle_path": Path(
                 options["experiment"]["options"]["integral_bundle_path"]
             )
         },
     )
     assert any(path.suffix == ".npz" for path in dependencies.values())
-    assert engine.backend_requirement(options).extra == "qiskit-fermionic"
+    assert engine.backend_requirement(step.options).extra == "qiskit-fermionic"
 
 
 def test_double_factorized_artifact_refuses_output_allocation_before_evolution(
@@ -111,7 +119,7 @@ def test_double_factorized_example_exercises_every_public_nested_knob():
 
     root = Path(__file__).resolve().parents[1] / "examples/tutorials/qiskit_experiment"
     raw = yaml.safe_load((root / "double_factorized.yaml").read_text())["steps"][0]["options"][
-        "experiment"
+        "algorithm"
     ]["options"]
     parsed = DoubleFactorizedExperimentOptions.model_validate(raw)
     data = load_integrals(root / parsed.integral_bundle_path)

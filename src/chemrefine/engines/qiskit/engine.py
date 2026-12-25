@@ -5,17 +5,32 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import replace
 from pathlib import Path
-from typing import Any, ClassVar
+from typing import Any, ClassVar, cast
 
-from chemrefine.config import StepConfig
+from chemrefine.config import Config, StepConfig
 from chemrefine.engines._script import ScriptEngine
 from chemrefine.engines._script.contract import SCRIPT_OUTPUT, OutputField
 from chemrefine.engines._script.render import json_placeholder
-from chemrefine.engines.api import ComponentCategory, ParsedResult, RunBlock, register
+from chemrefine.engines.api import (
+    CalculationEngine,
+    ComponentCategory,
+    InputLink,
+    OperationProfile,
+    ParsedResult,
+    RunBlock,
+    register,
+)
 from chemrefine.engines.qiskit.backend import QiskitBackend
+from chemrefine.engines.qiskit.experiment import (
+    EXPERIMENTS,
+    REPORT_OPERATIONS,
+    SOURCE_FIELDS,
+    ReportOptions,
+)
 from chemrefine.engines.qiskit.input_files import typed_input_references
 from chemrefine.engines.qiskit.options import QiskitOptions
 from chemrefine.engines.qiskit.workflow import validate_options
+from chemrefine.errors import ConfigError
 from chemrefine.ids import StepTemplate
 from chemrefine.state import StepContext, StepInputs
 
@@ -25,9 +40,10 @@ class QiskitEngine(
     QiskitBackend,
     ScriptEngine[QiskitOptions],
 ):
-    """Direct Qiskit Nature electronic-structure engine."""
+    """Single Qiskit entry point for molecular energies and scientific reports."""
 
     name: ClassVar[str] = "qiskit"
+    operations: ClassVar[tuple[str, ...]] = ("sp", *REPORT_OPERATIONS)
     label: ClassVar[str] = "Qiskit Nature"
     options_cls: ClassVar[type[QiskitOptions]] = QiskitOptions
     output_globs: ClassVar[tuple[str, ...]] = ("*.json", "*.xyz", "*.npz", "*.qpy")
@@ -57,23 +73,133 @@ class QiskitEngine(
         "    converged = result.converged\n"
     )
     preflight_refuses: ClassVar[str] = (
-        "unknown Qiskit components, invalid component options, or incompatible "
-        "algorithm, ansatz and estimator selections"
+        "unknown Qiskit components, mismatched operations, invalid sources or "
+        "incompatible algorithm, ansatz and estimator selections"
     )
+
+    def for_step(self, step: StepConfig) -> CalculationEngine:
+        """Select a lifecycle without reading files, constructing providers or mutating state."""
+        if step.operation not in REPORT_OPERATIONS:
+            return self
+        from chemrefine.engines.qiskit.experiment import report_jobs
+
+        return report_jobs(step)
+
+    def input_link(self, config: Config, step: StepConfig) -> InputLink | None:
+        """Request only the upstream products that this report will consume."""
+        if step.options.get("source") is None:
+            return None
+        from chemrefine.engines.qiskit.links import plan_link
+
+        return plan_link(config, step)
+
+    def hardware_targets(self, step: StepConfig) -> tuple[str, ...]:
+        """Keep simulated and explicit retrieval paths separate from new QPU submissions."""
+        from chemrefine.engines.qiskit.estimates import runtime_controls
+
+        return tuple(
+            provider.backend_name
+            for provider in runtime_controls(step).values()
+            if provider.backend_name and not provider.retrieve_job_ids
+        )
+
+    def describe_work(self, step: StepConfig) -> str:
+        """Show the selected method and provider, including automatically planned exports."""
+        from chemrefine.engines.api import ProvisionableEngine
+
+        adapter = self.for_step(step)
+        raw = step.engine_options()
+        if step.operation in REPORT_OPERATIONS:
+            report = ReportOptions.from_raw(raw)
+            selected = report.algorithm
+            settings = EXPERIMENTS.options_for(report.worker_options(preflight=True).experiment)
+            budgets = settings.model_dump()
+            parts = [selected.name]
+            if selected.name == "pauli_estimation":
+                from chemrefine.engines.qiskit.runtime_options import RuntimeEstimatorOptions
+
+                runtime = RuntimeEstimatorOptions.model_validate(budgets["estimator"]["options"])
+                parts.extend(
+                    (
+                        f"{runtime.default_shots} shots per basis per factor",
+                        f"TREX={runtime.trex_enabled}",
+                        f"ZNE={runtime.zne_enabled}",
+                    )
+                )
+                if check := budgets["z_verification"]:
+                    parts.append(f"verify {check['pauli']} sector {check['sector']}")
+            for key in ("measurement", "cutting", "spacetime", "shadows"):
+                values = budgets.get(key, {})
+                if "shots" in values:
+                    unit = (
+                        "subexperiment"
+                        if key == "cutting"
+                        else "structure"
+                        if report.source
+                        else "job"
+                    )
+                    parts.append(f"{values['shots']} shots per {unit}")
+                if "num_settings" in values:
+                    parts.append(
+                        f"{values['num_settings'] * values['shots_per_setting']} shots per job"
+                    )
+        else:
+            molecular = QiskitOptions.from_raw(raw)
+            parts = [molecular.algorithm.name]
+            if molecular.circuit_export is not None:
+                parts.append("export bound_circuit")
+            parts.extend(f"export {kind}" for kind in molecular.checkpoint_export)
+        backend = cast(ProvisionableEngine, adapter).backend_requirement(raw)
+        parts.append(f"backend={backend.extra}")
+        if step_targets := self.hardware_targets(step):
+            parts.append("REAL HARDWARE (requires --allow-hardware): " + ", ".join(step_targets))
+        return ", ".join(parts)
+
+    def operation_profiles(self) -> dict[str, OperationProfile]:
+        """Describe each operation with its own options and compatible methods."""
+        from chemrefine.engines.qiskit.registry import ALGORITHMS
+
+        profiles = {
+            "sp": OperationProfile(
+                True,
+                self.options_cls.model_json_schema(),
+                ("provisionable", "streaming"),
+                tuple(sorted(ALGORITHMS.names())),
+                default=True,
+            )
+        }
+        for op in REPORT_OPERATIONS:
+            methods = tuple(
+                sorted(n for n in EXPERIMENTS.names() if EXPERIMENTS.spec(n).operation == op)
+            )
+            profiles[op] = OperationProfile(
+                False,
+                ReportOptions.model_json_schema(),
+                ("artifact", "provisionable"),
+                methods,
+                tuple(n for n in methods if n in SOURCE_FIELDS),
+            )
+        return profiles
 
     def component_catalog(self) -> dict[str, ComponentCategory]:
         """Describe the current registry using the same defaults as job validation."""
         from chemrefine.engines.qiskit.registry import REGISTRIES
 
         defaults = self.options_cls().component_selections()
-        return {
+        categories = {
             category: registry.describe(defaults[category].name)
             for category, registry in REGISTRIES.items()
         }
+        categories["experiment"] = EXPERIMENTS.describe("lattice_dynamics")
+        return categories
 
     def check_step(self, step_cfg: StepConfig, *, charge: int, multiplicity: int) -> None:
         """Validate the existing component graph before any pipeline step submits."""
-        validate_options(self.options_cls.from_raw(step_cfg.engine_options()))
+        opts = self.options_cls.from_raw(step_cfg.engine_options())
+        if opts.algorithm.name in EXPERIMENTS.names():
+            operation = EXPERIMENTS.spec(opts.algorithm.name).operation
+            raise ConfigError(f"algorithm {opts.algorithm.name!r} requires operation: {operation}")
+        validate_options(opts)
 
     def input_file_options(self, options: Mapping[str, Any]) -> tuple[tuple[str | int, ...], ...]:
         """Declare molecular integral inputs through the shared typed file capability."""
@@ -118,7 +244,7 @@ class QiskitEngine(
 
         resolved = self.options_cls.from_raw(ctx.step_cfg.engine_options())
         circuit_limit = resolved.circuit_export.max_bytes if resolved.circuit_export else 33554432
-        validate_state_references(output_path, circuit_max_bytes=circuit_limit)
+        validate_state_references(output_path, circuit_max_bytes=circuit_limit, options=resolved)
 
     def parse_one(
         self, output_path: Path, structure_id: str, ctx: StepContext

@@ -40,7 +40,7 @@ Config → bootstrap → run_step (cache | engine lifecycle) → filtering → P
 - [MLIP](engines_mlip.md) — direct / ExtOpt / training engines + backend dispatcher
 - [PySCF](engines_pyscf.md) — direct / ExtOpt engines + the SCF runtime
 - [Q-Chem](engines_qchem.md) — input generation, output parsing, the NMS hooks
-- [Qiskit](engines_qiskit.md) — molecular and experiment engines, component registries
+- [Qiskit](engines_qiskit.md) — pipeline engine, component registries
   and reusable scientific data
 
 ## Agent Integration

@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Mapping
-from typing import Any, Self
+from typing import Any, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, field_validator, model_validator
 
@@ -118,6 +118,9 @@ class QiskitOptions(EngineOptions):
     freeze_core: bool = False
     integral_source: IntegralSourceOptions | None = None
     circuit_export: CircuitExportOptions | None = None
+    checkpoint_export: tuple[Literal["integrals", "parameterized_circuit"], ...] = Field(
+        (), exclude_if=lambda value: not value
+    )
 
     mapper: ComponentSelection = Field(
         default_factory=lambda: ComponentSelection.named("jordan_wigner")

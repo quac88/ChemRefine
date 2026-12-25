@@ -51,7 +51,7 @@ from test_engines_orca_corpus import CYCLE_LIMIT_RE
 
 from chemrefine import cache, filtering, ids, job_log, nms, pipeline
 from chemrefine.config import BoltzmannSample, Config, StepConfig, load_config
-from chemrefine.engines.api import NULL_SINK, ArtifactEngine, get_engine
+from chemrefine.engines.api import NULL_SINK, ArtifactEngine, get_engine, get_step_engine
 from chemrefine.engines.mlip.train.engine import SIDECAR_NAME
 from chemrefine.engines.orca.output import parse_output
 from chemrefine.errors import ChemRefineError
@@ -130,7 +130,7 @@ def check_recording(archive: Path, root: Path, monkeypatch: pytest.MonkeyPatch) 
         frames = read_xyz_frames(ids.step_survivors_path(step_dir, step.step))
         assert len(frames) == len(survivors), f"step {step.step}: survivors file"
 
-        if isinstance(get_engine(step.engine), ArtifactEngine):
+        if isinstance(get_step_engine(step), ArtifactEngine):
             continue
         records = {
             json.loads(path.read_text(encoding="utf-8"))["id"]
@@ -280,9 +280,6 @@ NOT_LIVE: dict[str, str] = {
     "engine fake": "the suite's in-memory engine, not a shipped one",
     "engine qchem": "no Q-Chem binary on the machines that record",
     "engine qiskit": "optional quantum workers run live in test_engines_qiskit_pipeline_live.py",
-    "engine qiskit-experiment": (
-        "artifact handoffs run live in test_engines_qiskit_pipeline_live.py"
-    ),
     "trains mlip-fairchem": "a FAIRChem fit needs about 7.3 GB, past what a recording machine has",
 }
 """What no live case covers, each with the reason — an engine, a library run directly, a
@@ -316,7 +313,7 @@ def _covered() -> set[str]:
         if not (case / "input.yaml").is_file():
             continue
         for step in load_config(case / "input.yaml").steps:
-            engine = get_engine(step.engine)
+            engine = get_step_engine(step)
             covered.add(f"engine {step.engine}")
             if isinstance(engine, MlipEngine | MlipTrainEngine):
                 verb = "trains" if isinstance(engine, MlipTrainEngine) else "runs"

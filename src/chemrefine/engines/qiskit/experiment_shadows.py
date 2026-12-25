@@ -40,6 +40,7 @@ class ShadowExperimentOptions(BaseModel):
 @EXPERIMENTS.register(
     "fermionic_shadows",
     ShadowExperimentOptions,
+    operation="properties",
     requires=frozenset({"sampler"}),
     capabilities=frozenset({"cuda"}),
     status="experimental",

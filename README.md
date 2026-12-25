@@ -57,7 +57,17 @@ The [install guide](https://sterling-group.github.io/ChemRefine/get-started/inst
 lists every engine, backend and extra, and covers GPU setup.
 
 The [Qiskit guide](https://sterling-group.github.io/ChemRefine/engines/qiskit/)
-covers molecular solvers, optional providers and quantum experiments.
+covers single-point energies, electronic properties, dynamics, circuit analysis
+and resource estimates under `engine: qiskit`. The
+[H₂ tutorial](https://sterling-group.github.io/ChemRefine/tutorials/qiskit/)
+shows how to reuse each surviving structure's circuit with `source: previous`.
+The [H₂ hardware benchmark](https://sterling-group.github.io/ChemRefine/engines/qiskit-hardware/)
+compares exact, variational and sampled energies offline, including a noisy
+IBM device simulation. Its `mitigated.yaml` example independently controls
+TREX, zero-noise extrapolation and Z symmetry verification.
+Use `chemrefine qiskit estimate` to review the
+optional QPU workload. Real submissions require explicit authorization
+for the selected backend.
 
 ## Run
 

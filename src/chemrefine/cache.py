@@ -80,6 +80,7 @@ from chemrefine.errors import CacheError
 from chemrefine.io import remove_tree_file, write_tree_file
 from chemrefine.state import (
     FailureRecord,
+    RowInput,
     StepInputs,
     StepResults,
     Structure,
@@ -924,6 +925,7 @@ class StepKey:
         engine_options: Mapping[str, Any] | None = None,
         resolution: ResolutionSpec | None = None,
         aux_files: Mapping[str, Path] | None = None,
+        row_inputs: Mapping[str, RowInput] | None = None,
     ) -> StepKey:
         """Derive the key for ``step_cfg`` run over ``parents`` with ``template``.
 
@@ -948,6 +950,21 @@ class StepKey:
         parent_ids = tuple(s.id for s in parents)
         parent_digs = tuple(structure_digest(s) for s in parents)
         keyed = operation if operation is not None else step_cfg.operation
+
+        def dependencies(sid: str) -> dict[str, str]:
+            """Scope linked input changes to one job, leaving unlinked keys unchanged."""
+            if not row_inputs:
+                return aux_digs
+            row = row_inputs[sid]
+            local = aux_file_digests(row.files)
+            if len(local) != len(row.files):
+                raise CacheError(f"unreadable source for step {step_cfg.step}, structure {sid!r}")
+            return {
+                **aux_digs,
+                "source": _hash_payload(dict(row.identity)),
+                **{f"source:{key}": value for key, value in local.items()},
+            }
+
         rows = tuple(
             row_key(
                 engine=step_cfg.engine,
@@ -957,10 +974,10 @@ class StepKey:
                 multiplicity=multiplicity,
                 engine_options=dict(engine_options or {}),
                 option_digests=option_digs,
-                aux_digests=aux_digs,
+                aux_digests=dependencies(sid),
                 parent_digest=digest,
             )
-            for digest in parent_digs
+            for sid, digest in zip(parent_ids, parent_digs, strict=True)
         )
         res_key, _criterion_key, search_key = resolution_keys(resolution)
         step_fingerprint = _hash_payload(

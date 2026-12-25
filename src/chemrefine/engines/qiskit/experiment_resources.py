@@ -45,6 +45,7 @@ class FactorizedResourceExperimentOptions(FactorizedResourceOptions):
 @EXPERIMENTS.register(
     "pauli_resources",
     PauliResourceOptions,
+    operation="resources",
     status="experimental",
     supported_domains=("finite Hermitian Pauli sums", "analytical QPE query bounds"),
 )
@@ -60,6 +61,7 @@ def pauli_resource_experiment(
 @EXPERIMENTS.register(
     "factorized_resources",
     FactorizedResourceExperimentOptions,
+    operation="resources",
     status="experimental",
     supported_domains=(
         "real restricted spatial integrals",
@@ -93,6 +95,7 @@ def factorized_resource_experiment(
 @EXPERIMENTS.register(
     "surface_code_resources",
     SurfaceCodeOptions,
+    operation="resources",
     status="experimental",
     supported_domains=(
         "explicit workload and below-threshold phenomenological surface code",

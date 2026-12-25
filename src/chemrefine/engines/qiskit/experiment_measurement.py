@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+import math
 from pathlib import Path
 from struct import error as StructError
-from typing import Any, Self
+from typing import Annotated, Any, Literal, Self
 
 import numpy as np
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -70,7 +71,38 @@ class PauliCircuitInput(BaseModel):
         return self
 
 
-class MeasurementExperimentOptions(PauliCircuitInput):
+class MolecularPauliInput(PauliCircuitInput):
+    """A Pauli observable that can also be supplied by a molecular checkpoint."""
+
+    @field_validator(
+        "observable",
+        mode="before",
+        json_schema_input_type=Annotated[dict[str, float], Field(min_length=1)]
+        | Literal["hamiltonian"],
+    )
+    @classmethod
+    def _resolved_observable(cls, value: Any) -> Any:
+        """Only the pipeline can resolve a molecular Hamiltonian from a linked source."""
+        if value == "hamiltonian":
+            raise ValueError("observable: hamiltonian requires options.source in a linked step")
+        return value
+
+    def preparation(self, source: dict[str, Any] | None) -> Any:
+        """Read the selected preparation and verify any linked Hamiltonian and offsets."""
+        circuit = read_circuit(Path(self.circuit_path), max_bytes=self.max_circuit_bytes)
+        if source is not None:
+            preparation = (circuit.metadata or {}).get("chemrefine_preparation")
+            if (
+                not isinstance(preparation, dict)
+                or preparation.get("root") != source["root"]
+                or preparation.get("active_hamiltonian") != self.observable
+                or preparation.get("energy_offsets") != source["energy_offsets"]
+            ):
+                raise ConfigError("molecular preparation no longer matches the linked Hamiltonian")
+        return circuit
+
+
+class MeasurementExperimentOptions(MolecularPauliInput):
     """A QPY state-preparation circuit, Hermitian Pauli observable and shot controls."""
 
     measurement: MeasurementOptions = Field(default_factory=MeasurementOptions)
@@ -88,6 +120,7 @@ class MeasurementExperimentOptions(PauliCircuitInput):
 @EXPERIMENTS.register(
     "pauli_measurement",
     MeasurementExperimentOptions,
+    operation="properties",
     requires=frozenset({"sampler"}),
     capabilities=frozenset({"cuda"}),
 )
@@ -97,7 +130,8 @@ def measurement_experiment(
     """Measure using the configured sampler, returning counts separately from estimates."""
     from qiskit.quantum_info import SparsePauliOp
 
-    circuit = read_circuit(Path(options.circuit_path), max_bytes=options.max_circuit_bytes)
+    source = context.get("molecular_source")
+    circuit = options.preparation(source)
     observable = SparsePauliOp.from_list(list(options.observable.items()))
     result = measure_observable(
         circuit,
@@ -131,4 +165,15 @@ def measurement_experiment(
         units="observable_coefficient_units",
         clifford_tableau_convention=TABLEAU_CONVENTION,
     )
+    if source is not None:
+        # The identity Pauli coefficient is already in the measured active expectation.
+        # Only the separately stored nuclear and inactive terms remain to be restored.
+        offsets = source["energy_offsets"]
+        active = result["expectation"]
+        result.update(
+            units="hartree",
+            active_energy_hartree=active,
+            energy_offsets=offsets,
+            total_energy_hartree=math.fsum([active, *offsets.values()]),
+        )
     return ExperimentResult(kind="pauli_measurement", arrays=arrays, metadata=result)

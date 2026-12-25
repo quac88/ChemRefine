@@ -1,4 +1,4 @@
-"""Managed-environment declaration shared by Qiskit engine variants."""
+"""Provider discovery for the Qiskit engine and its molecular calculations."""
 
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ from chemrefine.engines.qiskit.profiles import BACKEND_PROFILES
 
 
 class QiskitBackend:
-    """Mixin declaring the managed environment required by Qiskit engines."""
+    """Expose all installable providers and resolve molecular worker requirements."""
 
     def backend_requirement(self, options: Mapping[str, Any] | None) -> BackendRequirement:
         """Select one worker environment containing every consumed optional component."""
@@ -36,12 +36,13 @@ class QiskitBackend:
 
     def backend_extras(self) -> frozenset[str]:
         """Return core Qiskit plus provider extras declared by all component registries."""
+        from chemrefine.engines.qiskit.experiment import EXPERIMENTS
         from chemrefine.engines.qiskit.registry import REGISTRIES
 
         extras = set(BACKEND_PROFILES.names())
         extras.update(
             requirement.extra
-            for registry in REGISTRIES.values()
+            for registry in (*REGISTRIES.values(), EXPERIMENTS)
             for name in registry.names()
             if (requirement := registry.spec(name).backend_requirement) is not None
         )

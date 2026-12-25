@@ -9,6 +9,7 @@ import numpy as np
 
 from chemrefine.engines.qiskit.context import EstimatorResource
 from chemrefine.errors import ConfigError
+from chemrefine.hardware_access import bind_hardware_context
 
 
 def logical_estimator(resource: EstimatorResource, *, max_publications: int) -> Any:
@@ -20,6 +21,13 @@ def logical_estimator(resource: EstimatorResource, *, max_publications: int) -> 
     from qiskit.primitives import BaseEstimatorV2
     from qiskit.primitives.containers.estimator_pub import EstimatorPub
     from qiskit.quantum_info import SparsePauliOp
+
+    # QGT and its nested gradients use SDK thread pools. Carry the original
+    # invocation's permission only across the estimator submission boundary.
+    @bind_hardware_context
+    def submit(prepared: Any) -> Any:
+        """Submit through the provider with its original limits and permission checks."""
+        return resource.estimator.run(prepared)
 
     class LogicalEstimator(BaseEstimatorV2):  # type: ignore[misc]
         """A provider-transparent publication budget and logical-to-physical boundary."""
@@ -57,6 +65,6 @@ def logical_estimator(resource: EstimatorResource, *, max_publications: int) -> 
                         observables[index] = operator.apply_layout(circuit.layout)
                     compiled.append((circuit, observables, parameters, pub.precision))
                 prepared = compiled
-            return resource.estimator.run(prepared)
+            return submit(prepared)
 
     return LogicalEstimator()

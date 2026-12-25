@@ -245,6 +245,40 @@ h3 {
   margin: 0.4rem 0 0.4rem 0.4rem;
   padding-left: 0.6rem;
 }
+.method-fields {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 330px), 1fr));
+}
+.method-options {
+  display: block;
+  margin: 0.4rem 0;
+  color: var(--muted);
+  font-size: 0.82rem;
+}
+.method-options textarea {
+  display: block;
+  width: 100%;
+  field-sizing: content;
+  min-height: 4rem;
+  max-height: 16rem;
+  resize: vertical;
+  margin-top: 0.25rem;
+  padding: 0.5rem 0.65rem;
+  color: var(--ink);
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  font:
+    12.5px / 1.5 ui-monospace,
+    Consolas,
+    monospace;
+}
+.method-options textarea:focus {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.method-options textarea[aria-invalid="true"] {
+  border-color: var(--err);
+}
 .passthrough {
   font-style: italic;
 }

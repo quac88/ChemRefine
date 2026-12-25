@@ -34,12 +34,35 @@ for those and the full map.
 - **Qiskit molecular single points.** Strict component registries support exact,
   VQE, ADAPT and native fermionic solvers, active spaces, spectra and independently
   selected mapping, state preparation, execution and optimization components.
-- **Quantum experiments.** The `qiskit-experiment` engine schedules measurements,
-  dynamics, shadows, RDM reconstruction, circuit cutting and resource reports;
-  scientific domains and optional provider profiles are documented in the Qiskit guides.
+- **One Qiskit engine.** Select `sp`, `properties`, `dynamics`, `circuit_analysis`
+  or `resources` with `operation` and the method with `options.algorithm`.
+  Link reports to each surviving structure with `options.source: previous` or
+  an earlier named step. Independent reports run once. If you tried the
+  development-only `qiskit-experiment` engine, follow the
+  [migration guide](https://sterling-group.github.io/ChemRefine/engines/qiskit/#migrate-a-development-configuration)
+  before resuming, especially for remote jobs.
 - **Reusable quantum data.** Integrity-checked integral, circuit, state and experiment
   bundles participate in file-sensitive caching. Provider journals support explicit
   recovery without storing credentials.
+- **Qiskit measurement and hardware planning.** Compare H₂ energies with
+  `chemrefine qiskit report`, count planned circuits, jobs and shots with
+  `qiskit estimate`, and inspect a device snapshot with `qiskit devices`.
+  A linked measurement can select `observable: hamiltonian` to restore the
+  source's energy offsets. The [benchmark guide](https://sterling-group.github.io/ChemRefine/engines/qiskit-hardware/)
+  covers offline simulation, explicit IBM usage queries and the new
+  `--allow-hardware BACKEND` requirement for real submissions.
+- **Qiskit error mitigation.** The `pauli_estimation` properties calculation
+  reuses a saved preparation with independently selectable TREX, gate-folding
+  ZNE and Z symmetry verification. The H₂ examples show how to compare
+  energies before and after verification and account for calibration shots.
+- **Qiskit Runtime compatibility.** Variational dynamics passes the current
+  execution grant into SDK estimator callbacks and preserves per-job precision
+  metadata. Single-qubit spectrum and adaptive calculations reuse Pauli
+  expectations within a bound state. Complex response measurements retain
+  small Hermitian components across SDK conversion.
+- **Pauli sampler accuracy.** Adaptive allocation now reserves a share of the
+  existing shot budget for groups whose pilots miss rare outcomes. The
+  production counts still determine the reported covariance and standard error.
 
 - **A per-step gradient timeout for the ExtOpt engines.** `gradient_timeout_seconds`
   (default `600`) bounds one call of the bridge ORCA invokes per geometry, where v1.3.1's

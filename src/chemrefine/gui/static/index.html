@@ -175,14 +175,14 @@
           <label><span>operation</span>
             <select @change="setStep(index, 'operation', $event.target.value || undefined)">
               <option value="" :selected="!step.operation"
-                      x-text="operationsFor(step).length ? '(from template)' : '(not used)'">
+                      x-text="descriptorFor(step)?.operation_profiles ? '(default)' : operationsFor(step).length ? '(from template)' : '(not used)'">
               </option>
               <template x-for="op in operationsFor(step)" :key="op">
                 <option :value="op" :selected="op === step.operation" x-text="op"></option>
               </template>
             </select>
           </label>
-          <label><span>template</span>
+          <label x-show="isTemplateDriven(step) || step.template"><span>template</span>
             <input type="text" :value="step.template ?? ''"
                    :placeholder="templatePlaceholder(step)"
                    @input="setStep(index, 'template', $event.target.value || undefined)">
@@ -212,6 +212,49 @@
 
         <div class="subform" x-show="engineFields(step).length">
           <h3>Engine options</h3>
+          <template x-if="descriptorFor(step)?.methods">
+            <div>
+              <div class="fields method-fields">
+                <label><span>algorithm</span>
+                  <select @change="setMethod(index, $event.target.value)">
+                    <option value="" :selected="!methodName(step)"
+                            x-text="descriptorFor(step)?.default ? '(default)' : 'choose a method'"></option>
+                    <template x-if="methodName(step) && !descriptorFor(step)?.methods?.includes(methodName(step))">
+                      <option selected :value="methodName(step)" x-text="methodName(step) + ' (check operation)'"></option>
+                    </template>
+                    <template x-for="method in descriptorFor(step)?.methods || []" :key="method">
+                      <option :value="method" :selected="method === methodName(step)" x-text="method"></option>
+                    </template>
+                  </select>
+                </label>
+                <label x-show="step.options?.source || descriptorFor(step)?.linked_methods?.includes(methodName(step))">
+                  <span>source</span>
+                  <select @change="setMethodSource(index, $event.target.value)">
+                    <option value="" :selected="!step.options?.source">Standalone inputs</option>
+                    <option value="previous" :disabled="index === 0"
+                            :selected="step.options?.source === 'previous'">Previous step per structure</option>
+                    <template x-for="prior in sourceChoices(step, index)" :key="prior.step">
+                      <option :value="prior.name || prior.step"
+                              :selected="sourceSelected(step, prior)"
+                              x-text="'Step ' + prior.step + (prior.name ? ' · ' + prior.name : '')"></option>
+                    </template>
+                  </select>
+                </label>
+                <label x-show="step.options?.source?.step"><span>root</span>
+                  <input type="number" min="0" step="1" placeholder="selected state"
+                         :value="step.options?.source?.root ?? ''"
+                         @change="setMethodRoot(index, $event.target.value)">
+                </label>
+              </div>
+              <label class="method-options" x-show="methodName(step)"><span>Algorithm options (JSON)</span>
+                <textarea rows="6" spellcheck="false"
+                          :aria-invalid="Boolean(methodDrafts[stepKeys[index]])"
+                          :value="methodDrafts[stepKeys[index]]?.raw ?? JSON.stringify(step.options?.algorithm?.options || {}, null, 2)"
+                          @change="setMethodOptions(index, $event.target.value)"></textarea>
+                <small class="err" role="alert" x-text="methodDrafts[stepKeys[index]]?.message"></small>
+              </label>
+            </div>
+          </template>
           <div class="fields">
             <template x-for="field in engineFields(step)" :key="field.key">
               <label :title="field.doc">

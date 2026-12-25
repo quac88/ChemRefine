@@ -319,7 +319,7 @@ core-metadata-version = "2.4"
 
 [tool.hatch.build.targets.sdist]
 core-metadata-version = "2.4"  # as the wheel states it, and for its reason
-exclude = ["/examples/tutorials/qiskit_sp/outputs*/"]
+exclude = ["/examples/tutorials/qiskit*/outputs*/"]
 # `tests` ships so a distro packager can actually run the suite from the sdist —
 # the fixtures are a megabyte or so, most of it trimmed real ORCA output and the
 # compressed e2e recordings, which is what makes the tests meaningful in the first

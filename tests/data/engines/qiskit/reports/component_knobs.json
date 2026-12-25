@@ -7,7 +7,14 @@
         "step": 1,
         "fields": [
           "cores",
-          "experiment"
+          "algorithm"
+        ]
+      },
+      {
+        "path": "examples/tutorials/qiskit_linked/input.yaml",
+        "step": 2,
+        "fields": [
+          "source"
         ]
       },
       {
@@ -357,6 +364,36 @@
           "reason": "Encoding and evolution allocation guards are tested before numerical execution.",
           "tests": [
             "tests/test_engines_qiskit_lattice.py::test_lattice_rejects_ambiguous_models"
+          ]
+        }
+      ],
+      "internal": []
+    },
+    "pauli_estimation": {
+      "examples": [
+        {
+          "path": "examples/tutorials/qiskit_hardware/mitigated.yaml",
+          "step": 4,
+          "fields": [
+            "observable",
+            "estimator",
+            "estimator.name",
+            "estimator.options",
+            "z_verification",
+            "z_verification.pauli",
+            "z_verification.sector"
+          ]
+        }
+      ],
+      "guards": [
+        {
+          "fields": [
+            "circuit_path",
+            "max_circuit_bytes"
+          ],
+          "reason": "Standalone reports enforce the same bounded QPY input as linked preparations.",
+          "tests": [
+            "tests/test_engines_qiskit_estimation.py::test_standalone_estimator_guards_before_runtime"
           ]
         }
       ],

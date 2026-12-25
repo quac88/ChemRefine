@@ -47,6 +47,7 @@ class RDMExperimentOptions(BaseModel):
 @EXPERIMENTS.register(
     "rdm_reconstruction",
     RDMExperimentOptions,
+    operation="properties",
     status="experimental",
     supported_domains=(
         "complex fixed-total-particle one/two-body RDMs",

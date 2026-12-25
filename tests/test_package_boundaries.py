@@ -806,7 +806,6 @@ _RAW_ASKERS: dict[tuple[str, str], str] = {
     "a worker or a read-only status API, without driving the pipeline",
     ("engines/qiskit/provenance.py", "source_identity"): "the installed package's own Git "
     "checkout metadata, not an input or a run tree",
-    ("engines/qiskit/runtime.py", "build_runtime_resource"): _INSIDE_THE_JOB,
     **dict.fromkeys(
         [
             ("agent_tools.py", "_latest_log"),

@@ -11,7 +11,8 @@ behind the code. Reading it:
 
 - **Step template** — the file the engine reads for each step, `templates/stepN.<suffix>`,
   and the format it is written in. Qiskit keeps scientific settings in `options:`
-  and uses a thin Python worker; an engine showing *none* generates its own worker.
+  and needs a Python template only for single points. A step showing *none*
+  generates its own worker.
 - **`operation:`** — the vocabulary that engine interprets. An engine listing *any* treats
   the field as a free label; an engine whose template inspection can decide the run type
   infers it when `operation:` is omitted, and an explicit value always wins — each
@@ -320,26 +321,20 @@ rather than accepted and ignored.
 
 ## Qiskit (`qiskit`)
 
-Qiskit Nature computes a single-point energy for each input structure. Select the
-basis, active space, mapper, algorithm and other components in `options:`; the
-Python template calls the shared molecular runner. The engine has no geometry
-optimization, gradients, frequencies or NMS.
+Choose a calculation with `operation` and a method with `options.algorithm`.
+The [Qiskit reference](qiskit.md) lists every pairing and its options.
 
-Use the [molecular guide](qiskit.md) and [H2 tutorial](../tutorials/qiskit.md), with
-[optional provider installation](installing.md#qiskit-nature). The
-[support status](qiskit-status.md) lists scientific restrictions and known failures;
-[checkpoints](qiskit-checkpoints.md) and the [API reference](../api/engines_qiskit.md)
-cover reusable integral, state and circuit data.
+- `sp` runs a Python template per structure and supplies a molecular energy
+  in hartree for ranking. Coordinates stay fixed. Gradients, frequencies
+  and NMS are unavailable.
+- `properties`, `dynamics`, `circuit_analysis` and `resources` generate their
+  workers and write [report bundles](qiskit-experiment.md). Give standalone
+  inputs to run once, or set `options.source` to reuse earlier outputs for
+  each survivor. Reports preserve molecular energies. Use `on_failure: stop`.
 
-## Quantum experiments (`qiskit-experiment`)
-
-This engine generates one scheduled worker and writes a native artifact under
-`<output_dir>/stepN[_name]/experiment/`. Select `options.experiment`; no authored
-Python template is needed. Input structures pass through unchanged, and artifact
-estimates do not replace molecular energies. It requires `on_failure: stop`.
-
-The [experiment guide](qiskit-experiment.md) covers measurement, dynamics, shadows,
-reconstruction, cutting and resource estimation, with their options and output contracts.
+Follow the [H₂ tutorial](../tutorials/qiskit.md), choose a
+[provider](installing.md#qiskit-nature) and check
+[method limitations](qiskit-status.md) before scaling up.
 
 ## The ExtOpt engines (`mlip-extopt`, `pyscf-extopt`)
 

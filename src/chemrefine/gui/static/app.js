@@ -176,10 +176,11 @@ function builder() {
     serverHost: "",
     ready: false,
     fatal: "",
-    schema: null,
+    schema: {}, // Alpine evaluates topFields and executableKeys before bootstrap returns.
     cfg: { steps: [] },
     execRows: [],
     stepKeys: [], // stable per-card identity; see rekeySteps()
+    methodDrafts: {}, // Unparseable JSON stays on its own card, outside the YAML.
     _uid: 0,
     // One entry per drawn label: its sprite, its texture height, the atom it names, and how
     // far in front of that atom it has to sit to clear the atom's own sphere.
@@ -462,7 +463,95 @@ function builder() {
       // The step's engine as the config reads it — `engine:` in any case — so a step
       // naming an engine in capitals gets that engine's operations, fields and template, as
       // the loader and the run give it. Every lookup of a step's engine goes through here.
-      return this.schema.engines?.[foldEngineName(step.engine)];
+      const descriptor = this.schema.engines?.[foldEngineName(step.engine)];
+      const profiles = descriptor?.operation_profiles;
+      if (!profiles) return descriptor;
+      const operation = String(step.operation ?? "")
+        .toLowerCase()
+        .replaceAll("+", "_");
+      const profile = operation
+        ? profiles[operation]
+        : Object.values(profiles).find((item) => item.default);
+      if (!profile) return descriptor;
+      return {
+        ...descriptor,
+        ...profile,
+        template_suffix: profile.template_driven ? descriptor.template_suffix : null,
+      };
+    },
+    methodName(step) {
+      const value = step.options?.algorithm;
+      return value?.name ?? value ?? "";
+    },
+    setMethod(index, name) {
+      const step = this.cfg.steps[index];
+      delete this.methodDrafts[this.stepKeys[index]];
+      const options = { ...step.options };
+      const existing = options.algorithm?.options;
+      if (!name) delete options.algorithm;
+      else options.algorithm = existing ? { name, options: existing } : name;
+      this.setStep(index, "options", options);
+    },
+    setMethodOptions(index, raw) {
+      const step = this.cfg.steps[index];
+      const name = this.methodName(step);
+      const key = this.stepKeys[index];
+      this.report = null;
+      try {
+        const settings = JSON.parse(raw.trim() || "{}");
+        if (!settings || Array.isArray(settings) || typeof settings !== "object") {
+          throw new Error("Expected a JSON object");
+        }
+        const algorithm = Object.keys(settings).length ? { name, options: settings } : name;
+        if (this.flash === this.methodDrafts[key]?.message) this.flash = "";
+        delete this.methodDrafts[key];
+        this.setStep(index, "options", { ...step.options, algorithm });
+      } catch (error) {
+        this.flash = `Invalid algorithm options: ${error.message}`;
+        this.methodDrafts[key] = { raw, message: this.flash };
+      }
+    },
+    methodOptionsReady() {
+      if (this.rawEdit) return true;
+      const issues = this.cfg.steps.flatMap((_, index) => {
+        const draft = this.methodDrafts[this.stepKeys[index]];
+        return draft
+          ? [
+              {
+                kind: "JSON",
+                loc: ["steps", index, "options", "algorithm", "options"],
+                message: draft.message,
+              },
+            ]
+          : [];
+      });
+      if (issues.length) this.report = { ok: false, issues, warnings: [] };
+      return !issues.length;
+    },
+    setMethodSource(index, source) {
+      const options = { ...this.cfg.steps[index].options };
+      if (source === "previous") options.source = source;
+      else if (source) options.source = { step: /^\d+$/.test(source) ? Number(source) : source };
+      else delete options.source;
+      this.setStep(index, "options", options);
+    },
+    setMethodRoot(index, raw) {
+      const options = { ...this.cfg.steps[index].options };
+      const source = { ...options.source };
+      if (raw === "") delete source.root;
+      else source.root = Number(raw);
+      this.setStep(index, "options", { ...options, source });
+    },
+    sourceChoices(step, index) {
+      const engine = foldEngineName(step.engine);
+      return this.cfg.steps.slice(0, index).filter((s) => foldEngineName(s.engine) === engine);
+    },
+    sourceSelected(step, prior) {
+      // Alpine's :selected needs a boolean even for unnamed earlier steps.
+      const source = step.options?.source?.step;
+      return (
+        String(source) === String(prior.step) || (Boolean(prior.name) && source === prior.name)
+      );
     },
     engineNamesFor(step) {
       // The registered names, plus the step's own when it names none of them (a typo, or
@@ -524,6 +613,10 @@ function builder() {
       const declared = new Set(
         engineAndNmsKeys(this.engineFields(step), step.nms ? this.nmsFields : []),
       );
+      if (this.descriptorFor(step)?.methods) {
+        declared.add("algorithm");
+        declared.add("source");
+      }
       return Object.keys(step.options || {}).filter((key) => !declared.has(key));
     },
 
@@ -542,6 +635,7 @@ function builder() {
       this.syncYaml();
     },
     setEngine(index, engine) {
+      delete this.methodDrafts[this.stepKeys[index]];
       this.cfg.steps[index].engine = engine;
       this.syncYaml();
     },
@@ -640,6 +734,7 @@ function builder() {
       this.syncYaml();
     },
     removeStep(index) {
+      delete this.methodDrafts[this.stepKeys[index]];
       this.cfg.steps.splice(index, 1);
       this.stepKeys.splice(index, 1);
       this.renumber();
@@ -657,6 +752,7 @@ function builder() {
       // template modal) stick to the *slot*: move a step and the collapse stays behind
       // on whatever lands there. These ids follow the step object instead.
       this.stepKeys = this.cfg.steps.map(() => ++this._uid);
+      this.methodDrafts = {};
     },
     renumber() {
       this.cfg.steps.forEach((step, i) => {
@@ -686,11 +782,20 @@ function builder() {
     // ---------------- the two panes ----------------
     syncYaml() {
       if (this.rawEdit) return; // text is the source of truth right now
+      this.report = null;
       clearTimeout(this._timer);
-      this._timer = setTimeout(async () => {
-        const data = await this.api("POST", "/api/yaml", { config: this.cfg });
-        if (data) this.yamlText = data.yaml_text;
-      }, 150);
+      this._timer = setTimeout(() => this.emitYaml(), 150);
+    },
+    async emitYaml() {
+      const timer = this._timer;
+      clearTimeout(timer);
+      const data = await this.api("POST", "/api/yaml", { config: this.cfg });
+      if (!data || this.rawEdit) return false;
+      // A newer edit may be waiting, or another caller already flushed this edit.
+      if (timer !== this._timer) return this._timer === null && this.yamlText === data.yaml_text;
+      this.yamlText = data.yaml_text;
+      this._timer = null;
+      return true;
     },
     downloadYaml() {
       const blob = new Blob([this.yamlText], { type: "text/yaml" });
@@ -752,11 +857,22 @@ function builder() {
     // ---------------- actions ----------------
     async validateNow() {
       if (this.playgroundRefuses("validation runs the real models, so it")) return;
+      if (!this.methodOptionsReady()) return;
+      // A control's change event can fire immediately before the Validate click.
+      if (!this.rawEdit && this._timer !== null && !(await this.emitYaml())) return;
       const base = this.savedPath ? parentDir(this.savedPath) : null;
-      this.report = await this.api("POST", "/api/validate", {
-        yaml_text: this.yamlText,
+      const text = this.yamlText;
+      const report = await this.api("POST", "/api/validate", {
+        yaml_text: text,
         base_dir: base,
       });
+      if (
+        text === this.yamlText &&
+        (this.rawEdit || this._timer === null) &&
+        this.methodOptionsReady()
+      ) {
+        this.report = report;
+      }
     },
     async scaffold() {
       const data = await this.api("POST", "/api/scaffold", { config_path: this.savedPath });
@@ -855,7 +971,7 @@ function builder() {
     // A method, not a getter: the asset guards resolve a bare name in an expression only
     // when it is dotted or called, so `dirty` as a getter would be checked by nothing.
     dirty() {
-      return this.yamlText !== this.savedText;
+      return this.yamlText !== this.savedText || Object.keys(this.methodDrafts).length > 0;
     },
 
     // ---------------- panels ----------------
@@ -1738,6 +1854,7 @@ function builder() {
       if (await this.loadConfigFrom(path, { reason: "open" })) this.browse.open = false;
     },
     async openSave() {
+      if (!this.methodOptionsReady()) return;
       await this.openBrowse({ mode: "save", title: "Save workflow as…" });
     },
     async navigate(path) {

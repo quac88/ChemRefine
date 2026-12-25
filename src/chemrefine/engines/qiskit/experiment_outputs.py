@@ -206,6 +206,13 @@ def _double_factorized(bundle: QuantumBundle, options: Mapping[str, Any]) -> Non
     )
 
 
+def _estimation(bundle: QuantumBundle, options: Mapping[str, Any]) -> None:
+    """Validate the mapped moments and reconstructed molecular energy."""
+    from chemrefine.engines.qiskit.experiment_estimation import validate_estimation
+
+    validate_estimation(bundle, options)
+
+
 def _measurement(bundle: QuantumBundle, options: Mapping[str, Any]) -> None:
     """Certify measurement frames and reconstruct statistics from production counts."""
     from chemrefine.engines.qiskit.measurement_validation import validate_measurement
@@ -448,6 +455,7 @@ for _name, _kind, _validator in (
     ("variational_dynamics", "variational_trajectory", _variational),
     ("double_factorized_evolution", "double_factorized_trajectory", _double_factorized),
     ("pauli_measurement", "pauli_measurement", _measurement),
+    ("pauli_estimation", "pauli_estimation", _estimation),
     ("fermionic_shadows", "fermionic_shadows", _shadows),
     ("rdm_reconstruction", "reconstructed_rdms", _rdm),
     ("spacetime_postselection", "spacetime_postselection", _spacetime),

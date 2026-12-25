@@ -1,7 +1,7 @@
 # CLI Reference
 
-ChemRefine is invoked as `chemrefine <command> CONFIG [TARGET] [flags]`. Every
-command takes the YAML config path; the recovery commands optionally take a step
+For pipeline execution, use `chemrefine <command> CONFIG [TARGET] [flags]`.
+Pass the YAML config path. Recovery commands optionally take a step
 **target** (a step number or its `name:`, defaulting to the latest step).
 
 ```bash
@@ -43,6 +43,18 @@ click-through workflow builder — [from a cluster](../workflow/builder.md#from-
 its own SSH forwarding recipe), [`chemrefine mcp`](../workflow/agents.md) (the tool server for AI
 agents) and [`chemrefine agent`](../workflow/agents.md) (a terminal chat over the same tools).
 
+## Qiskit inspection (`chemrefine qiskit`)
+
+All three commands are read-only. See the [H₂ benchmark and IBM hardware
+guide](../engines/qiskit-hardware.md) for a local example and the meaning
+of each estimate.
+
+| Command | Argument(s) | What it does |
+| --- | --- | --- |
+| `qiskit devices` | `--fake-backend NAME` or `--account-name NAME [--instance INSTANCE]`, optional `--json` | Read an offline device snapshot or explicitly query IBM for operational QPUs, queues and active-instance usage. |
+| `qiskit estimate` | `CONFIG [--account-name NAME [--instance INSTANCE]] [--json]` | Estimate circuits, jobs and shots for a fresh pass. For a resolved `pauli_estimation` step this includes calibration and noise scaling. Only an explicit account lookup contacts IBM. |
+| `qiskit report` | `CONFIG [--json]` | Compare validated H₂ results on disk, including available sampling errors, mitigation settings, energies before and after Z verification and any completed hardware measurement. |
+
 ## Backend environments (`chemrefine backends`)
 
 Conflicting MLIP stacks each live in one managed environment, provisioned once and
@@ -62,6 +74,7 @@ resolved **by name** at run time (see
 | `--maxcores INT` | all run commands | Override `max_cores` from the YAML (≥ 1). Flag beats YAML. |
 | `--maxgpus INT` | all run commands | Override `max_gpus` from the YAML (≥ 0). Flag beats YAML; omit to keep the YAML value (`None` ⇒ auto-resolve). |
 | `--dry-run` | all run commands | Load and validate the config and describe the would-be actions; submit nothing. |
+| `--allow-hardware BACKEND` | `run`, `resume`, `rerun`, `rerun-errors` | Authorize real submissions to this exact device for this invocation. Review the [workload and limits](../engines/qiskit-hardware.md#authorize-a-specific-qpu) first. Charges may apply. |
 | `-v`, `--verbose` | global | Debug-level logging. |
 | `--version` | global | Print the ChemRefine version and exit. |
 
