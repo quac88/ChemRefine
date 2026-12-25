@@ -134,7 +134,18 @@ def self_test(exe: Path, workspace: Path) -> None:
         (Path(chemrefine.__file__).parent / "data/install_worker.py.txt").is_file(),
         "Missing worker setup program",
     )
-    from chemrefine import worker_setup, worker_wheels
+    from chemrefine import slurm_review, worker_setup, worker_wheels
+
+    check(
+        (Path(chemrefine.__file__).parent / "data/slurm_desk.py.txt").is_file(),
+        "Missing Slurm workspace support",
+    )
+    check(
+        workflows.slurm_reference()["extra"] in worker_wheels.EXTRAS,
+        "Missing reference worker catalog",
+    )
+    reference = slurm_review.reference_study()
+    check(load_config(reference / "input.yaml").role_plan is not None, "Missing water study roles")
 
     check(worker_setup._wheel()[1] == info["worker_sha256"], "Worker wheel mismatch")
     for abi in worker_wheels.SUPPORTED:

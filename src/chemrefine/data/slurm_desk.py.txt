@@ -1,0 +1,235 @@
+"""Bounded desktop-only operations for a stock POSIX login Python.
+
+On launch and recovery, leave stdin untouched for the existing worker protocol.
+Only an approved launch creates scratch storage or a claim. No job commands here.
+"""
+import datetime
+import hashlib
+import json
+import os
+import platform
+import pwd
+import re
+import stat
+import subprocess
+import sys
+from pathlib import Path
+
+os.umask(0o077)
+data = json.loads(sys.argv[1])
+action = data["action"]
+home = Path.home().resolve(strict=True)
+state = os.environ.get("XDG_STATE_HOME", "")
+normal = Path(state) if os.path.isabs(state) else home / ".local/state"
+scratch = home / "scratch"
+is_g2 = data.get("g2") or platform.node().lower().split(".")[0].startswith(("g2-l-", "ganymede2"))
+
+
+def exists(path):
+    try:
+        path.lstat()
+        return True
+    except FileNotFoundError:
+        return False
+
+
+def check_private(folder):
+    if (folder.resolve() != folder or not folder.is_dir()
+            or folder.stat().st_uid != os.geteuid() or folder.stat().st_mode & 0o077):
+        raise SystemExit(30)
+
+
+def read(path):
+    if not stat.S_ISREG(path.lstat().st_mode) or path.stat().st_size > 65536:
+        raise SystemExit(32)
+    return json.loads(path.read_bytes().decode())
+
+
+def scheduler(args):
+    env = {k: v for k, v in os.environ.items() if k != "SLURM_CLUSTERS"
+           and not k.startswith(("SACCT_", "SQUEUE_"))}
+    rows = subprocess.check_output(args, env=env, stdin=subprocess.DEVNULL,
+                                   stderr=subprocess.DEVNULL, timeout=25)
+    if len(rows) > 8 * 1024**2:
+        raise SystemExit(32)
+    return [line.strip().split("|") for line in rows.decode().splitlines() if line.strip()]
+
+
+def account():
+    job_id = data["job_id"]
+    fields = "JobIDRaw,JobName%64,Cluster,Partition,AllocCPUS,State,ExitCode,Elapsed"
+    rows = scheduler(["sacct","-X","-n","-P","--jobs="+job_id,"--format="+fields])
+    for row in rows:
+        if len(row) == 8 and row[:2] == [job_id, data["job_name"]]:
+            return dict(zip(("job_id","job_name","cluster","partition","cpus","state","exit","elapsed"),row))
+    return {}
+
+
+def workspace():
+    if not data["scratch"]:
+        if is_g2:
+            raise SystemExit(30)
+        return normal
+    try:
+        folder = scratch.resolve(strict=True)
+        if (not folder.is_dir() or not os.access(str(folder), os.W_OK | os.X_OK)
+                or folder.stat().st_uid != os.geteuid() or folder.stat().st_mode & 0o022
+                or folder == home or (home in folder.parents and folder.stat().st_dev == home.stat().st_dev)):
+            raise SystemExit(30)
+        base = folder / ".chemrefine-slurm"
+        if exists(base):
+            check_private(base)
+        return base
+    except OSError:
+        raise SystemExit(30)
+
+
+def history(base):
+    """Recognize completed runs separately from live or ambiguous reservations."""
+    roots = {base, normal}
+    if data["scratch"]:
+        roots.update([scratch / ".chemrefine-water-dev3", scratch / ".chemrefine-water-dev4"])
+    finished, active, claims = set(), set(), set()
+    last = ""
+    for parent in roots:
+        directory = parent / "chemrefine/remote/cluster-worker"
+        old = parent / "submission-intent"
+        if data["water"] and parent not in (base, normal) and exists(old):
+            if old.is_symlink() or old.stat().st_size > 64:
+                raise SystemExit(32)
+            claims.add(old.read_text().strip())
+        if not exists(directory):
+            continue
+        if directory.is_symlink() or not directory.is_dir():
+            raise SystemExit(32)
+        for folder in directory.iterdir():
+            if not re.fullmatch("[0-9a-f]{20}",folder.name):
+                continue
+            if folder.is_symlink():
+                raise SystemExit(32)
+            report = folder / "ticket.json"
+            if not exists(report):
+                if data["water"]:
+                    raise SystemExit(31)
+                continue
+            ticket = read(report)
+            if ticket["run_id"] != folder.name:
+                raise SystemExit(32)
+            if ticket["payload"] != data["key"]:
+                continue
+            if exists(folder / "finished.json"):
+                result = read(folder / "finished.json")
+                if result["ticket"] != ticket or result["state"] not in ("complete","failed"):
+                    raise SystemExit(32)
+                finished.add(folder.name)
+                if exists(folder/"job.json"):
+                    last = read(folder/"job.json")["job_id"]
+            elif exists(folder / "rejection.json") and read(folder/"rejection.json")["ticket"] == ticket:
+                finished.add(folder.name)
+            else:
+                active.add(folder.name)
+    if active or claims.difference(finished):
+        raise SystemExit(31)
+    # Require recent scheduler evidence for the G2 reference test. Ignore unrelated
+    # allocations, including independent GPU work. Never return other job names.
+    if data["water"] and is_g2:
+        user = pwd.getpwuid(os.geteuid()).pw_name
+        live = scheduler(["squeue","--me","-h","-o","%i|%j|%T"])
+        recent = scheduler(["sacct","-X","-n","-P","--user="+user,
+                            "--starttime="+(datetime.date.today()-datetime.timedelta(days=7)).isoformat(),"--format=JobIDRaw,JobName%64,State"])
+        for rows,running in ((live, True),(recent,False)):
+            for row in rows:
+                if len(row)!=3:
+                    raise SystemExit(32)
+                number,name,status=row
+                match=re.fullmatch(r"cr-([0-9a-f]{20})-[0-9a-f]{8}",name)
+                if match or name=="cr-water":
+                    if running or status.split()[0].rstrip("+") not in (
+                        "COMPLETED","FAILED","CANCELLED","TIMEOUT","PREEMPTED",
+                        "OUT_OF_MEMORY","NODE_FAIL","DEADLINE","BOOT_FAIL"):
+                        raise SystemExit(31)
+                    if not match or match[1] in finished:
+                        last=number
+    cursor=hashlib.sha256(json.dumps(sorted(finished)).encode()).hexdigest()
+    claims_dir=base/"chemrefine/slurm-claims"
+    marker=claims_dir/(data["key"]+"-"+cursor)
+    if exists(marker):
+        raise SystemExit(31)
+    return cursor, marker, last, len(finished)
+
+
+def verify(path):
+    """Use the same interpreter as the eventual worker. No user workflow is read."""
+    code = """import datetime
+import hashlib,json,sys
+from pathlib import Path
+from importlib.metadata import version
+import chemrefine,chemrefine.cluster_worker
+from chemrefine.worker_wheels import verify_backend
+info=json.load(sys.stdin)
+base=Path(sys.prefix)
+if chemrefine.__version__!=info['version']:
+    sys.exit(1)
+if info['water']:
+    wheel=base/('chemrefine-'+info['version']+'-py3-none-any.whl')
+    if (base/'.ready').read_text()!=info['extra'] or hashlib.sha256(wheel.read_bytes()).hexdigest()!=info['wheel']:
+        sys.exit(2)
+    target=info['pins']['%s.%s'%sys.version_info[:2]]
+    if not target or any(version(n)!=v for n,v in target):
+        sys.exit(3)
+    verify_backend(info['extra'])
+"""
+    result=subprocess.run([path,"-I","-B","-c",code],input=json.dumps(data).encode(),
+                          stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=180)
+    if result.returncode:
+        raise SystemExit(33)
+
+
+def main():
+    if action=="account":
+        print(json.dumps(account()))
+        return
+    base=workspace()
+    worker=os.path.expanduser(data["python"])
+    if action=="review":
+        verify(worker)
+    if action=="launch" and data["water"]:
+        root=Path(worker).parents[1]
+        wheel=root/("chemrefine-"+data["version"]+"-py3-none-any.whl")
+        if hashlib.sha256(wheel.read_bytes()).hexdigest()!=data["wheel"]:
+            raise SystemExit(33)
+    if action in ("review","launch"):
+        cursor, marker, last, count = history(base)
+        if action=="review":
+            free = os.statvfs(str(base if exists(base) else base.parent))
+            print(json.dumps(dict(cursor=cursor, previous=last or None, count=count,
+                                  available_mb=free.f_bavail*free.f_frsize//1048576)))
+            return
+        if cursor!=data["cursor"]:
+            raise SystemExit(31)
+        if data["scratch"]:
+            base.mkdir(mode=0o700,exist_ok=True)
+            check_private(base)
+        marker.parent.mkdir(parents=True,mode=0o700,exist_ok=True)
+        check_private(marker.parent)
+        try:
+            with marker.open("x") as stream:
+                stream.write(data["run_id"])
+                stream.flush()
+                os.fsync(stream.fileno())
+        except FileExistsError:
+            raise SystemExit(31)
+    if action not in ("launch","recover","cancel"):
+        raise SystemExit(32)
+    if data["scratch"]:
+        check_private(base)
+        os.environ["XDG_STATE_HOME"]=str(base)
+    if data["water"]:
+        os.environ.update(OMP_NUM_THREADS="4", OPENBLAS_NUM_THREADS="1", MKL_NUM_THREADS="1")
+    os.execv(worker,[worker,"-I","-B","-m","chemrefine.cluster_worker"])
+
+
+try:
+    main()
+except (OSError, ValueError, KeyError, TypeError, IndexError, subprocess.SubprocessError):
+    raise SystemExit(32)

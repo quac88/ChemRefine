@@ -33,7 +33,10 @@ def main() -> None:
                 if not Path(module.__file__).is_relative_to(sys.prefix):
                     raise RuntimeError("Renderer was imported from outside the package.")
 
-        from chemrefine import desktop
+        from chemrefine import compute, desktop
+
+        # Populate the disposable home only. Never connect or submit a job in this smoke test.
+        compute.add({"kind": "cluster", "name": "Demo", "host": "sample.invalid", "max_cores": 4})
 
         create = webview.create_window
         ready: list[bool] = []
@@ -51,7 +54,19 @@ def main() -> None:
                             "document.body.innerText.includes('Projects') && "
                             "location.search === '' && location.hash === ''"
                         ):
-                            ready.append(True)
+                            window.evaluate_js(
+                                """Array.from(document.querySelectorAll('.workspace-nav button'))
+                                .find(b=>b.textContent.trim()==='Compute').click();true"""
+                            )
+                            for _ in range(100):
+                                if window.evaluate_js(
+                                    """document.body.innerText.includes('Water reference') &&
+                                    document.body.innerText.includes('Jobs & results') &&
+                                    !!document.querySelector('.sd-build').textContent"""
+                                ):
+                                    ready.append(True)
+                                    break
+                                time.sleep(0.1)
                             break
                         time.sleep(0.1)
                 finally:

@@ -2707,3 +2707,319 @@ button.add-role {
   font-weight: 600;
   color: #15578b;
 }
+
+/* The desktop scheduler keeps the review beside the requested resources. */
+.slurm-desk {
+  --sea: #116e68;
+  border: 1px solid #cadbe9;
+  border-radius: 16px;
+  background: #fff;
+  box-shadow: 0 2px 8px #20456508;
+  scroll-margin-top: 86px;
+  margin: 0 0 30px;
+}
+#workspace .sd-heading h3 {
+  font-size: 22px;
+  text-transform: none;
+  color: #18344e;
+  letter-spacing: -0.4px;
+  margin: 0;
+}
+.sd-heading,
+.sd-row,
+.sd-actions,
+.sd-live {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+.sd-heading {
+  padding: 20px 24px;
+  justify-content: space-between;
+  border-bottom: 1px solid #d8e5ee;
+}
+#workspace .sd-heading p,
+#workspace .slurm-desk .sd-muted,
+#workspace .sd-water p {
+  margin: 4px 0;
+  font-size: 13px;
+}
+.sd-actions button,
+.sd-receipt {
+  background: #fff;
+  color: #25567d;
+  padding: 8px 13px;
+  border-radius: 9px;
+  border: 1px solid #c1d5e4;
+  font-weight: 600;
+}
+.sd-actions button[aria-pressed="true"],
+.sd-receipt[aria-pressed="true"] {
+  color: #114b7b;
+  background: #e6f1fe;
+  border-color: #83abd0;
+}
+.sd-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+}
+.sd-settings,
+.sd-review,
+.sd-connect {
+  padding: 22px 24px;
+  min-width: 0;
+}
+.sd-review {
+  background: #f4f8fc;
+  border-left: 1px solid #d8e5ee;
+  border-bottom-right-radius: 16px;
+  overflow-wrap: anywhere;
+}
+.sd-row {
+  align-items: flex-end;
+  margin-bottom: 10px;
+}
+.sd-row label {
+  flex: 1 1 165px;
+}
+.slurm-desk fieldset {
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  margin: 0;
+}
+.slurm-desk label {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+  font-size: 13px;
+  font-weight: 620;
+  color: #354f66;
+}
+.slurm-desk input:not([type="checkbox"]),
+.slurm-desk select {
+  width: 100%;
+  padding: 10px;
+  min-width: 0;
+  box-sizing: border-box;
+  border: 1px solid #c6d7e6;
+  border-radius: 8px;
+  background: white;
+}
+.slurm-desk input:disabled {
+  color: #526881;
+  opacity: 1;
+  background: #f3f6fa;
+}
+.sd-pair,
+.sd-limits {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  margin-block: 14px;
+}
+.sd-limits {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+.slurm-desk h4 {
+  margin: 0 0 12px;
+  font-size: 17px;
+}
+.sd-settings h4 {
+  margin-top: 12px;
+}
+.sd-water {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  background: #eff8f7;
+  border-radius: 10px;
+  margin: 12px 0;
+  padding: 12px;
+}
+.sd-water svg {
+  flex: none;
+}
+.sd-water small {
+  color: #336460;
+  font-size: 12px;
+}
+.sd-guide {
+  padding: 0;
+  margin: 0;
+  list-style: none;
+  counter-reset: stage;
+}
+.sd-guide li {
+  counter-increment: stage;
+  position: relative;
+  padding: 10px 0 15px 44px;
+}
+.sd-guide li::before {
+  content: counter(stage);
+  position: absolute;
+  left: 0;
+  top: 9px;
+  border-radius: 50%;
+  color: #285d88;
+  background: #dfecfa;
+  width: 32px;
+  line-height: 32px;
+  text-align: center;
+  font-weight: 700;
+}
+#workspace .sd-check,
+#workspace .sd-info {
+  color: var(--sea);
+  font-weight: 600;
+}
+.slurm-desk .sd-ack {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  line-height: 1.45;
+  cursor: pointer;
+  margin: 9px 0 0;
+}
+.sd-ack input {
+  width: 17px;
+  height: 17px;
+  flex: none;
+  margin-top: 2px;
+}
+.slurm-desk .primary-wide,
+.slurm-desk .file-details,
+.slurm-desk .sd-actions,
+.sd-result label,
+.sd-connect button,
+.sd-result button {
+  margin-top: 14px;
+}
+.slurm-desk code {
+  display: block;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+  white-space: normal;
+  color: #304e69;
+}
+.slurm-desk .text-action {
+  margin: 10px 0;
+}
+.slurm-desk > .text-action {
+  margin: 10px 24px;
+}
+.sd-repeat,
+.sd-live {
+  padding: 14px;
+  border: 1px solid #ebcca7;
+  border-radius: 10px;
+  background: #fff9ed;
+  margin-top: 14px;
+}
+.sd-live {
+  background: #eff8f7;
+  color: #155751;
+  border: none;
+  margin: 14px 24px;
+}
+.sd-live progress {
+  accent-color: var(--sea);
+  width: 100px;
+}
+#workspace .sd-alert {
+  color: #91342b;
+  background: #fff1ed;
+}
+.sd-receipt {
+  display: grid;
+  width: 100%;
+  text-align: left;
+  gap: 3px;
+  margin: 9px 0;
+  padding: 13px;
+  overflow-wrap: anywhere;
+}
+.sd-receipt small {
+  color: #50677d;
+  font-weight: 450;
+}
+.sd-status {
+  display: inline-block;
+  text-transform: capitalize;
+  padding: 4px 10px;
+  background: #e0ecfa;
+  color: #254f7a;
+  border-radius: 20px;
+}
+.sd-result {
+  margin-top: 14px;
+  padding: 16px;
+  background: white;
+  border-radius: 12px;
+  border: 1px solid #d4e2eb;
+}
+#workspace .sd-result .sd-energy {
+  color: #133d60;
+  font-size: clamp(16px, 1.9vw, 23px);
+  font-variant-numeric: tabular-nums;
+  font-weight: 650;
+}
+@media (max-width: 930px) {
+  .sd-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .sd-review {
+    border-left: 0;
+    border-top: 1px solid #d8e5ee;
+  }
+}
+@media (max-width: 570px) {
+  .sd-limits {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .sd-settings,
+  .sd-review,
+  .sd-heading {
+    padding: 14px;
+  }
+}
+.sd-build {
+  display: inline-block;
+  color: #546c82;
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: 0;
+  vertical-align: middle;
+  margin-left: 6px;
+}
+
+.sd-table {
+  overflow: auto;
+  max-height: 215px;
+  margin-top: 10px;
+}
+.sd-table table {
+  width: 100%;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  font-size: 12px;
+  border-collapse: collapse;
+}
+.sd-table :is(th, td) {
+  text-align: left;
+  padding: 6px;
+  border-bottom: 1px solid #d4e2eb;
+}
+
+@media (max-width: 930px) {
+  .slurm-desk {
+    scroll-margin-top: 135px;
+  }
+}
+.sd-review .file-details {
+  padding-inline: 10px;
+}
+.sd-receipt span {
+  text-transform: capitalize;
+}

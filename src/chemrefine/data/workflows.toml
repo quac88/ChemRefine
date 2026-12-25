@@ -241,3 +241,14 @@ files = [
   "templates/high_level.inp",
   "templates/screen.py",
 ]
+
+# A sealed variant of the bundled single-point example for scheduler verification.
+[slurm_reference]
+id = "pyscf-water"
+version = "1.0.1"
+extra = "pyscf"
+label = "PySCF"
+title = "Water · PBE/def2-SVP"
+payload = "30cf879e341c08c0921a585d4f3a81ce5adbadf1118ec9566b57a290020cbe91"
+energy_hartree = -76.27200096169335
+tolerance_hartree = 1e-6

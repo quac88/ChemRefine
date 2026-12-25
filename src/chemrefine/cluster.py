@@ -98,6 +98,18 @@ class Reply(wire.Record):
     reason: Literal["", "rejected", "interrupted", "unconfirmed"] = ""
 
 
+class Workspace(wire.Record):
+    """Controller-owned staging policy. Never add these fields to the dev4 worker wire."""
+
+    scratch: bool
+    water: bool
+    payload: wire.Digest
+    cursor: wire.Digest
+    worker_sha256: wire.Digest | None = None
+    desktop_build: str = Field(max_length=64, pattern="^[0-9a-zA-Z.+-]*$")
+    desktop_revision: Annotated[str, Field(pattern=r"^[a-f0-9]{40}$")] | None = None
+
+
 class _Run(wire.Record):
     """Durable local state contains no SSH credentials and never authorizes a fresh job."""
 
@@ -110,6 +122,7 @@ class _Run(wire.Record):
     state: State = "pending"
     checksum: wire.Digest | None = None
     message: str = ""
+    workspace: Workspace | None = None
 
 
 # A read-only login probe written for stock Python 3. The selected interpreter
@@ -197,6 +210,20 @@ def _ssh(host: str, command: str, request: BinaryIO, response: BinaryIO, *, time
         raise ConfigError("Slurm SSH request interrupted. Check your network and VPN.") from None
     if result.returncode == 255:
         raise ConfigError(remote.ssh_error(result.stderr or b""))
+    if result.returncode == 30:
+        raise ConfigError(
+            "Cluster scratch is unavailable or unsafe. Verify writable, private ~/scratch."
+        )
+    if result.returncode == 31:
+        raise ConfigError(
+            "A matching job or reservation needs review. Check saved runs before submitting."
+        )
+    if result.returncode == 32:
+        raise ConfigError(
+            "Cannot verify remote receipts and scheduler history. Check access before review."
+        )
+    if result.returncode == 33:
+        raise ConfigError("Worker or package verification failed. Check the selected environment.")
     if result.returncode == 20:
         raise ConfigError("The login shell needs sbatch, squeue, scancel and sinfo on PATH.")
     if result.returncode == 21:
@@ -208,6 +235,33 @@ def _ssh(host: str, command: str, request: BinaryIO, response: BinaryIO, *, time
             "Check the login Python, Slurm tools and configured worker. "
             "Use Test connection to check the environment."
         )
+
+
+def workspace_command(data: dict[str, Any]) -> str:
+    """Pass a fixed script and quoted data, leaving stdin for the existing transfer protocol."""
+    script = io.read_utf8(
+        Path(__file__).with_name("data") / "slurm_desk.py.txt", what="desktop Slurm tools"
+    )
+    return (
+        "python3 -I -B -c "
+        + shlex.quote(script)
+        + " "
+        + shlex.quote(json.dumps(data, separators=(",", ":")))
+    )
+
+
+def inspect(host: str, data: dict[str, Any]) -> dict[str, Any]:
+    """Query a verified target without transferring files or issuing a scheduler request."""
+    with tempfile.TemporaryFile() as source, tempfile.TemporaryFile() as response:
+        _ssh(
+            host,
+            workspace_command(data),
+            source,
+            response,
+            timeout=270 if data["action"] == "review" else 60,
+        )
+        response.seek(0)
+        return compute.decode_object(response.read(65536))
 
 
 def check(connection: Connection) -> dict[str, Any]:
@@ -312,6 +366,16 @@ def plan(job: Allocation, directory: str) -> dict[str, Any]:
     return _review(job, io.expand_user_path(directory), secrets.token_hex(10))[2]
 
 
+def preview(job: Allocation, folder: Path) -> tuple[dict[str, Any], str, compute.Target]:
+    """Fingerprint the exact normalized bytes when checking for similar desktop submissions."""
+    resource, target, review = _review(job, folder, secrets.token_hex(10))
+    with io.user_write(folder), tempfile.TemporaryDirectory() as staging:
+        inputs = Path(staging).resolve() / "inputs"
+        portable_files.mkdir_private(inputs)
+        cloud_plan.transport_stage(resource, folder, inputs, review["digest"])
+        return review, wire.pack(inputs), target
+
+
 def _read(root: Path) -> _Run:
     """Check path-to-record identity before any attempt to contact a host."""
     run = wire.load(root / "run.json", _Run)
@@ -336,12 +400,15 @@ def status(run_id: str) -> dict[str, Any]:
         "workflows": run.ticket.workflows,
         "results": str(path / "results"),
         "result_sha256": run.checksum,
+        "payload_sha256": run.ticket.payload,
+        "scratch": run.workspace.scratch if run.workspace else None,
+        "water": run.workspace.water if run.workspace else False,
         "message": run.message,
     }
 
 
-def recent() -> list[dict[str, Any]]:
-    """Show the twenty most recent local Slurm submissions."""
+def recent(*, limit: int | None = 20) -> list[dict[str, Any]]:
+    """Show the latest local Slurm submissions or scan all receipts for conflicts."""
     if io.absent(wire.home("cluster-client")):
         return []
     runs = [
@@ -349,7 +416,7 @@ def recent() -> list[dict[str, Any]]:
         for path, folder in io.tree_entries(wire.directory("cluster-client"))
         if folder and re.fullmatch(r"[0-9a-f]{20}", path.name) and io.file_there(path / "run.json")
     ]
-    return sorted(runs, key=lambda r: r["created"], reverse=True)[:20]
+    return sorted(runs, key=lambda r: r["created"], reverse=True)[:limit]
 
 
 def _worker(python: str) -> str:
@@ -416,7 +483,23 @@ def _exchange(root: Path, host: str, run: _Run, action: Action) -> None:
                 raise ValueError("Changed upload.")
             source.seek(0)
             try:
-                _ssh(host, _worker(run.allocation.python), source, response, timeout=1800)
+                command = _worker(run.allocation.python)
+                if run.workspace:
+                    command = workspace_command(
+                        {
+                            "action": action,
+                            "python": run.allocation.python,
+                            "scratch": run.workspace.scratch,
+                            "water": run.workspace.water,
+                            "key": run.ticket.payload,
+                            "version": __version__,
+                            "wheel": run.workspace.worker_sha256,
+                            "cursor": run.workspace.cursor,
+                            "run_id": run.ticket.run_id,
+                            "g2": remote.scheduler_host(host),
+                        }
+                    )
+                _ssh(host, command, source, response, timeout=1800)
             except ConfigError as exc:
                 message = f"{exc} {message}"
                 raise
@@ -427,7 +510,9 @@ def _exchange(root: Path, host: str, run: _Run, action: Action) -> None:
     wire.save(root / "run.json", result)
 
 
-def launch(job: Allocation, directory: str, approve: str) -> dict[str, Any]:
+def launch(
+    job: Allocation, directory: str, approve: str, *, workspace: Workspace | None = None
+) -> dict[str, Any]:
     """Claim a reviewed job exactly once and transfer the staged snapshot through SSH."""
     if not re.fullmatch(r"[0-9a-f]{64}", approve):
         raise ConfigError("Review the Slurm plan before submission.")
@@ -449,8 +534,11 @@ def launch(job: Allocation, directory: str, approve: str) -> dict[str, Any]:
             nonce=secrets.token_hex(32),
             workflows=review["workflows"],
         )
+        if workspace and workspace.payload != ticket.payload:
+            raise ConfigError("Staged data changed after the desktop review.")
         run = _Run(
             ticket=ticket,
+            workspace=workspace,
             allocation=job,
             sources=review["sources"],
             binding=_binding(target),
@@ -459,6 +547,20 @@ def launch(job: Allocation, directory: str, approve: str) -> dict[str, Any]:
         wire.save(root / "run.json", run)
         _exchange(root, str(target.host), run, "launch")
     return status(run_id)
+
+
+def result_identity(run_id: str) -> tuple[str, str, Workspace | None]:
+    """Derive the expected Slurm job name without exposing the submission nonce."""
+    run = _read(wire.directory("cluster-client", run_id))
+    return "cr-" + run_id + "-" + run.ticket.nonce[:8], run.binding, run.workspace
+
+
+def bound_host(name: str, expected: str) -> str:
+    """Do not request accounting from a replacement target."""
+    target = _target(name)
+    if _binding(target) != expected:
+        raise ConfigError("Restore the original Slurm profile before querying accounting.")
+    return str(target.host)
 
 
 def recover(run_id: str, *, cancel: bool = False) -> dict[str, Any]:

@@ -68,6 +68,7 @@
 </header>
 <div id="host-details" class="host-details" style="display:none" x-show="ready && !staticMode && capabilities && (hostDetails || capabilities.message)">
   <div class="host-info" x-show="hostDetails">
+    <b x-show="desktopMode" x-text="'ChemRefine desktop · '+desktopBuild"></b>
     <b x-text="serverHost + ' · ' + (capabilities?.system || '') + (desktopMode ? ' desktop' : '')"></b>
     <template x-for="feature in ['run','slurm','remote','cloud','pools']" :key="feature">
       <span :class="supports(feature) ? 'ok' : 'muted'"
@@ -189,6 +190,7 @@
             </template>
           </details>
           <button type="button" class="text-action" @click="teamFromLocal('workflow')">Register in project →</button>
+          <button type="button" class="primary-wide" x-show="desktopMode && chosenWorkflow()?.id === waterReference?.id" @click="slurmShortcut('water')">Open water test in Slurm →</button>
           <form @submit.prevent="copyExample()">
             <div class="copy-location">
               <label for="new-study">New folder on <span x-text="serverHost"></span></label>
@@ -209,6 +211,215 @@
       <div><h2>Compute</h2><p>Choose where jobs run and manage service connections on <b x-text="serverHost"></b>.</p></div>
       <button type="button" class="secondary" @click="refreshCompute()" :disabled="compute.busy">Refresh</button>
     </div>
+    <section class="slurm-desk" x-show="desktopMode && !staticMode" x-ref="slurmDesk" aria-label="Remote Slurm">
+      <div class="sd-heading">
+        <div><h3>Remote Slurm <small class="sd-build" x-text="desktopBuild"></small></h3><p>Prepare a study, review the allocation and collect results on this computer.</p></div>
+        <div class="sd-actions">
+          <button type="button" :aria-pressed="slurm.page === 'setup'" @click="slurm.page = 'setup'" :disabled="slurm.busy">Prepare</button>
+          <button type="button" :aria-pressed="slurm.page === 'jobs'" @click="slurmJobs()" :disabled="slurm.busy || batch.busy">Jobs &amp; results</button>
+        </div>
+      </div>
+      <div class="sd-live" x-show="slurm.busy || slurm.error || slurm.message" :class="{'sd-alert':slurm.error}" role="status">
+        <progress x-show="slurm.busy" aria-label="Slurm action in progress"></progress>
+        <span x-text="slurm.error || slurm.message"></span>
+        <b x-show="slurm.busy" x-text="slurm.elapsed+'s'"></b>
+      </div>
+      <div x-show="slurm.page === 'setup'">
+        <div class="sd-connect" x-show="!clusterTargets().length">
+          <b>Connect a scheduler</b>
+          <p>Use a trusted SSH alias from this computer. If your site requires VPN access, connect first.</p>
+          <button type="button" class="secondary" @click="g2Preset()">Set up Ganymede 2</button>
+        </div>
+        <div class="sd-grid" x-show="clusterTargets().length">
+          <div class="sd-settings">
+            <fieldset :disabled="slurm.busy || batch.busy">
+              <div class="sd-row">
+                <label>Cluster profile
+                  <select x-model="batch.name" @change="chooseClusterByName()">
+                    <option value="">Choose a remote scheduler</option>
+                    <template x-for="target in clusterTargets()" :key="target.name">
+                      <option :value="target.name" :selected="batch.name === target.name" x-text="target.name + ' · ' + target.host"></option>
+                    </template>
+                  </select>
+                </label>
+                <button type="button" class="secondary" @click="clusterAction('check')" :disabled="!slurmProfile() || !supports('remote')">Check cluster &amp; partitions</button>
+              </div>
+              <p role="status" class="sd-info" x-show="batch.message" x-text="batch.message"></p>
+              <p class="sd-muted" x-show="batch.partitions.length" x-text="'Reported by Slurm · ' + batch.partitions.join(', ')"></p>
+              <h4>Workflow</h4>
+              <div class="sd-actions">
+                <button type="button" :aria-pressed="slurm.water" @click="slurmShortcut('water')">Water reference</button>
+                <button type="button" :aria-pressed="!slurm.water" @click="slurm.water=false;resetCluster()">Workflow folder</button>
+              </div>
+              <div class="sd-water" x-show="slurm.water">
+                <svg width="67" height="55" viewBox="0 0 72 55" aria-hidden="true">
+                  <path d="M12 42L36 19L60 42" stroke="#71879a" stroke-width="6" fill="none"/>
+                  <circle cx="36" cy="18" r="15" fill="#c84445"/><circle cx="31" cy="13" r="4" fill="#f69390"/>
+                  <circle cx="12" cy="42" r="9" stroke="#8ba0b3" stroke-width="2" fill="#fff"/><circle cx="60" cy="42" r="9" stroke="#8ba0b3" stroke-width="2" fill="#fff"/>
+                </svg>
+                <div><b x-text="waterReference?.title"></b>
+                  <p>Neutral singlet · one electronic energy</p>
+                  <small x-text="'Geometry → single point → retain → report · CPU ' + (waterReference?.label || '')"></small>
+                </div>
+              </div>
+              <div x-show="!slurm.water">
+                <div class="sd-row">
+                  <label>Workflow or batch on this computer
+                    <input x-model="batch.directory" @input="resetCluster()" placeholder="Choose a folder with input.yaml">
+                  </label>
+                  <button type="button" class="secondary" @click="slurmFolder()">Browse…</button>
+                </div>
+                <button type="button" class="text-action" x-show="savedPath" @click="slurmShortcut('saved')">Use saved workflow folder</button>
+              </div>
+              <div class="sd-pair">
+                <label>Partition
+                  <input list="desktop-partitions" x-model="batch.partition" @input="resetCluster()" autocapitalize="none" spellcheck="false">
+                  <datalist id="desktop-partitions">
+                    <template x-for="part in batch.partitions" :key="part"><option :value="part" x-text="part"></option></template>
+                  </datalist>
+                </label>
+                <label>Account (optional)<input x-model="batch.account" @input="resetCluster()" placeholder="Site default"></label>
+              </div>
+              <div class="sd-limits">
+                <label>CPUs<input type="number" min="1" max="1024" x-model.number="batch.cpus" @input="resetCluster()" :disabled="slurm.water"></label>
+                <label>GPUs<input type="number" min="0" max="16" x-model.number="batch.gpus" @input="resetCluster()" :disabled="slurm.water"></label>
+                <label>GB RAM<input type="number" min="1" x-model.number="batch.memory" @input="resetCluster()" :disabled="slurm.water"></label>
+                <label>Minutes<input type="number" min="1" x-model.number="batch.minutes" @input="resetCluster()" :disabled="slurm.water"></label>
+              </div>
+              <p class="sd-muted" x-show="slurmG2()">Working storage · ~/scratch on G2. The private worker stays in home.</p>
+              <label class="sd-ack" x-show="!slurmG2()"><input type="checkbox" x-model="slurm.scratch" @change="resetCluster()">Use ~/scratch on this cluster</label>
+              <details class="file-details" x-show="!slurm.water">
+                <summary>Worker Python</summary>
+                <input x-model="batch.python" @input="resetCluster(true)" :placeholder="workerPython()" aria-label="Custom worker Python">
+              </details>
+              <button type="button" class="primary-wide" @click="slurmReview()" :disabled="!slurmCanReview()">Check &amp; review job</button>
+            </fieldset>
+          </div>
+          <div class="sd-review">
+            <template x-if="!slurm.review">
+              <div>
+                <h4>Before submission</h4>
+                <ol class="sd-guide">
+                  <li><b>Choose your study</b><p>Use the bundled water example or a saved workflow. Check the profile and resource limits.</p></li>
+                  <li><b>Check the destination</b><p>Review checks the worker, partition, storage and earlier jobs. No calculation starts.</p></li>
+                  <li><b>Approve one job</b><p>Follow the job here. ChemRefine retrieves verified files and compares the water energy to the reference.</p></li>
+                </ol>
+                <button type="button" class="text-action" @click="g2Preset()" :disabled="slurm.busy">Set up Ganymede 2</button>
+              </div>
+            </template>
+            <template x-if="slurm.review">
+              <div>
+                <h4>Review one job</h4>
+                <p class="sd-check" x-text="slurm.review.profile+' · '+slurm.review.host+' · '+slurm.review.partition"></p>
+                <p x-text="'Worker '+slurm.review.worker_version+' verified in '+(slurm.review.checked_ms/1000).toFixed(1)+'s'"></p>
+                <p x-show="slurm.review.water" x-text="slurm.review.packages+' package versions, engine import and worker checksum verified'"></p>
+                <p x-text="(slurm.review.scratch?'~/scratch':'Default worker storage')+' · '+(slurm.review.free_mb/1024).toFixed(1)+' GiB free on filesystem. Personal quotas may be lower.'"></p>
+                <p x-text="slurm.review.cpus+' CPUs · '+slurm.review.gpus+' GPUs · '+slurm.review.memory_gb+' GB · '+slurm.review.minutes+' min · account '+(slurm.review.account||'default')"></p>
+                <details class="file-details">
+                  <summary x-text="'Review '+slurm.review.files.length+' files across '+slurm.review.workflows+(slurm.review.workflows === 1 ? ' workflow' : ' workflows')"></summary>
+                  <template x-for="file in slurm.review.files" :key="file"><code x-text="file"></code></template>
+                  <template x-for="note in slurm.review.normalizations" :key="note"><p x-text="note"></p></template>
+                  <p>Input SHA-256</p><code x-text="slurm.review.payload"></code>
+                </details>
+                <p class="sd-check">No unresolved matching run found</p>
+                <div class="sd-repeat" x-show="slurm.review.repeat">
+                  <b>Previous matching work</b>
+                  <p x-text="slurm.review.previous.length ? 'Job '+slurm.review.previous.join(', ') : 'An earlier receipt was found.'"></p>
+                  <label class="sd-ack"><input type="checkbox" x-model="slurm.repeat">I want a separate new run. Keep the previous results.</label>
+                </div>
+                <button type="button" class="primary-wide" @click="slurmSubmit()" :disabled="!slurmCanSubmit()">Submit one job to Slurm</button>
+              </div>
+            </template>
+          </div>
+        </div>
+      </div>
+      <div x-show="slurm.page === 'jobs'" class="sd-grid">
+        <div class="sd-settings">
+          <h4>Saved jobs on this computer</h4>
+          <p x-show="!batch.runs.length && !slurm.busy" class="sd-muted">No local run receipts yet.</p>
+          <template x-for="job in batch.runs" :key="job.run_id">
+            <button class="sd-receipt" type="button" @click="slurmShow(job)" :disabled="slurm.busy || batch.busy" :aria-pressed="job.run_id===slurm.job?.run_id">
+              <b x-text="job.profile+' · '+(job.job_id?'Job '+job.job_id:'Awaiting receipt')"></b>
+              <span x-text="job.state.replaceAll('_',' ')+' · '+job.partition"></span>
+              <small x-text="'Run '+job.run_id"></small>
+            </button>
+          </template>
+        </div>
+        <div class="sd-review">
+          <p x-show="!slurm.job">Choose a saved job to see its status or retrieve verified output. This never submits a new calculation.</p>
+          <template x-if="slurm.job">
+            <div>
+              <h4 x-text="slurm.job.job_id ? 'Job '+slurm.job.job_id : 'Awaiting scheduler ID'"></h4>
+              <b class="sd-status" x-text="slurm.job.state.replaceAll('_',' ')"></b>
+              <p x-text="slurm.job.partition+' · '+slurm.job.cpus+' CPUs · '+slurm.job.gpus+' GPUs · '+slurm.job.memory_gb+' GB'"></p>
+              <p class="sd-muted" x-text="'Run '+slurm.job.run_id"></p>
+              <p x-show="slurm.job.message" x-text="slurm.job.message"></p>
+              <p x-show="slurm.watch" class="sd-check">Watching this run · automatic collection on</p>
+              <div class="sd-actions">
+                <button type="button" class="secondary" x-show="slurm.watch" @click="slurmPause()">Pause monitoring</button>
+                <button type="button" class="secondary" x-show="!slurm.watch && !slurm.job.result_sha256" :disabled="slurm.busy || batch.busy" @click="slurmShow(slurm.job,true)">Check and collect</button>
+                <button type="button" class="text-action" x-show="slurmActive(slurm.job) && slurm.job.job_id && slurm.job.state !== 'cancelling'" @click="slurmCancel(slurm.job)" :disabled="slurm.busy">Cancel job</button>
+              </div>
+              <template x-if="slurm.job.result_sha256">
+                <div>
+                  <details class="file-details">
+                    <summary>Verified result folder</summary><code x-text="slurm.job.results"></code>
+                    <p>Result SHA-256</p><code x-text="slurm.job.result_sha256"></code>
+                  </details>
+                  <label x-show="slurm.job.workflows>1">Workflow in batch
+                    <select x-model.number="slurm.index" @change="slurmReport(slurm.index)">
+                      <template x-for="(source,idx) in slurm.job.sources" :key="idx">
+                        <option :value="idx" :selected="slurm.index===idx" x-text="source"></option>
+                      </template>
+                    </select>
+                  </label>
+                  <button type="button" class="text-action" x-show="slurm.job.state === 'complete'" :disabled="slurm.busy" @click="slurmReport(slurm.index)">Refresh verification</button>
+                </div>
+              </template>
+            </div>
+          </template>
+          <template x-if="slurm.report">
+            <div class="sd-result">
+              <b x-text="slurm.report.workflow"></b>
+              <p class="sd-muted" x-show="!slurm.report.water">Last table row</p>
+              <p class="sd-energy" x-show="slurm.report.energy_hartree != null" x-text="slurm.report.energy_hartree+' Hartree'"></p>
+              <p class="sd-muted" x-text="slurm.report.files+' files verified · '+slurm.report.rows+(slurm.report.rows===1?' table row':' table rows')"></p>
+              <p x-show="slurm.report.water" :class="slurm.report.agrees?'sd-check':'sd-alert'" x-text="(slurm.report.agrees?'Matches reference':'Outside tolerance')+' · |ΔE| '+slurm.report.absolute_difference_hartree?.toExponential(3)+' Hartree'"></p>
+              <p x-text="slurm.report.allocation_accounting ? 'Slurm · '+slurm.report.allocation_accounting.state+' · exit '+slurm.report.allocation_accounting.exit+' · elapsed '+slurm.report.allocation_accounting.elapsed : 'Accounting not available. Refresh verification to check again.'"></p>
+              <details class="file-details">
+                <summary>Energy table &amp; verification</summary>
+                <p class="sd-muted" x-show="slurm.report.rows > 50">First 50 rows shown. Save the CSV for all rows.</p>
+                <div class="sd-table">
+                  <table>
+                    <thead><tr><th>Step</th><th>Conformer</th><th>Hartree</th><th>Type</th></tr></thead>
+                    <tbody>
+                      <template x-for="(entry,i) in slurm.report.preview" :key="i">
+                        <tr><td x-text="entry.Step"></td><td x-text="entry.Conformer"></td><td x-text="entry['Energy (Hartree)']"></td><td x-text="entry['Energy type']"></td></tr>
+                      </template>
+                    </tbody>
+                  </table>
+                </div>
+                <p x-show="slurm.report.water" x-text="'Reference '+slurm.report.reference_hartree+' Hartree · tolerance '+slurm.report.tolerance_hartree+' Hartree'"></p>
+                <p>CSV SHA-256</p><code x-text="slurm.report.table_sha256"></code>
+                <p>Input SHA-256</p><code x-text="slurm.report.payload_sha256"></code>
+              </details>
+              <button type="button" class="secondary" @click="slurmSave()" :disabled="slurm.busy">Save report &amp; CSV…</button>
+              <label>Send only the report and CSV to an SSH workstation
+                <select x-model="slurm.destination" :disabled="slurm.busy">
+                  <option value="">Select a saved workstation</option>
+                  <template x-for="station in slurmStations()" :key="station.name">
+                    <option :value="station.name" :selected="slurm.destination===station.name" x-text="station.name+' · '+station.host"></option>
+                  </template>
+                </select>
+              </label>
+              <button type="button" class="secondary" @click="slurmSend()" :disabled="slurm.busy || !slurmStation()">Send two files</button>
+              <p class="sd-check" x-show="slurm.saved" x-text="slurm.saved" role="status"></p>
+            </div>
+          </template>
+        </div>
+      </div>
+      <button class="text-action" type="button" x-show="slurm.disconnected || !slurm.operation" :disabled="slurm.busy" @click="slurmTask({action:'status',operation:''})">Reconnect to last action</button>
+    </section>
     <div class="library-layout">
       <div>
         <div class="group-title">Workflow fit</div>
@@ -318,8 +529,8 @@
         </div>
         <p class="help">Selection applies to this tab’s Run panel. Leaving it unset keeps the workflow’s dispatch settings.</p>
         <button type="button" class="text-action" x-show="desktopMode && (clusterTargets().length || sshTargets().length)" @click="latestWorker()" :disabled="setupWorker.busy">Show latest worker setup</button>
-        <div class="group-title">Remote Slurm</div>
-        <div class="sheet sheet-body batch-panel" x-ref="batchPanel">
+        <div class="group-title" x-show="!desktopMode">Remote Slurm</div>
+        <div class="sheet sheet-body batch-panel" x-ref="batchPanel" x-show="!desktopMode">
           <div class="batch-heading"><b>Submit through a scheduler</b>
             <button type="button" class="secondary" @click="g2Preset()" :disabled="compute.busy">Set up Ganymede 2</button>
           </div>
@@ -2390,6 +2601,7 @@
         <span class="muted" x-show="runStatus"
               x-text="runStatus ? (runStatus.running ? (runStatus.holder ? 'running (pid ' + runStatus.holder.pid + ')' : 'running (unreadable lock)') : 'idle') : ''"></span>
       </summary>
+      <button type="button" class="secondary" x-show="desktopMode && savedPath" @click="slurmShortcut('saved')">Open saved workflow in Slurm →</button>
       <div class="run-compute">
         <label>Run on
           <select x-model="compute.selected">
