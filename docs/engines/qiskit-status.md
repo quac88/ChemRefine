@@ -97,9 +97,7 @@ remaining failures.
 | Consumed-component compatibility checks | Known incompatible excitation-preserving mapper combinations fail before worker submission and surface as structured GUI errors. Unused components do not restrict an exact calculation. |
 | Aer error preservation | Original provider failure details survive result decoding and remain available in pipeline/GUI failure records. This improves diagnosis; it does not repair cuTensorNet itself. |
 | Shadow uncertainty typing | Standard-error tensors use the real `RDMStandardErrors` type while complex measured RDMs retain their own type. |
-| Timing and provenance validation | Performance tooling rejects duplicated/incomplete measurements and unmatched source, provider/build, hardware and allocation provenance before calculating comparisons. It bounds its compilation pools and cleans up its isolated workers. |
 | Direct numerical dependency | SciPy is declared in the optional Qiskit core rather than relying on transitive installation. |
-| CUDA workflow runner paths | The manual workflow initializes temporary runner paths during execution. It requires the configured dedicated runner and reviewed `main`; successful local GPU checks do not establish a hosted workflow run. |
 
 ## Unverified and unsupported scope
 
