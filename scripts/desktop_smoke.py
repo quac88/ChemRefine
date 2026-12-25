@@ -15,7 +15,10 @@ def main() -> None:
     with tempfile.TemporaryDirectory() as temp:
         for name in ("HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME"):
             os.environ[name] = temp
-        os.environ.update(PYWEBVIEW_GUI="gtk", LIBGL_ALWAYS_SOFTWARE="1")
+        # Mesa may otherwise create new shader cache files during WebKit shutdown.
+        os.environ.update(
+            PYWEBVIEW_GUI="gtk", LIBGL_ALWAYS_SOFTWARE="1", MESA_SHADER_CACHE_DISABLE="true"
+        )
         # Ubuntu 24.04's system GTK bindings match the Python 3.12 desktop job.
         if "--bundled" not in sys.argv:
             sys.path.append("/usr/lib/python3/dist-packages")

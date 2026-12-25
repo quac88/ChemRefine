@@ -62,7 +62,7 @@ files = [
 
 [[workflow]]
 id = "pyscf-water"
-version = "1.0.0"
+version = "1.0.1"
 title = "Single-point energy"
 system = "Water"
 category = "Refinement"

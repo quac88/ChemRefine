@@ -18,8 +18,8 @@ chemrefine resume water-study/input.yaml --compute here --dry-run
 
 The copy includes the YAML, starting structures and templates. Choose a directory that
 doesn't exist yet under a writable parent. These commands leave existing work alone and
-submit no calculations. Before running, review [the templates](../internals/security.md),
-set a writable scratch path (or remove `scratch_dir` to use the output tree), install the
+submit no calculations. The water example keeps temporary files inside the output folder.
+Before running, review [the templates](../internals/security.md), install the
 [required engines](../engines/installing.md) and select a [compute profile](../running/compute.md).
 
 ## Bundled workflows
@@ -43,7 +43,7 @@ from chemrefine import workflows
 for item in workflows.search("water pyscf"):
     print(item["id"], item["version"], item["engines"])
 
-study = workflows.load("pyscf-water", version="1.0.0")
+study = workflows.load("pyscf-water", version="1.0.1")
 path = workflows.copy_workflow(study["id"], Path("water-python"), version=study["version"])
 print(path)  # path to the copied input.yaml
 ```

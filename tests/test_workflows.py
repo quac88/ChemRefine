@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 
 from chemrefine import agent_tools, io, workflows
+from chemrefine.config import load_config
 from chemrefine.errors import ConfigError
 from chemrefine.gui.app import create_app
 
@@ -197,3 +198,10 @@ def test_shared_wheel_asset_is_recovered_with_original_path_and_bytes(wheel, tmp
         index.write_text(invalid)
         with pytest.raises(ConfigError, match="asset index"):
             workflows.copy_workflow("toy", tmp_path / "refuse")
+
+
+def test_water_example_needs_no_system_scratch_directory(tmp_path):
+    path = workflows.copy_workflow("pyscf-water", tmp_path / "Study H₂O", version="1.0.1")
+    config = load_config(path)
+    assert config.scratch_dir is None
+    assert config.output_dir == path.parent.resolve() / "outputs"
