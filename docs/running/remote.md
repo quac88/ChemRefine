@@ -219,6 +219,77 @@ app=/Applications/ChemRefine.app/Contents/MacOS/ChemRefine
 Review the returned version and partitions. The value in the partition
 input may be a preset. **Reported by Slurm** shows the actual response.
 
+## Desktop Slurm runs
+
+With the desktop build **2.0.0.dev4-r3** or later, open **Compute → Remote
+Slurm**. No Terminal window or external launcher is required. Use the build
+number next to **Remote Slurm** to identify the desktop. A verified dev4
+worker stays in place. An SSH client, a trusted host key, a noninteractive
+login and any required VPN are still site prerequisites. The app uses the
+existing SSH configuration and does not save passwords or private keys.
+
+### Run the water reference
+
+1. Select your saved **Remote Slurm** profile, or use **Set up Ganymede 2**
+   to save the exact case-sensitive alias and resource limits. Choose
+   **Check cluster & partitions**. The partition list comes from Slurm.
+2. If the worker is missing, use **Set up worker** under **Execution
+   targets**. Choose **pyscf** and **Download here, install offline** for the
+   supported Linux CPU environment. Wait for worker verification.
+3. Choose **Water reference**. You can also start from **Workflow library →
+   Single-point energy → Open water test in Slurm**. The app prepares the
+   verified geometry, energy calculation, selection and reporting stages
+   in a private study folder. The reference uses the bundled CPU worker,
+   four CPUs, no GPU, 8 GB and 15 minutes. Review the partition and account.
+4. Select **Check & review job**. This action checks the normalized input
+   files, partition, worker version and software, remote workspace and matching
+   receipts. The water reference also checks the worker wheel and the versions
+   of all the pinned dependencies. On G2 it checks the live queue and the
+   preceding seven days of accounting for possible duplicate submissions.
+   The available storage figure is a filesystem estimate. Check personal
+   quotas separately when relevant. No calculation starts during review.
+5. Inspect the review. A completed match is listed separately and requires
+   acknowledgement for a new run. An active or unresolved match blocks
+   submission. A reviewed allocation expires after 15 minutes and can be
+   used only once. A host reservation also protects against a second desktop
+   racing the first. If you intend to run the calculation, choose **Submit
+   one job to Slurm** and confirm the allocation.
+
+For your own study, select **Workflow folder → Browse…** or open the saved
+workflow in Slurm from the Builder's Run panel. Choose a clean study or a
+batch folder. Only saved files are considered. The reference energy comparison
+applies exclusively to the matching normalized inputs.
+
+### Monitor and retrieve
+
+The desktop follows the submitted run while it remains open. **Pause
+monitoring** stops checks and leaves the allocation alone. After a restart,
+choose **Jobs & results**, select the existing receipt and choose **Check
+and collect**. If an HTTP reply is lost, choose **Reconnect to last action**
+in the same app session. Never start a second submission to recover results.
+A missing scheduler row alone does not establish success.
+
+On Ganymede 2 the app stages work under `~/scratch/.chemrefine-slurm`, using
+the resolved scratch directory. It rejects inaccessible or unsafe storage
+instead of falling back to home. It never changes the login environment.
+Existing receipts from earlier versions keep their original locations and
+can be inspected separately. A purged scratch directory may prevent remote
+recovery, so keep a local copy.
+
+Open a completed job to see its IDs, verified result location and hashes.
+**Energy table & verification** displays up to 50 rows and the water tolerance
+when applicable. For a batch choose a workflow by folder. Accounting is
+matched to the original job number and unique name. If accounting is delayed,
+choose **Refresh verification**.
+
+- **Save report & CSV…** writes a new subfolder under a folder you choose.
+- **Send two files** transfers just the JSON report and `steps.csv` to a
+  separately selected, trusted SSH workstation with Python 3. The confirmation
+  identifies the host and destination under `~/ChemRefine-reports/`. Both
+  digests are checked before publication. Existing exports are preserved.
+  The full verified output tree stays on the desktop. A sharing failure
+  never requires resubmitting a calculation.
+
 ## A slow worker check
 
 **Check cluster & partitions** is read-only. Remote Slurm allows 120 seconds
@@ -271,7 +342,7 @@ covers access, Slurm and shared storage.
    original profile, unique job name, ownership and live scheduler ID.
    `cancelling` is a request, not a confirmed stop. If `sacct` is unavailable
    or the job disappears without a receipt, inspect the scheduler history before
-   considering any new submission. The usual worker directory is
+   considering any new submission. For a CLI job using default storage, the worker directory is
    `~/.local/state/chemrefine/remote/cluster-worker/RUN_ID`, including
    `scheduler-JOB_ID.log`. An absolute `XDG_STATE_HOME` replaces `~/.local/state`.
 

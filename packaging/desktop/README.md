@@ -45,14 +45,18 @@ for CPU water calculations on Linux x86-64 with CPython 3.11 or 3.12 and
 glibc 2.28+. The default remote installation limit is 60 minutes after upload.
 Watch the stages and review **Installation log**. Check the worker and the
 reported partitions again before preparing any work.
-Review the allocation and files before submitting. Reconnect using **Show
-recent Slurm jobs**. The [remote guide](../../docs/running/remote.md) covers
-site prerequisites, worker installation and recovery.
+For the bundled CPU test choose **Compute → Remote Slurm → Water
+reference → Check & review job**. Review checks storage, files, software
+and prior jobs. Only **Submit one job to Slurm** and its confirmation can
+start the calculation. Monitor and retrieve results in **Jobs & results**.
+View the energy table or save the report and CSV. See the [desktop Slurm
+guide](../../docs/running/remote.md#desktop-slurm-runs) for prerequisites,
+duplicate protection, recovery and optional transfer to a saved workstation.
 
 ## Desktop refreshes
 
-The **2.0.0.dev4-r2** files update the Slurm readiness check on your
-computer. Keep the existing 2.0.0.dev4 worker. The Mac may still display
+The **2.0.0.dev4-r3** desktop includes the complete Slurm workflow.
+The build is displayed in Compute and Host details. Keep the existing 2.0.0.dev4 worker. The Mac may still display
 2.0.0 in Finder. In the installation manifest, `desktop_build` identifies the
 desktop revision and `version` identifies the compatible package version.
 The worker import check now allows 120 seconds and the enclosing SSH check

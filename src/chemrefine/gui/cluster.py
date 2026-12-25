@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any, TypeVar
 
-from flask import Blueprint, request
+from flask import Blueprint, current_app, request
 from pydantic import Field
 
 from chemrefine import cluster, compute
@@ -66,6 +66,8 @@ def plan() -> dict[str, Any]:
 @routes.post("/launch")
 def launch() -> dict[str, Any]:
     """Request the exact allocation and inputs after approval."""
+    if current_app.config["CHEMREFINE_DESKTOP"]:
+        raise ConfigError("Use the desktop Slurm review before submission.")
     data = _read(_Launch)
     return cluster.launch(data.job(), data.directory, data.approve)
 

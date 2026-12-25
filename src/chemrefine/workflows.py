@@ -196,3 +196,40 @@ def preview_xyz(row: dict[str, Any]) -> str:
     except (IndexError, ValueError) as exc:
         raise ConfigError("Invalid first frame in workflow XYZ file.") from exc
     return "\n".join(lines[: count + 2])
+
+
+def slurm_reference() -> dict[str, Any]:
+    """Look up the versioned water study and its independent energy reference."""
+    return dict(tomllib.loads(_read(_DATA / "workflows.toml"))["slurm_reference"])
+
+
+def water_inputs() -> dict[str, str]:
+    """Render the four-role CPU test using the original example's geometry and template."""
+    ref = slurm_reference()
+    inputs = {
+        k: v.replace("\r\n", "\n") for k, v in files(ref["id"], version=ref["version"]).items()
+    }
+    raw = yaml.safe_load(inputs["input.yaml"])
+    raw.update(
+        max_cores=4,
+        max_gpus=0,
+        dispatch="auto",
+        role_plan={
+            "version": 1,
+            "nodes": [
+                {"id": "geometry", "role": "T01"},
+                {"id": "energy", "role": "T05", "step": 1},
+                {"id": "retain", "role": "T28", "step": 1, "settings": {"count": 1}},
+                {"id": "report", "role": "T31", "step": 1},
+            ],
+            "links": [
+                {"source": "geometry", "target": "energy", "record": "D01"},
+                {"source": "energy", "target": "retain", "record": "D03"},
+            ],
+        },
+    )
+    inputs["input.yaml"] = yaml.safe_dump(raw, sort_keys=False)
+    inputs["templates/cpu.slurm.header"] = (
+        "#!/bin/bash\n#SBATCH --partition=cpu-preempt\n#SBATCH --time=00:15:00\n#SBATCH --mem=8G\n"
+    )
+    return inputs

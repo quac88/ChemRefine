@@ -1259,6 +1259,317 @@ function builder() {
         w.busy = false;
       }
     },
+    waterReference: null,
+    desktopBuild: "",
+    slurm: {
+      water: false,
+      scratch: false,
+      busy: false,
+      operation: "",
+      elapsed: 0,
+      review: null,
+      approvedInput: "",
+      repeat: false,
+      message: "",
+      error: "",
+      task: "",
+      job: null,
+      report: null,
+      page: "setup",
+      destination: "",
+      saved: "",
+      watch: "",
+      timer: null,
+      index: 0,
+      disconnected: false,
+    },
+    slurmProfile() {
+      return this.clusterTargets().find((target) => target.name === this.batch.name);
+    },
+    slurmG2() {
+      return this.schedulerHost(this.slurmProfile()?.host);
+    },
+    slurmStations() {
+      return this.sshTargets().filter((target) => target.kind === "ssh");
+    },
+    slurmStation() {
+      return this.slurmStations().find((t) => t.name === this.slurm.destination);
+    },
+    slurmFolder() {
+      return this.openBrowse({
+        mode: "folder",
+        title: "Choose a workflow or batch folder",
+        onPick: (path) => {
+          this.slurm.water = false;
+          this.batch.directory = path;
+          this.resetCluster();
+        },
+      });
+    },
+    async slurmShortcut(source) {
+      if (this.page !== "compute") await this.showPage("compute");
+      if (this.page !== "compute" || this.slurm.busy) return;
+      const machine =
+        this.slurmProfile() ||
+        this.clusterTargets().find((t) => this.schedulerHost(t.host)) ||
+        this.clusterTargets()[0];
+      if (machine) this.chooseCluster(machine);
+      this.resetCluster();
+      this.slurm.page = "setup";
+      this.slurm.water = source === "water";
+      if (this.slurm.water) {
+        Object.assign(this.batch, {
+          cpus: 4,
+          gpus: 0,
+          memory: 8,
+          minutes: 15,
+          python: "",
+          partition: "cpu-preempt",
+        });
+        this.slurm.scratch = true;
+      }
+      if (source === "saved" && this.savedPath) this.batch.directory = parentDir(this.savedPath);
+      this.$nextTick?.(() => this.$refs?.slurmDesk?.scrollIntoView({ block: "start" }));
+    },
+    slurmSelection() {
+      const { directory, ...job } = this.clusterPayload();
+      return {
+        job,
+        directory: this.slurm.water ? "" : directory,
+        water: this.slurm.water,
+        scratch: this.slurmG2() || this.slurm.scratch,
+      };
+    },
+    slurmPause() {
+      const d = this.slurm;
+      clearTimeout(d.timer);
+      d.timer = null;
+      d.watch = "";
+    },
+    slurmTick(run) {
+      const d = this.slurm;
+      if (d.watch !== run.run_id) return;
+      clearTimeout(d.timer);
+      d.timer = setTimeout(() => {
+        if (d.watch !== run.run_id) return;
+        if (d.busy || this.batch.busy) this.slurmTick(run);
+        else this.slurmTask({ action: "collect", run_id: run.run_id });
+      }, 20000);
+    },
+    slurmActive(job) {
+      return ["queued", "running", "cancelling"].includes(job?.state);
+    },
+    slurmCanReview() {
+      return (
+        !!this.slurmProfile() &&
+        !!this.batch.partition.trim() &&
+        (this.slurm.water || !!this.batch.directory.trim()) &&
+        this.supports("remote") &&
+        !this.setupWorker.busy &&
+        !this.slurm.busy &&
+        !this.batch.busy
+      );
+    },
+    async slurmReview() {
+      if (!this.slurmCanReview()) return;
+      this.resetCluster();
+      this.slurmPause();
+      this.slurm.page = "setup";
+      const selection = this.slurmSelection();
+      this.slurm.approvedInput = JSON.stringify(selection);
+      await this.slurmTask({ action: "review", selection });
+    },
+    slurmCanSubmit() {
+      const d = this.slurm;
+      return (
+        !!d.review &&
+        (!d.review.repeat || d.repeat) &&
+        this.slurmCanReview() &&
+        d.approvedInput === JSON.stringify(this.slurmSelection())
+      );
+    },
+    async slurmSubmit() {
+      const d = this.slurm,
+        p = d.review;
+      if (!this.slurmCanSubmit()) return;
+      if (
+        !window.confirm(
+          "Submit one Slurm job to " +
+            p.profile +
+            " · " +
+            p.partition +
+            "?\n" +
+            p.cpus +
+            " CPUs · " +
+            p.gpus +
+            " GPUs · " +
+            p.memory_gb +
+            " GB · " +
+            p.minutes +
+            " minutes\n" +
+            (p.scratch ? "Stage in ~/scratch. " : "Use the worker state folder. ") +
+            (p.repeat
+              ? "This creates a new run and preserves the completed one."
+              : "The verified files will be sent now."),
+        )
+      )
+        return;
+      const request = { action: "submit", run_id: p.run_id, confirm: true, repeat: d.repeat };
+      d.review = null;
+      d.repeat = false;
+      d.report = null;
+      d.job = null;
+      d.index = 0;
+      d.page = "jobs";
+      await this.slurmTask(request);
+    },
+    slurmShow(job, collect = false) {
+      const d = this.slurm;
+      if (d.busy || this.batch.busy) return;
+      this.slurmPause();
+      this.resetCluster();
+      Object.assign(d, { job, report: null, saved: "", destination: "", index: 0, page: "jobs" });
+      if (job.state === "complete" && job.result_sha256) return this.slurmReport(0);
+      if (collect) {
+        d.watch = job.run_id;
+        return this.slurmTask({ action: "collect", run_id: job.run_id });
+      }
+    },
+    async slurmJobs() {
+      if (this.slurm.busy || this.batch.busy) return;
+      this.slurm.page = "jobs";
+      this.slurm.review = null;
+      await this.clusterAction("runs");
+    },
+    slurmReport(index) {
+      const d = this.slurm;
+      if (!d.job || d.busy) return;
+      d.index = Number(index);
+      d.report = null;
+      d.saved = "";
+      return this.slurmTask({ action: "report", run_id: d.job.run_id, index: d.index });
+    },
+    async slurmCancel(job) {
+      if (!job?.job_id || this.slurm.busy || this.batch.busy) return;
+      this.slurmPause();
+      await this.clusterAction("cancel", job);
+      this.slurm.job = this.batch.runs.find((r) => r.run_id === job.run_id) || job;
+    },
+    async slurmSave() {
+      const d = this.slurm,
+        report = d.report;
+      if (!report || d.busy) return;
+      await this.openBrowse({
+        mode: "folder",
+        title: "Save report and steps.csv in a new subfolder",
+        onPick: (parent) => {
+          if (d.report === report)
+            this.slurmTask({
+              action: "save",
+              run_id: report.run_id,
+              index: report.workflow_index,
+              parent,
+            });
+        },
+      });
+    },
+    slurmSend() {
+      const d = this.slurm,
+        r = d.report,
+        t = this.slurmStation();
+      if (!r || !t || d.busy) return;
+      if (
+        !window.confirm(
+          "Send only the JSON report and steps.csv for job " +
+            r.job_id +
+            " to " +
+            t.name +
+            " (" +
+            t.host +
+            ")?\nThe destination is ~/ChemRefine-reports/" +
+            r.run_id +
+            "-" +
+            (r.workflow_index + 1) +
+            "/. No input files, logs or credentials will be copied.",
+        )
+      )
+        return;
+      return this.slurmTask({
+        action: "send",
+        name: t.name,
+        host: t.host,
+        confirm: true,
+        run_id: r.run_id,
+        index: r.workflow_index,
+      });
+    },
+    async slurmTask(body) {
+      const d = this.slurm;
+      if (d.busy || this.staticMode || !this.desktopMode) return;
+      Object.assign(d, {
+        busy: true,
+        error: "",
+        message: "Contacting the desktop…",
+        elapsed: 0,
+        task: body.action,
+      });
+      let show = null;
+      try {
+        let reply = await this.privateRequest("slurm", body);
+        while (reply?.busy) {
+          d.operation = reply.operation;
+          d.message = reply.message;
+          d.task = reply.action;
+          d.elapsed = reply.elapsed || 0;
+          await new Promise((resolve) => setTimeout(resolve, 1500));
+          reply = await this.privateRequest("slurm", {
+            action: "status",
+            operation: reply.operation,
+          });
+        }
+        d.message = "";
+        d.disconnected = !reply;
+        if (!reply || reply.error) {
+          this.slurmPause();
+          d.error = reply?.error || this.flash || "The request stopped.";
+          if (!reply) d.error += " Reconnect to the last action or open Jobs. Do not submit again.";
+          return;
+        }
+        if (reply.plan) {
+          if (
+            body.action !== "review" ||
+            d.approvedInput !== JSON.stringify(this.slurmSelection())
+          ) {
+            d.error = "The selection changed. Review the current inputs again.";
+            return;
+          }
+          d.review = reply.plan;
+          d.repeat = false;
+          this.batch.partitions = reply.plan.partitions || this.batch.partitions;
+          this.batch.message = "";
+        } else if (reply.job) {
+          const job = reply.job;
+          d.job = job;
+          d.page = "jobs";
+          this.batch.runs = [job, ...this.batch.runs.filter((r) => r.run_id !== job.run_id)];
+          if (reply.action === "submit") d.watch = job.run_id;
+          if (this.slurmActive(job)) this.slurmTick(job);
+          else {
+            this.slurmPause();
+            if (job.state === "complete") show = job;
+          }
+        } else if (reply.report) {
+          d.report = reply.report;
+          d.page = "jobs";
+          d.job = this.batch.runs.find((r) => r.run_id === reply.report.run_id) || d.job;
+        } else if (reply.saved) d.saved = "Saved · " + reply.saved;
+        else if (reply.sent) d.saved = "Transfer verified · " + reply.sent;
+        else d.message = "No active Slurm request in this session. Open Jobs to reconnect.";
+      } finally {
+        d.busy = false;
+      }
+      if (show) await this.slurmReport(0);
+    },
     schedulerHost(host) {
       return /^(g2|ganymede2(?:\.(?:circ\.)?utdallas\.edu)?|g2-l-0[12])\.?$/i.test(host || "");
     },
@@ -1278,7 +1589,7 @@ function builder() {
       await pending;
       this.$nextTick?.(() => this.$refs?.sshHost?.focus());
     },
-    chooseCluster(machine) {
+    chooseCluster(machine, scroll = true) {
       const b = this.batch;
       if (!machine || b.busy) return;
       this.resetCluster(true);
@@ -1292,9 +1603,20 @@ function builder() {
         minutes: 15,
         memory: 8,
       });
-      this.$nextTick?.(() => this.$refs?.batchPanel?.scrollIntoView({ block: "nearest" }));
+      this.slurm.page = "setup";
+      this.slurm.scratch = this.schedulerHost(machine.host);
+      if (scroll)
+        this.$nextTick?.(() =>
+          (this.desktopMode ? this.$refs?.slurmDesk : this.$refs?.batchPanel)?.scrollIntoView({
+            block: "nearest",
+          }),
+        );
     },
     resetCluster(connection = false) {
+      this.slurm.review = null;
+      this.slurm.repeat = false;
+      this.slurm.approvedInput = "";
+      this.slurm.error = "";
       const b = this.batch;
       b.epoch++;
       b.plan = null;
@@ -3004,7 +3326,11 @@ function builder() {
       }
       if (page === "pools") await this.updatePools();
       if (page === "cloud") await this.openCloud();
-      if (page === "compute") await this.refreshCompute();
+      if (page === "compute") {
+        await this.refreshCompute();
+        if (this.desktopMode && !this.batch.name && this.clusterTargets().length === 1)
+          this.chooseCluster(this.clusterTargets()[0], false);
+      }
       if (page === "library" && !this.library.rows.length) {
         this.library.error = "Loading workflows…";
         const catalog = await this.api("GET", "/api/workflows");
@@ -3415,6 +3741,8 @@ function builder() {
         this.capabilities = data.capabilities || null;
         this.desktopMode = !!data.desktop;
         this.workerCatalog = data.worker_catalog || {};
+        this.waterReference = data.water_reference || null;
+        this.desktopBuild = data.desktop_build || "";
         if (this.desktopMode) {
           document.addEventListener("click", desktopLink, true);
           document.addEventListener("auxclick", desktopLink, true);

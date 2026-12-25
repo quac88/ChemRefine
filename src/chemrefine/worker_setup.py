@@ -44,6 +44,29 @@ def _wheel() -> tuple[bytes, str]:
     raise ConfigError("Install or repair the standalone desktop to use its bundled remote worker.")
 
 
+def desktop_build() -> str:
+    """Read a non-secret, bounded desktop release label even when Finder abbreviates it."""
+    try:
+        label = json.loads((Path(sys.prefix).parent / "manifest.json").read_bytes())[
+            "desktop_build"
+        ]
+        if isinstance(label, str) and re.fullmatch("[0-9][0-9a-zA-Z.+-]{0,60}", label):
+            return label
+    except (OSError, KeyError, TypeError, ValueError):
+        pass
+    return __version__
+
+
+def desktop_identity() -> tuple[str, str]:
+    """Return the verified controller revision and portable worker checksum."""
+    _, digest = _wheel()
+    data = json.loads((Path(sys.prefix).parent / "manifest.json").read_bytes())
+    revision = data.get("revision")
+    if not isinstance(revision, str) or not re.fullmatch("[0-9a-f]{40}", revision):
+        raise ConfigError("Invalid application revision. Repair the desktop installation.")
+    return revision, digest
+
+
 def _command(cluster: bool, script: str, *args: str) -> str:
     """Use identical Python selection for the platform probe and installation."""
     module = (

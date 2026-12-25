@@ -299,3 +299,97 @@ def test_worker_progress_is_live_and_lost_replies_do_not_reinstall():
     assert result["lost"][0] and "Check" in result["lost"][1] and not result["lost"][2]
     assert result["status"] == "Remote timeout" and not result["extra"]
     assert len(result["prompts"]) == 1 and "offline" in result["prompts"][0]
+
+
+def test_native_water_setup_approval_and_live_receipt_collection():
+    result = _run("""
+      global.setTimeout=callback=>{global.pending=callback;return 7;};
+      global.clearTimeout=()=>{global.pending=null;};
+      b.waterReference={title:"Water example"};
+      b.chooseCluster(target);
+      await b.slurmShortcut("water");
+      const d=b.slurm, selection=b.slurmSelection();
+      const state={...job,job_id:"123",result_sha256:"",workflows:1};
+      b.privateRequest=async(route,body)=>{
+        calls.push([route,body]);
+        if(body.action==="review")return {action:"review",plan:{
+          ...body.selection.job,run_id:"a",profile:"Ganymede2",repeat:true,partitions:["cpu-preempt"]}};
+        if(body.action==="submit")return {action:"submit",job:state};
+        if(body.action==="collect")return {action:"collect",job:{
+          ...state,state:"complete",result_sha256:"checked"}};
+        if(body.action==="report")return {action:"report",report:{
+          job_id:"123",run_id:state.run_id,workflow_index:0,water:true,agrees:true}};
+        if(body.action==="save")return {action:"save",saved:"exported"};
+        if(body.action==="send")return {action:"send",sent:"handed off"};
+        throw new Error("unexpected operation");
+      };
+      await b.slurmReview();
+      allow=true;
+      await b.slurmSubmit();
+      const before=calls.length;
+      d.repeat=true;
+      b.batch.minutes=20;
+      await b.slurmSubmit();
+      const edited=calls.length;
+      b.batch.minutes=15;
+      allow=false;await b.slurmSubmit();
+      const declined=calls.length;
+      allow=true;
+      await b.slurmSubmit();await b.slurmSubmit();
+      const live=[d.job.job_id,d.watch,!!global.pending];
+      global.pending();
+      await new Promise(resolve=>setImmediate(resolve));
+      const verified=d.report;
+      b.openBrowse=async({onPick})=>onPick("/picked");
+      await b.slurmSave();
+      const saved=d.saved;
+      b.compute.targets.push({name:"studio",kind:"ssh",host:"study"});
+      d.destination="studio";
+      allow=false;await b.slurmSend();
+      allow=true;await b.slurmSend();
+      send({selection,before,edited,declined,calls,live,verified,saved,sent:d.saved,final:d.watch,prompts});
+    """)
+    assert result["selection"]["water"] and result["selection"]["scratch"]
+    assert result["selection"]["job"]["cpus"] == 4 and result["selection"]["job"]["gpus"] == 0
+    assert result["before"] == result["edited"] == result["declined"] == 1
+    assert [c[1]["action"] for c in result["calls"]] == [
+        "review",
+        "submit",
+        "collect",
+        "report",
+        "save",
+        "send",
+    ]
+    assert result["calls"][1][1] == {
+        "action": "submit",
+        "run_id": "a",
+        "repeat": True,
+        "confirm": True,
+    }
+    assert result["live"] == ["123", "r1", True] and not result["final"]
+    assert result["verified"]["agrees"]
+    assert "exported" in result["saved"] and "handed off" in result["sent"]
+    assert "preserves" in result["prompts"][0] and "study" in result["prompts"][-1]
+
+
+def test_desktop_lost_status_stops_polling_and_preserves_one_submit():
+    result = _run("""
+      b.chooseCluster(target);
+      await b.slurmShortcut("water");
+      b.privateRequest=async(route,body)=>{
+        calls.push(body.action);
+        if(body.action==="review")return {action:"review",plan:{run_id:"x",repeat:false}};
+        if(body.action==="submit")return {action:"submit",operation:"ticket",busy:true};
+        return null;
+      };
+      global.setTimeout=callback=>{callback();return 1};
+      allow=true;
+      await b.slurmReview();await b.slurmSubmit();await b.slurmSubmit();
+      const lost=b.slurm.error;
+      b.privateRequest=async()=>({action:"submit",job:{...job,state:"unknown"}});
+      await b.slurmTask({action:"status",operation:""});
+      send({calls,lost,watch:b.slurm.watch,job:b.slurm.job});
+    """)
+    assert result["calls"] == ["review", "submit", "status"]
+    assert "Do not submit again" in result["lost"]
+    assert result["job"]["state"] == "unknown" and not result["watch"]

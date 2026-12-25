@@ -239,6 +239,14 @@ def ssh_aliases() -> dict[str, list[str]]:
     return {"aliases": remote.aliases() if current_app.config["CHEMREFINE_DESKTOP"] else []}
 
 
+@routes.post("/slurm")
+def desktop_slurm() -> dict[str, Any]:
+    """Guard desktop cluster actions with the same private origin as worker setup."""
+    body = _private_body()
+    reply: dict[str, Any] = current_app.extensions["slurm_desk"].request(body)
+    return reply
+
+
 @routes.post("/worker-start")
 def start_worker() -> dict[str, Any]:
     """Launch an explicitly approved setup outside the HTTP request lifetime."""

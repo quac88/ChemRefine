@@ -174,6 +174,11 @@ def _copy(source: BinaryIO, dest: BinaryIO | None, size: int) -> bytes:
     return digest.digest()
 
 
+def file_count(root: Path) -> int:
+    """Count the same regular files used by the verified transfer manifest."""
+    return sum(1 for _ in _files(root, Path()))
+
+
 def pack(root: Path, stream: BinaryIO | None = None) -> str:
     """Emit framed paths and bytes or just compute the exact same manifest offline."""
     digest = hashlib.sha256()
