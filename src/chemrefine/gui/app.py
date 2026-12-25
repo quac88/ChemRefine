@@ -11,9 +11,8 @@ only, for the same local user who launched the process.
 Security posture: this is a local tool. :mod:`chemrefine.gui.serve` binds 127.0.0.1
 only and mints a per-session token; every ``/api/*`` request must carry it in
 ``X-ChemRefine-Token`` (compared with :func:`secrets.compare_digest`). The static
-assets are public — they contain no secrets — and the token travels once in the launch
-URL's fragment-free query string, which the page moves into the tab's ``sessionStorage``
-before its first request.
+assets are public and contain no secrets. An automatic launch exchanges a
+short-lived code once, and the page retains its API token in tab session storage.
 
 Flask is imported at module scope, the way :mod:`chemrefine.mcp_server` imports its SDK
 and for the same reason: the CLI imports *this* module inside ``except ImportError`` to
@@ -30,13 +29,14 @@ import importlib
 import inspect
 import secrets
 import threading
+import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Annotated, Any, TypeVar
 
 import yaml
-from flask import Flask, jsonify, request, send_from_directory
+from flask import Flask, Response, g, jsonify, request, send_from_directory
 from pydantic import (
     BaseModel,
     BeforeValidator,
@@ -49,7 +49,7 @@ from pydantic import (
 from pydantic_core import PydanticCustomError
 from werkzeug.exceptions import HTTPException
 
-from chemrefine import agent_tools, introspect, io, workflows
+from chemrefine import agent_tools, introspect, io, platforms, workflows
 from chemrefine.errors import ChemRefineError, ConfigError
 from chemrefine.gui import STATIC_DIR
 from chemrefine.gui.catalog import routes as catalog_routes
@@ -386,7 +386,30 @@ class _StructureQuery(_StepQuery):
     mode_index: _CountOrUnset = None
 
 
-def create_app(*, token: str, config_path: Path | None = None) -> Flask:
+_EXECUTION_ROUTES = {
+    "/api/run": "run",
+    "/api/compute/check-cloud": "cloud",
+    "/api/compute/plan": "cloud",
+    "/api/compute/launch": "cloud",
+    "/api/compute/recover": "cloud",
+    "/api/compute/down": "cloud",
+    "/api/pools/plan": "pools",
+    "/api/pools/launch": "pools",
+    "/api/pools/recover": "pools",
+    "/api/pools/stop": "pools",
+    "/api/remote/launch": "remote",
+    "/api/remote/recover": "remote",
+}
+
+
+def create_app(
+    *,
+    token: str,
+    config_path: Path | None = None,
+    launch_code: str | None = None,
+    desktop: bool = False,
+    heartbeat: Callable[[], None] | None = None,
+) -> Flask:
     """Build the GUI app.
 
     ``token`` is the per-session secret every ``/api/*`` call must present — required and
@@ -404,8 +427,24 @@ def create_app(*, token: str, config_path: Path | None = None) -> Flask:
     app.register_blueprint(compute_routes)
     app.register_blueprint(fleet_routes)
 
+    deadline = time.monotonic() + 120
+    launch_lock = threading.Lock()
+
     def _authorized() -> bool:
-        """Whether this request carries the session token."""
+        """Accept the API token or redeem a fresh, one-use code only at bootstrap."""
+        nonlocal launch_code
+        grant = request.headers.get("X-ChemRefine-Launch")
+        if grant and request.endpoint == "bootstrap" and request.method == "GET":
+            with launch_lock:
+                if (
+                    launch_code
+                    and time.monotonic() < deadline
+                    and secrets.compare_digest(grant.encode(), launch_code.encode())
+                ):
+                    launch_code = None
+                    g.issue_token = True
+                    return True
+            return False
         presented = request.headers.get("X-ChemRefine-Token", "")
         # Compared as bytes: Werkzeug decodes headers as latin-1, and `compare_digest`
         # raises TypeError on a str holding a non-ASCII character — so a header with any
@@ -421,9 +460,40 @@ def create_app(*, token: str, config_path: Path | None = None) -> Flask:
     @app.before_request
     def gate() -> Any:
         """Reject unauthorized ``/api/*`` requests before any handler runs."""
-        if request.path.startswith("/api/") and not _authorized():
-            return jsonify({"error": "unauthorized"}), 401
+        if request.path.startswith("/api/"):
+            if not _authorized():
+                return jsonify({"error": "unauthorized"}), 401
+            if feature := _EXECUTION_ROUTES.get(request.path):
+                host = platforms.capabilities()
+                if not host[feature]:
+                    raise ConfigError(
+                        str(host["message"]) or "Install the required host tools first."
+                    )
+            if heartbeat is not None:
+                heartbeat()
         return None
+
+    @app.after_request
+    def protect(response: Response) -> Response:
+        """Exclude private replies from caches and keep the embedded page on this origin."""
+        response.headers["Referrer-Policy"] = "no-referrer"
+        response.headers["X-Frame-Options"] = "DENY"
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        if request.endpoint == "index" or request.path.startswith("/api/"):
+            response.cache_control.no_store = True
+        if desktop and request.endpoint == "index":
+            response.headers["Content-Security-Policy"] = (
+                "default-src 'self'; script-src 'self' 'unsafe-eval'; "
+                "style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; "
+                "worker-src 'self' blob:; object-src 'none'; base-uri 'none'; "
+                "frame-src 'none'; frame-ancestors 'none'; form-action 'self'"
+            )
+        return response
+
+    @app.post("/api/desktop/ping")
+    def ping() -> Response:
+        """An authenticated heartbeat keeps the browser fallback available."""
+        return Response(status=204)
 
     @app.errorhandler(Exception)
     def surface(error: Exception) -> Any:
@@ -457,13 +527,17 @@ def create_app(*, token: str, config_path: Path | None = None) -> Flask:
             if config_path is not None and io.file_there(config_path)
             else None
         )
-        return jsonify(
-            {
-                "schema": introspect.schema_document(),
-                "initial": initial,
-                "host": socket.gethostname(),
-            }
-        )
+        payload = {
+            "schema": introspect.schema_document(),
+            "initial": initial,
+            "host": socket.gethostname(),
+            "capabilities": platforms.capabilities(),
+            "desktop": desktop,
+            "heartbeat": heartbeat is not None,
+        }
+        if getattr(g, "issue_token", False):
+            payload["session_token"] = token
+        return jsonify(payload)
 
     @app.get("/api/load")
     def load() -> Any:

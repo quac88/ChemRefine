@@ -6,16 +6,13 @@ Only fresh approvals can create resources. Recovery can observe, collect and rel
 
 from __future__ import annotations
 
-import fcntl
 import hashlib
 import json
-import os
 import re
 import secrets
 import shutil
 import stat
 import subprocess
-import sys
 import tempfile
 import threading
 import time
@@ -24,7 +21,16 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from chemrefine import cloud_plan, cloud_provider, cloud_worker, io
+from chemrefine import (
+    cloud_plan,
+    cloud_provider,
+    cloud_worker,
+    io,
+    paths,
+    platforms,
+    portable_files,
+    runtime,
+)
 from chemrefine.compute import CloudProfile, get_cloud
 from chemrefine.errors import ChemRefineError, ConfigError
 
@@ -50,16 +56,12 @@ _IDLE_MINUTES = 10
 
 def _home() -> Path:
     """Keep deployment state and downloaded results outside all workflow uploads."""
-    base = Path(os.environ.get("XDG_STATE_HOME", ""))
-    if not base.is_absolute():
-        base = Path.home() / ".local/state"
-    return base / "chemrefine/cloud"
+    return paths.state_home() / "cloud"
 
 
 def _private(path: Path) -> None:
     """Only accept user-owned private directories, including during recovery."""
-    info = path.lstat()
-    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o077:
+    if not portable_files.is_private(path, directory=True):
         raise ConfigError("Cloud run directories must be private and owned by this user.")
 
 
@@ -174,7 +176,7 @@ def _spawn(run_id: str, *, cleanup: bool, recovery: bool = False) -> None:
     action = "down" if cleanup else "recover" if recovery else "launch"
     try:
         subprocess.Popen(  # noqa: S603 - fixed module and arguments, never a shell
-            [sys.executable, "-P", "-c", program, run_id, action],
+            [runtime.python(), "-P", "-c", program, run_id, action],
             start_new_session=True,
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
@@ -186,6 +188,7 @@ def _spawn(run_id: str, *, cleanup: bool, recovery: bool = False) -> None:
 
 def launch(name: str, directory: str, workers: int, approve: str) -> dict[str, Any]:
     """Stage the reviewed data once and enqueue a detached, bounded deployment."""
+    platforms.require_posix("Cloud worker management")
     profile = get_cloud(name)
     source = io.expand_user_path(directory)
     summary = cloud_plan.plan(profile, source, workers)
@@ -233,6 +236,7 @@ def launch(name: str, directory: str, workers: int, approve: str) -> dict[str, A
 
 def recover(run_id: str) -> dict[str, Any]:
     """Reconnect to known workers without launching or restarting any job or machine."""
+    platforms.require_posix("Cloud worker management")
     data = status(run_id)
     if all(worker["state"] in _TERMINAL for worker in data["workers"]):
         return data
@@ -244,6 +248,7 @@ def recover(run_id: str) -> dict[str, Any]:
 
 def down(run_id: str) -> dict[str, Any]:
     """Stop admission and explicitly discard uncollected remote files, even after a crash."""
+    platforms.require_posix("Cloud worker management")
     data = status(run_id)
     if all(worker["state"] in _TERMINAL for worker in data["workers"]):
         return data
@@ -549,10 +554,11 @@ class _Worker:
 
 def supervise(run_id: str, *, cleanup: bool, recovery: bool = False) -> None:
     """Only one controller may act on a run. A second invocation never relaunches jobs."""
+    platforms.require_posix("Cloud worker management")
     path = _run_path(run_id)
     with io.user_write(path), (path / "controller.lock").open("a") as handle:
         try:
-            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            portable_files.lock(handle.fileno(), blocking=False)
         except BlockingIOError:
             return
         data = status(run_id)

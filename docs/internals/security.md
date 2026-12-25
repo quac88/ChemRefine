@@ -46,47 +46,44 @@ user on that node, so binding locally is not by itself access control.
 
 ### The workflow-builder GUI
 
-`chemrefine gui` starts the **second** server this package can run, and it is the
-more consequential one: `/api/save` writes a file at a path the request names,
-`/api/load` and `/api/structure` read from the tree, and `/api/run` launches a
-detached pipeline. It is
-defended the same way, for the same reason — loopback on a shared node is not
-access control.
+The GUI can read local files, save workflows and start jobs. Anyone with a
+valid session token has the access of the user running the GUI. Keep launch
+links private and forward ports only to a trusted client.
 
-- It binds **loopback only** (`127.0.0.1`), by default on a **stable per-user port**
-  hashed from the username (kernel-assigned when that one is taken; `--port 0` asks
-  for a kernel port outright); the socket is bound first and the effective port read
-  back off it. The predictable port is not a weakening: loopback ports are enumerable
-  by any local user regardless, so the token below is the access control and the
-  port number never was — what stability buys is an SSH forwarding setup written
-  once. Reach it on a cluster with SSH port forwarding, not by binding wider — there
-  is no flag to bind wider.
-- Every `/api/*` request must carry a **per-session token**
-  (`secrets.token_urlsafe(16)`), rejected in a `before_request` gate before any
-  handler runs, and compared with `secrets.compare_digest` on the **encoded
-  bytes**, for the same latin-1 reason as above.
-- The token is handed over once in the URL `chemrefine gui` prints, so it reaches
-  the page without a login form, and it lasts only as long as the server process. The
-  page moves it out of that URL before its first request — into `sessionStorage`,
-  which is per tab and per browser session, and the address bar is rewritten without
-  it — so a history entry, a bookmark or a copied URL carries no token, and a reload
-  keeps the session. That leaves it exposed in two places. One is per-user and
-  unremarkable: that terminal's scrollback (and, if you pasted the URL, whatever the
-  browser keeps of typed addresses). The other is not — **when the launch opens a
-  browser for you, the tokened URL is passed as a command-line
-  argument** (`webbrowser` runs `xdg-open <url>`), and on Linux `/proc/<pid>/cmdline`
-  is world-readable unless the node mounts `procfs` with `hidepid`. On a shared node
-  that hands the token — the *only* access control here, per the paragraph above — to
-  any other user who looks while the browser is starting.
-
-  **Use `--no-browser` on a shared or multi-user machine.** It prints the URL and
-  opens nothing, so the token never reaches an `argv`. On a login node this is
-  usually what happens anyway: with no graphical browser the launch declines to open
-  one and prints the SSH forwarding recipe instead.
-- `/` and the static assets are deliberately **ungated** — they are the same files
-  the docs site publishes as the Playground and carry nothing about the tree. A
-  cross-origin page cannot use that to reach the API: the token rides a custom
-  header, which forces a CORS preflight the app does not answer.
+- The server binds only to **127.0.0.1**. The desktop launcher asks the
+  operating system for an available port. The browser CLI normally attempts
+  a stable per-user port for SSH forwarding, then falls back to an available
+  port if it is occupied. Use `chemrefine gui --port 0` to request an available
+  port immediately.
+- Every API request passes an authorization check before the handler runs.
+  Ordinary API calls send a per-session secret from `secrets.token_urlsafe(32)`
+  in `X-ChemRefine-Token`. Comparisons use `secrets.compare_digest` on encoded
+  bytes. The page and static assets contain no session credentials.
+- **Automatic launch** puts a separate random code in the URL fragment.
+  The page removes the fragment and sends the code in `X-ChemRefine-Launch`
+  on its initial `GET /api/bootstrap`. Only one request can redeem it, within
+  120 seconds of startup. The server returns the actual session token in that
+  response. The browser keeps it in tab session storage when available.
+  API replies are marked `no-store`.
+- **Manual launch** with `--no-browser` prints a private link containing the
+  session token in its fragment. The CLI also prints a link over SSH or if
+  no browser opens. Fragments stay out of HTTP request URLs. The link can
+  remain in terminal scrollback, a clipboard or browser history. Avoid
+  directing the terminal output into shared logs. The token expires when
+  the server stops.
+- **Use `--no-browser` on a shared machine.** An automatic browser launcher
+  can expose its single-use code in a process argument before the page
+  redeems it. Use the [SSH forwarding instructions](../workflow/builder.md#from-a-cluster)
+  and open the manual link on your own machine.
+- The native desktop window starts in private mode and exposes no Python
+  methods to the page. It disables local file URLs and closes if it detects
+  a foreign document. External HTTPS links open in the system browser.
+  Keep all workflow files, templates and local software trusted. These
+  precautions do not isolate a calculation from the operating system.
+- **Host details** describes the machine serving the GUI. The server also
+  checks host capabilities before accepting execution actions. Installed
+  tools alone do not establish account access, remote availability or
+  permission to run a job.
 - The chat panel's **API key is held in the page and nowhere else**. It is typed into
   the panel, sent with each agent request, and never written to `localStorage`, to a
   URL, or to a log — unlike the provider and model beside it, which are remembered.

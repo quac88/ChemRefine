@@ -9,7 +9,7 @@ import sqlite3
 import time
 from typing import TYPE_CHECKING, Any
 
-from chemrefine import execution, slurm
+from chemrefine import execution, runtime, slurm
 from chemrefine.errors import CacheError, ConfigError, RunLockError
 
 if TYPE_CHECKING:
@@ -154,7 +154,8 @@ def _local_active(row: sqlite3.Row) -> bool | None:
     """Only a missing process group on the original host and namespace proves inactivity."""
     pid = row["pid"]
     if (
-        row["host"] != socket.gethostname()
+        runtime.windows()
+        or row["host"] != socket.gethostname()
         or row["pidns"] != slurm.pid_namespace()
         or type(pid) is not int
         or pid <= 0

@@ -4570,3 +4570,97 @@ def test_project_page_discards_late_publication_and_disallows_writes_as_viewer()
     })()
     """)
     assert json.loads(out) == [["/api/team/review"], "builder", "", None, False]
+
+
+def test_desktop_bootstrap_scrubs_launch_fragment_and_keeps_only_session_token():
+    output = _run_component_in_node("""
+    (async()=>{
+      window.location.search="";
+      window.location.hash="#launch=temporary";
+      const requests=[], listeners={}, calls=[];
+      global.fetch=async(url,options)=>{
+        requests.push([url,options.headers,history.replaced.slice()]);
+        return {status:200,ok:true,json:async()=>({
+          desktop:true,heartbeat:true,host:"workstation",session_token:"session",
+          capabilities:{system:"Windows",run:false,wsl:true,remote:true},
+          schema:{}
+        })};
+      };
+      global.document={addEventListener:(name,fn)=>{listeners[name]=fn}};
+      global.setInterval=(fn,ms)=>{calls.push(ms);fn()};
+      const b=builder();
+      b.refreshForm=b.refreshCompute=b.syncYaml=b.showPage=()=>{};
+      b.api=async(method,url)=>calls.push([method,url]);
+      await b.init();
+      const outcomes=[];
+      for(const link of [null,{protocol:"javascript:"},{protocol:"file:"},
+        {protocol:"https:", target:"_self"},{protocol:"https:", target:"_blank"},
+        {protocol:"blob:",download:"input.yaml"}]){
+        let blocked=false;
+        listeners.click({target:{closest:()=>link},preventDefault(){blocked=true}});
+        outcomes.push(blocked);
+      }
+      window.location.hash="#token=manual";
+      const manual=builder().token;
+      console.log(JSON.stringify([b.token,b.desktopMode,b.supports("remote"),b.supports("run"),
+        requests,calls,outcomes,manual,localStorage._d,history.replaced]));
+    })()
+    """)
+    values = json.loads(output)
+    assert values[:4] == ["session", True, True, False]
+    assert values[4] == [["/api/bootstrap", {"X-ChemRefine-Launch": "temporary"}, ["/"]]]
+    assert values[5] == [30000, ["POST", "/api/desktop/ping"]]
+    assert values[6] == [False, True, True, True, False, False]
+    assert values[7:] == ["manual", {}, ["/", "/"]]
+
+
+def test_host_capabilities_refuse_unavailable_actions_before_confirmation():
+    output = _run_component_in_node("""
+    (async()=>{
+      const b=builder(), calls=[];
+      b.capabilities={run:false,slurm:false,remote:false,cloud:false,pools:false};
+      b.api=async(...args)=>calls.push(args);window.confirm=()=>{calls.push("confirm");return true};
+      b.savedPath="/study/input.yaml";
+      b.compute.machine={slurm:true};
+      b.page="compute";
+      await b.sshRequest("recover","existing"); await b.sshRequest("launch");
+      await b.launch("run"); await b.launch("rebuild-cache");
+      await b.reviewCloud(); await b.launchCloud(); await b.recoverCloud({});
+      await b.stopCloud({}); await b.cloudFromBuilder(); await b.testCloud();
+      await b.reviewPool(); await b.poolAction("recover",{run_id:"existing",state:"running"});
+      await b.poolAction("launch");
+      const selections=[b.canSelect({kind:"local"}),b.canSelect({kind:"slurm"})];
+      b.capabilities.run=true;
+      selections.push(b.canSelect({kind:"local"}),b.canSelect({kind:"slurm"}));
+      console.log(JSON.stringify([calls,selections]));
+    })()
+    """)
+    assert json.loads(output) == [[], [False, False, True, False]]
+
+
+def test_private_webview_does_not_require_persistent_or_session_storage():
+    """WebKit may omit both objects or deny access to them in a private window."""
+    out = _run_component_in_node("""
+    (async()=>{
+      const results = [];
+      for (const mode of ["missing","denied","quota"]) {
+        for (const name of ["localStorage","sessionStorage"]) {
+          delete global[name];
+          if(mode==="denied") Object.defineProperty(global,name,{configurable:true,
+            get(){throw Error("blocked")}});
+          if(mode==="quota") global[name]={getItem:()=>null,setItem:()=>{throw Error("full")}};
+        }
+        window.location={pathname:"/",search:"",hash:"#launch=one-use"};
+        global.document={addEventListener(){}};
+        global.fetch=async()=>({status:200,ok:true,json:async()=>({
+          desktop:true,session_token:"rescued",schema:{}
+        })});
+        const b=builder();
+        b.refreshForm=b.refreshCompute=b.syncYaml=b.showPage=()=>{};
+        await b.init();
+        results.push([b.ready,b.token,b.chat.provider]);
+      }
+      console.log(JSON.stringify(results));
+    })()
+    """)
+    assert json.loads(out) == [[True, "rescued", "ollama"]] * 3

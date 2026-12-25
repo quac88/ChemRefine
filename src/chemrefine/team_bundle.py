@@ -18,7 +18,7 @@ from graphlib import TopologicalSorter
 from pathlib import Path
 from typing import Any
 
-from chemrefine import io, team
+from chemrefine import io, portable_files, team
 from chemrefine.catalog_models import canonical
 from chemrefine.compute import decode_object
 from chemrefine.errors import ConfigError
@@ -148,8 +148,8 @@ def export_bundle(client: Client, project: str, revision: str, destination: Path
         sizes: dict[str, int] = {}
         with io.user_write(destination), tempfile.TemporaryDirectory(dir=destination.parent) as tmp:
             docs, chunks = Path(tmp) / "records", Path(tmp) / "chunks"
-            docs.mkdir(mode=0o700)
-            chunks.mkdir(mode=0o700)
+            portable_files.mkdir_private(docs)
+            portable_files.mkdir_private(chunks)
             for ref, doc in records.items():
                 io.atomic_write(docs / ref, canonical(doc.model_dump(mode="json")), mode=0o600)
                 if isinstance(doc, team.Artifact):
@@ -159,7 +159,7 @@ def export_bundle(client: Client, project: str, revision: str, destination: Path
                             io.atomic_write(chunks / key, data, mode=0o600)
                             sizes[key] = len(data)
                     verify(doc.payload, lambda key: _read(chunks / key, CHUNK_BYTES))
-            destination.mkdir(mode=0o700)
+            portable_files.mkdir_private(destination)
             docs.rename(destination / "records")
             chunks.rename(destination / "chunks")
             io.atomic_write(

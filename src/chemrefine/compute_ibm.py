@@ -9,9 +9,7 @@ from __future__ import annotations
 import getpass
 import json
 import logging
-import os
 import re
-import stat
 import subprocess
 import sys
 import tempfile
@@ -23,7 +21,8 @@ from importlib.metadata import version
 from pathlib import Path
 from typing import Any
 
-from chemrefine import io
+from chemrefine import io, portable_files
+from chemrefine import runtime as host_runtime
 from chemrefine.compute import validate_ibm_selectors
 from chemrefine.errors import ConfigError
 
@@ -76,7 +75,7 @@ def check_ibm(account: str, instance: str) -> dict[str, Any]:
     )
     try:
         result = subprocess.run(  # noqa: S603 - fixed program, no shell or user-supplied argv
-            [sys.executable, "-P", "-c", program],
+            [host_runtime.python(), "-P", "-c", program],
             input=json.dumps({"account": account, "instance": instance}).encode(),
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
@@ -165,13 +164,9 @@ def _save(runtime: Any, account: str, instance: str, key: str) -> None:
     """Stage the SDK write privately so a failure cannot truncate an existing account file."""
     path = _account_path()
     with io.user_write(path):
-        path.parent.mkdir(mode=0o700, exist_ok=True)
-        directory = path.parent.lstat()
-        if (
-            not stat.S_ISDIR(directory.st_mode)
-            or directory.st_mode & 0o022
-            or directory.st_uid != os.geteuid()
-        ):
+        if io.absent(path.parent):
+            portable_files.mkdir_private(path.parent, exist_ok=True)
+        if not portable_files.is_private(path.parent, directory=True, relaxed=True):
             raise ValueError
         with tempfile.TemporaryDirectory(dir=path.parent) as private:
             staged = Path(private) / path.name
@@ -179,7 +174,7 @@ def _save(runtime: Any, account: str, instance: str, key: str) -> None:
                 info = path.lstat()
             except FileNotFoundError:
                 info = None
-            if info and (not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid()):
+            if info and not portable_files.is_private(path, relaxed=True):
                 raise ValueError
             contents = path.read_bytes() if info else b"{}"
             if account in json.loads(contents):

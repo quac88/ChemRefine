@@ -15,7 +15,7 @@ from typing import Annotated, Any, Literal, Self
 import yaml
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from chemrefine import ids, io, workflows
+from chemrefine import ids, input_tree, io, portable_files, workflows
 from chemrefine.catalog_models import Digest, Producer, ResultManifest, digest
 from chemrefine.config import STEP_OPTION_PATHS, Config
 from chemrefine.engines.api import (
@@ -277,7 +277,7 @@ def _relative(name: str) -> str:
     parts = name.split("/")
     _check(
         len(parts) <= 8
-        and all(_PART.fullmatch(part) for part in parts)
+        and all(_PART.fullmatch(part) and input_tree.portable(part) for part in parts)
         and not _PRIVATE_NAME.search(name)
     )
     return name
@@ -334,11 +334,11 @@ def _config(text: str) -> Config:
         loader.dispose()
     _check(isinstance(raw, dict) and "~" not in text)
     cfg = Config.model_validate(raw)
-    _relative(str(cfg.template_dir))
-    _relative(str(cfg.output_dir))
+    _relative(cfg.template_dir.as_posix())
+    _relative(cfg.output_dir.as_posix())
     _check(cfg.template_dir != cfg.output_dir)
     if cfg.scratch_dir not in (None, Path("/scratch")):
-        _relative(str(cfg.scratch_dir))
+        _relative(cfg.scratch_dir.as_posix())
     for name, value in cfg.executables.items():
         # Public examples use program-named absolute placeholders. Do not follow them.
         path = Path(value)
@@ -347,7 +347,7 @@ def _config(text: str) -> Config:
             and (
                 bool(_PART.fullmatch(value))
                 or (
-                    path.is_absolute()
+                    (path.is_absolute() or value.startswith("/"))
                     and path.name == name
                     and ".." not in path.parts
                     and (path.parts[1] == name or path.parent == Path("/path/to"))
@@ -360,7 +360,7 @@ def _config(text: str) -> Config:
             if key in step.options:
                 path = Path(step.options[key])
                 _check(path.is_relative_to(cfg.output_dir))
-                _relative(str(path))
+                _relative(path.as_posix())
     return cfg
 
 
@@ -368,7 +368,7 @@ def _required(config: Config, read: Callable[[str], str]) -> set[str]:
     """Find the seed, per-step templates, scheduler headers and quoted auxiliary geometries."""
     seed = config.input or config.default_input()
     _check(seed.suffix in (".xyz", ".extxyz", ".csv"))
-    names = {"input.yaml", _relative(str(seed))}
+    names = {"input.yaml", _relative(seed.as_posix())}
     for step in config.steps:
         engine = get_step_engine(step)
         if isinstance(engine, InputFileOptions):
@@ -377,7 +377,7 @@ def _required(config: Config, read: Callable[[str], str]) -> set[str]:
         if isinstance(engine, JobExecutable):
             header = effective_header(config, step, engine)
             _check(header.endswith((".header", ".sbatch", ".slurm", ".sh")))
-            names.add(_relative(str(config.template_dir / header)))
+            names.add(_relative((config.template_dir / header).as_posix()))
         if isinstance(engine, TemplateDriven):
             path = ids.step_template_path(
                 config.template_dir,
@@ -385,7 +385,7 @@ def _required(config: Config, read: Callable[[str], str]) -> set[str]:
                 template=step.template,
                 suffix=engine.template_suffix,
             )
-            name = _relative(str(path))
+            name = _relative(path.as_posix())
             _check(path.suffix == "." + engine.template_suffix)
             names.add(name)
             if isinstance(engine, AuxFileConsuming):
@@ -393,7 +393,7 @@ def _required(config: Config, read: Callable[[str], str]) -> set[str]:
                     candidate = Path(os.path.normpath(path.parent / quoted))
                     _check(not quoted.startswith(("/", "~")) and ".." not in candidate.parts)
                     if candidate.suffix in (".xyz", ".pc", ".chg"):
-                        names.add(_relative(str(candidate)))
+                        names.add(_relative(candidate.as_posix()))
     return names
 
 
@@ -481,17 +481,15 @@ def bundled_workflow(
         raise ConfigError("Invalid library workflow or team metadata.") from None
 
 
-def _read(root: int, name: str, remaining: int) -> WorkflowFile:
+def _read(root: input_tree.Directory, name: str, remaining: int) -> WorkflowFile:
     """Open each component under one stable handle without following links or blocking on pipes."""
     parts = Path(_relative(name)).parts
     with io.user_write(Path(name)), ExitStack() as stack:
         parent = root
         for part in parts[:-1]:
-            parent = os.open(part, os.O_DIRECTORY | os.O_RDONLY | os.O_NOFOLLOW, dir_fd=parent)
-            stack.callback(os.close, parent)
-        fd = os.open(parts[-1], os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent)
-        with os.fdopen(fd, "rb") as stream:
-            info = os.fstat(fd)
+            parent = stack.enter_context(input_tree.directory(Path(part), parent))
+        with input_tree.file(parent, parts[-1]) as stream:
+            info = os.fstat(stream.fileno())
             limit = min(remaining, _MAX_YAML if name == "input.yaml" else _MAX_FILE)
             _check(stat.S_ISREG(info.st_mode) and info.st_nlink == 1 and info.st_size <= limit)
             data = stream.read(limit + 1)
@@ -506,7 +504,7 @@ def read_workflow(directory: Path, *, key: str, version: str, title: str) -> Wor
         _check(directory.resolve(strict=True) == directory)
         files: dict[str, WorkflowFile] = {}
         remaining = _MAX_TOTAL
-        with io.readonly_fd(directory, directory=True) as root:
+        with input_tree.directory(directory) as root:
 
             def read(name: str) -> str:
                 nonlocal remaining
@@ -535,7 +533,7 @@ def checkout(workflow: Workflow, destination: Path) -> None:
         root = io.expand_user_path(str(destination))
         _check(root.parent.resolve(strict=True) == root.parent)
         with io.user_write(root):
-            root.mkdir(mode=0o700)
+            portable_files.mkdir_private(root)
             try:
                 for item in checked.files:
                     io.atomic_write(root / item.path, item.text.encode(), mode=0o600)

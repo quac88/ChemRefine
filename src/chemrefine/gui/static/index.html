@@ -42,6 +42,9 @@
     <button type="button" @click="showPage('results')" :aria-pressed="page === 'results'">Results</button>
     <button type="button" @click="showPage('projects')" :aria-pressed="page === 'projects'">Projects</button>
   </div>
+  <button type="button" class="host-toggle" style="display:none" x-show="ready && !staticMode && capabilities"
+          :aria-expanded="hostDetails" aria-controls="host-details" @click="hostDetails = !hostDetails"
+          x-text="(capabilities?.system || '') + ' · Host details'"></button>
   <span class="muted current-file" x-show="!staticMode && page === 'builder'"
         x-text="savedPath ? savedPath : 'unsaved workflow'"></span>
   <span class="muted" x-show="staticMode" style="display:none">
@@ -63,6 +66,24 @@
       Scaffold templates</button>
   </nav>
 </header>
+<div id="host-details" class="host-details" style="display:none" x-show="ready && !staticMode && capabilities && (hostDetails || capabilities.message)">
+  <div class="host-info" x-show="hostDetails">
+    <b x-text="serverHost + ' · ' + (capabilities?.system || '') + (desktopMode ? ' desktop' : '')"></b>
+    <template x-for="feature in ['run','slurm','remote','cloud','pools']" :key="feature">
+      <span :class="supports(feature) ? 'ok' : 'muted'"
+            x-text="({run:'Local driver',slurm:'Slurm',remote:'SSH',cloud:'Cloud',pools:'Pools'})[feature] + (supports(feature) ? ' ✓' : ' unavailable')"></span>
+    </template>
+    <span class="muted">Host support only. Access and installed software can vary.</span>
+  </div>
+  <div class="host-warning" role="status" x-show="capabilities?.message">
+    <b x-text="serverHost + ' · ' + (capabilities?.system || '')"></b>
+    <span x-text="capabilities?.message"></span>
+    <span x-show="capabilities?.native_windows">
+      <span x-text="capabilities?.wsl ? 'WSL detected.' : 'Set up WSL first.'"></span>
+      Open the Linux GUI with <code>chemrefine wsl gui --no-browser</code> or use a Linux host over SSH.
+    </span>
+  </div>
+</div>
 
 <!-- Fatal boot failures render OUTSIDE the ready gate: a page that cannot start must
      still be able to say why. -->
@@ -228,6 +249,7 @@
         <div class="group-title">SSH runs</div>
         <div class="sheet sheet-body ssh-panel">
           <p class="help" x-show="!sshTargets().length">Add an SSH workstation or cloud VM to transfer a workflow. Install ChemRefine on both hosts and verify the host key first.</p>
+          <p class="help" x-show="!supports('remote')">Install an SSH client on the GUI host to transfer and retrieve jobs.</p>
           <form x-show="sshTargets().length" @submit.prevent="sshRequest('plan')">
             <label>Remote destination
               <select x-model="ssh.name" @change="clearSSH()" required>
@@ -252,7 +274,7 @@
                 <template x-for="file in ssh.plan.files" :key="file"><code x-text="file"></code></template>
               </details>
               <p class="help">This sends files and executes trusted templates on the selected host. You manage this machine and its costs.</p>
-              <button type="button" class="primary-wide" :disabled="ssh.busy" @click="sshRequest('launch')">Transfer and run</button>
+              <button type="button" class="primary-wide" :disabled="!supports('remote') || ssh.busy" @click="sshRequest('launch')">Transfer and run</button>
             </div>
           </template>
           <span class="feedback" x-text="ssh.message" role="status"></span>
@@ -261,7 +283,7 @@
             <div class="ssh-run">
               <div class="cloud-actions">
                 <b x-text="run.profile + ' · ' + run.state.replaceAll('_', ' ')"></b>
-                <button type="button" class="secondary" :disabled="ssh.busy"
+                <button type="button" class="secondary" :disabled="!supports('remote') || ssh.busy"
                         x-show="!run.result_sha256" @click="sshRequest('recover',run.run_id)">Check and collect</button>
               </div>
               <p class="help" x-text="'Run ' + run.run_id"></p>
@@ -383,7 +405,7 @@
               <button type="button" class="text-action" :disabled="pools.busy" @click="updatePools('remove')">Remove pool</button>
             </div>
             <p class="help">Use a clean workflow folder or a folder of similar, independent studies. Only saved inputs are reviewed.</p>
-            <button type="submit" class="primary-wide" :disabled="pools.busy || !pools.name || !pools.directory.trim()">Review pool plan</button>
+            <button type="submit" class="primary-wide" :disabled="!supports('pools') || pools.busy || !pools.name || !pools.directory.trim()">Review pool plan</button>
           </form>
           <span class="feedback" role="status" x-text="pools.message"></span>
         </div>
@@ -421,7 +443,7 @@
               <input type="checkbox" x-model="pools.confirmed">
               I trust these workflows and approve the listed destinations, transfers and possible charges.
             </label>
-            <button type="button" class="primary-wide" :disabled="!pools.confirmed || pools.busy" @click="poolAction('launch')">Launch batch</button>
+            <button type="button" class="primary-wide" :disabled="!supports('pools') || !pools.confirmed || pools.busy" @click="poolAction('launch')">Launch batch</button>
           </div>
         </template>
         <div class="group-title cloud-heading">Recent pool runs</div>
@@ -432,8 +454,8 @@
               <div class="cloud-actions">
                 <b x-text="batch.name + ' · ' + batch.state.replaceAll('_',' ')"></b>
                 <div class="cloud-actions" x-show="poolActive(batch)">
-                  <button type="button" class="secondary" :disabled="pools.busy" @click="poolAction('recover',batch)">Recover</button>
-                  <button type="button" class="secondary" :disabled="pools.busy || !!batch.stopping" @click="poolAction('stop',batch)">Stop new work</button>
+                  <button type="button" class="secondary" :disabled="!supports('pools') || pools.busy" @click="poolAction('recover',batch)">Recover</button>
+                  <button type="button" class="secondary" :disabled="!supports('pools') || pools.busy || !!batch.stopping" @click="poolAction('stop',batch)">Stop new work</button>
                 </div>
               </div>
               <p x-text="batch.run_id + ' · ' + poolCount(batch.workflows, 'workflow')"></p>
@@ -536,7 +558,7 @@
                   <span x-text="selectedCloud().image_id || 'Default Python environment'"></span>
                 </div>
                 <div class="cloud-actions">
-                  <button class="secondary" type="button" :disabled="cloud.busy" @click="testCloud()">Test access</button>
+                  <button class="secondary" type="button" :disabled="!supports('cloud') || cloud.busy" @click="testCloud()">Test access</button>
                   <button type="button" class="text-action" :disabled="cloud.busy" @click="forgetCloud()">Remove profile</button>
                 </div>
               </div>
@@ -544,13 +566,13 @@
             <label>Workflow folder on <span x-text="serverHost"></span>
               <input required x-model="cloud.directory" @input="clearReview()" placeholder="~/studies/batch" autocomplete="off">
             </label>
-            <button type="button" class="text-action" x-show="savedPath" @click="cloudFromBuilder()">Use saved workflow folder</button>
+            <button :disabled="!supports('cloud')" type="button" class="text-action" x-show="savedPath" @click="cloudFromBuilder()">Use saved workflow folder</button>
             <p class="help">Use a clean folder with input.yaml, a seed and templates, or a folder of such studies. Each study runs once.</p>
             <label>Workers
               <input type="number" min="1" :max="selectedCloud()?.max_workers || 256" step="1"
                      required x-model="cloud.workers" @input="clearReview()">
             </label>
-            <button type="submit" class="primary-wide" :disabled="!cloud.name || !cloud.directory || cloud.busy">Review plan</button>
+            <button type="submit" class="primary-wide" :disabled="!supports('cloud') || !cloud.name || !cloud.directory || cloud.busy">Review plan</button>
           </form>
           <span role="status" class="feedback" x-text="cloud.message"></span>
         </div>
@@ -581,7 +603,7 @@
               <input type="checkbox" x-model="cloud.confirmed">
               I trust these workflows, have isolated my cloud credentials and approve this upload and billable run.
             </label>
-            <button class="primary-wide" type="button" :disabled="cloud.plan.image_required || !cloud.confirmed || cloud.busy" @click="launchCloud()">Launch workers</button>
+            <button class="primary-wide" type="button" :disabled="!supports('cloud') || cloud.plan.image_required || !cloud.confirmed || cloud.busy" @click="launchCloud()">Launch workers</button>
           </div>
         </template>
         <div class="group-title cloud-heading">Recent runs</div>
@@ -593,8 +615,8 @@
               <div class="cloud-actions">
                 <b x-text="cloudLabel(batch.profile)"></b>
                 <div class="cloud-actions" x-show="canStopCloud(batch)">
-                  <button type="button" class="secondary" x-show="canRecoverCloud(batch)" :disabled="cloud.busy" @click="recoverCloud(batch)">Recover</button>
-                  <button type="button" class="secondary" :disabled="cloud.busy" @click="stopCloud(batch)">Stop and release</button>
+                  <button type="button" class="secondary" x-show="canRecoverCloud(batch)" :disabled="!supports('cloud') || cloud.busy" @click="recoverCloud(batch)">Recover</button>
+                  <button type="button" class="secondary" :disabled="!supports('cloud') || cloud.busy" @click="stopCloud(batch)">Stop and release</button>
                 </div>
               </div>
               <p x-text="batch.run_id + ' · ' + cloudProgress(batch)"></p>
@@ -1809,7 +1831,7 @@
           </select>
         </label>
         <button type="button" class="mini" @click="showPage('compute')">Manage compute</button>
-        <button type="button" class="mini" @click="cloudFromBuilder()">Plan on cloud</button>
+        <button :disabled="!supports('cloud')" type="button" class="mini" @click="cloudFromBuilder()">Plan on cloud</button>
       </div>
       <!-- The whole recovery vocabulary, rendered from the schema document's `actions`
            rather than written here: a tree whose cache predates a format, or whose NMS
@@ -1819,7 +1841,7 @@
       <div class="row">
         <template x-for="action in (schema ? schema.actions : [])" :key="action.name">
           <button type="button" @click="launch(action.name)"
-                  :disabled="!action.takes_target && !!runTarget"
+                  :disabled="!supports('run') || !action.takes_target && !!runTarget"
                   :title="actionTitle(action)" x-text="action.label"></button>
         </template>
         <!-- Optional, and refused by the whole-pipeline actions rather than ignored by

@@ -30,6 +30,8 @@ classifiers = [
     "Development Status :: 5 - Production/Stable",
     "Intended Audience :: Science/Research",
     "Operating System :: POSIX :: Linux",
+    "Operating System :: MacOS :: MacOS X",
+    "Operating System :: Microsoft :: Windows",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
@@ -49,6 +51,8 @@ classifiers = [
 # 1.26 and 2.x, so the matrix is internally consistent.
 dependencies = [
     "numpy>=1.26.2",
+    # Native access control and file locking. Never install this on a Unix worker.
+    "pywin32>=308; sys_platform == 'win32'",
     "pyyaml>=6.0.2",
     # pandas is a hard requirement — every run writes steps.csv — but it is imported
     # lazily inside the two functions that use it (io.save_step_csv, io.smiles_to_xyz)
@@ -100,6 +104,7 @@ mcp = ["mcp>=2.1,<3"]
 # The YAML-builder GUI (`chemrefine gui`) — pure re-use of the [server] pins
 # (flask/waitress); the frontend is vendored static JS, no dependency of its own.
 gui = ["chemrefine[server]"]
+desktop = ["chemrefine[gui]", "pywebview>=5.4,<7"]
 # The embedded chat agent (`chemrefine agent`) — PydanticAI's slim install with
 # the openai extra, which covers every OpenAI-compatible endpoint (OpenAI itself,
 # Ollama, vLLM, OpenRouter, Groq). Other native providers are their own
@@ -309,6 +314,9 @@ Contributing = "https://github.com/sterling-group/ChemRefine/blob/main/CONTRIBUT
 
 [project.scripts]
 chemrefine = "chemrefine.cli:main"
+
+[project.gui-scripts]
+chemrefine-desktop = "chemrefine.desktop:main"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/chemrefine"]
@@ -526,6 +534,7 @@ module = [
     "torch",
     "flask.*",
     "waitress.*",
+    "webview.*",
     "pandas.*",
     "qiskit.*",
     "qiskit_aer.*",

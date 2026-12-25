@@ -7,14 +7,12 @@ another launch. Each assignment has an independent result tree.
 
 from __future__ import annotations
 
-import fcntl
 import hashlib
 import json
 import re
 import secrets
 import shutil
 import subprocess
-import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
@@ -27,9 +25,12 @@ from chemrefine import (
     cloud_run,
     compute,
     io,
+    platforms,
     pool_store,
+    portable_files,
     remote,
     remote_wire,
+    runtime,
     slurm,
 )
 from chemrefine.config import load_config
@@ -221,7 +222,7 @@ def _spawn(run_id: str, recovery: bool) -> None:
     )
     try:
         subprocess.Popen(  # noqa: S603 - fixed Python entry point, opaque local identifier
-            [sys.executable, "-P", "-c", program, run_id, "recover" if recovery else "launch"],
+            [runtime.python(), "-P", "-c", program, run_id, "recover" if recovery else "launch"],
             start_new_session=True,
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
@@ -283,6 +284,7 @@ def _stage(path: Path, plan: dict[str, Any], candidates: dict[str, _Candidate]) 
 
 def launch(name: str, directory: str, workers: int | None, approve: str) -> dict[str, Any]:
     """Consume one reviewed plan and commit the child identities before starting anything."""
+    platforms.require_posix("Pool execution")
     plan, candidates = _plan(name, io.expand_user_path(directory), workers)
     run_id = approve[:20]
     if not re.fullmatch("[a-f0-9]{64}", approve) or not secrets.compare_digest(
@@ -420,7 +422,7 @@ def _run_direct(folder: Path, profile: str) -> str:
     with io.user_write(folder), (folder / "driver.log").open("xb") as out:
         subprocess.run(  # noqa: S603 - closed CLI options and reviewed worker alias
             [
-                sys.executable,
+                runtime.python(),
                 "-P",
                 "-m",
                 "chemrefine",
@@ -515,10 +517,11 @@ def _execute(path: Path, index: int, assignment: dict[str, Any], recovering: boo
 
 def supervise(run_id: str, recovering: bool) -> None:
     """One detached controller per batch. A second controller cannot duplicate work."""
+    platforms.require_posix("Pool execution")
     path = pool_store.run_path(run_id)
     with io.user_write(path), (path / "controller.lock").open("a") as lock:
         try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            portable_files.lock(lock.fileno(), blocking=False)
         except BlockingIOError:
             return
         plan = _record(path)
@@ -534,6 +537,7 @@ def supervise(run_id: str, recovering: bool) -> None:
 
 def recover(run_id: str) -> dict[str, Any]:
     """Reattach to workers and reconcile local journals without starting new jobs."""
+    platforms.require_posix("Pool execution")
     data = status(run_id)
     if data["state"] not in _END:
         _spawn(run_id, True)
@@ -542,6 +546,7 @@ def recover(run_id: str) -> dict[str, Any]:
 
 def stop(run_id: str) -> dict[str, Any]:
     """Stop admitting new assignments. Already submitted work drains normally."""
+    platforms.require_posix("Pool execution")
     path = pool_store.run_path(run_id)
     if status(run_id)["state"] not in _END:
         io.write_user_file(path / "stop", "drain")

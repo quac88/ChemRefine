@@ -68,6 +68,7 @@ from chemrefine.pool_commands import app as pool_app
 from chemrefine.remote_commands import app as remote_app
 from chemrefine.sharing_commands import app as share_app
 from chemrefine.tofu_commands import app as tofu_app
+from chemrefine.wsl import wsl
 
 if TYPE_CHECKING:
     from chemrefine.config import Config
@@ -802,6 +803,9 @@ app.add_typer(
     typer.Typer(cls=_LazyCommands, no_args_is_help=True),
     name="team",
     help="Manage scientific projects, immutable workflows and published datasets.",
+)
+app.command("wsl", context_settings={"allow_extra_args": True, "allow_interspersed_args": False})(
+    wsl
 )
 app.command("history")(history_commands.history)
 app.command("reconcile")(history_commands.reconcile)

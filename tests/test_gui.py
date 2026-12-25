@@ -2435,12 +2435,19 @@ def test_launch_binds_loopback_with_a_fresh_token(
     assert created["ran"] is True
     assert len(created["sockets"]) == 1  # waitress serves the pre-bound socket
     [url] = opened
-    assert url.startswith(f"http://127.0.0.1:{personal}/?token=")
+    assert url.startswith(f"http://127.0.0.1:{personal}/#launch=")
+    assert url not in caplog.text and "token=" not in url
     assert "ssh -L" not in caplog.text  # a browser opened; nobody needs the recipe
-    # The app it serves is gated by the token it printed — the security boundary itself.
+    # Only the first bootstrap can exchange the short-lived code for an API token.
     served = created["app"].test_client()
     assert served.get("/api/bootstrap").status_code == 401
-    token = {"X-ChemRefine-Token": url.split("?token=", 1)[1]}
+    grant = {"X-ChemRefine-Launch": url.split("#launch=", 1)[1]}
+    first = served.get("/api/bootstrap", headers=grant)
+    assert first.status_code == 200 and first.cache_control.no_store
+    assert served.get("/api/bootstrap", headers=grant).status_code == 401
+    secret = first.get_json()["session_token"]
+    assert secret not in url and secret not in caplog.text
+    token = {"X-ChemRefine-Token": secret}
     bootstrap = served.get("/api/bootstrap", headers=token)
     assert bootstrap.status_code == 200
     assert bootstrap.get_json()["initial"]["path"] == str(config)  # and it opens the config
@@ -2470,7 +2477,9 @@ def test_a_quick_restart_keeps_the_personal_port(monkeypatch: pytest.MonkeyPatch
     assert binds == [("127.0.0.1", personal)]  # one bind, on the personal port, no fallback
 
 
-def test_a_taken_personal_port_falls_back_to_a_kernel_one(monkeypatch: pytest.MonkeyPatch, caplog):
+def test_a_taken_personal_port_falls_back_to_a_kernel_one(
+    monkeypatch: pytest.MonkeyPatch, caplog, capsys
+):
     """A live listener on the personal port degrades to a free one; the URL names the real port.
 
     ``SO_REUSEADDR`` never binds over a live listener, so this branch is still real with
@@ -2489,7 +2498,8 @@ def test_a_taken_personal_port_falls_back_to_a_kernel_one(monkeypatch: pytest.Mo
     with caplog.at_level(logging.INFO, logger="chemrefine.gui.serve"):
         serve_mod.launch(None, open_browser=False)
     assert binds == [("127.0.0.1", personal), ("127.0.0.1", 0)]
-    assert "http://127.0.0.1:51423/?token=" in caplog.text
+    assert "http://127.0.0.1:51423/#token=" in capsys.readouterr().err
+    assert "token=" not in caplog.text
 
 
 def test_an_explicit_taken_port_is_not_second_guessed(monkeypatch: pytest.MonkeyPatch):

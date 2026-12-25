@@ -7,13 +7,12 @@ import hashlib
 import http.client
 import os
 import re
-import stat
 from contextlib import closing
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 
-from chemrefine import io
+from chemrefine import io, portable_files
 from chemrefine.catalog_models import canonical
 from chemrefine.compute import decode_object
 from chemrefine.errors import ConfigError
@@ -30,13 +29,7 @@ def private_file(path: Path) -> bytes:
     try:
         with io.readonly_fd(path) as fd:
             info = os.fstat(fd)
-            if (
-                not stat.S_ISREG(info.st_mode)
-                or info.st_uid != os.geteuid()
-                or info.st_mode & 0o077
-                or info.st_nlink != 1
-                or info.st_size > 1048576
-            ):
+            if not portable_files.is_private(fd) or info.st_size > 1048576:
                 raise OSError
             return os.read(fd, info.st_size)
     except OSError:

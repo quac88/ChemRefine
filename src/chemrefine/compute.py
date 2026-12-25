@@ -6,18 +6,16 @@ Only the explicit connection check needs to consult that account.
 
 from __future__ import annotations
 
-import fcntl
 import json
 import os
 import re
 import socket
-import stat
 from pathlib import Path
 from typing import Annotated, Any, Literal, NamedTuple, Self
 
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError, model_validator
 
-from chemrefine import io, slurm
+from chemrefine import io, paths, portable_files, slurm
 from chemrefine.errors import ConfigError, WriteRefusedError
 from chemrefine.resources import ComputeResource, HostAlias, ResourceName
 
@@ -190,10 +188,7 @@ def decode_object(data: bytes) -> dict[str, Any]:
 
 def config_directory() -> Path:
     """Honor only an absolute XDG location, never a directory relative to the project."""
-    base = Path(os.environ.get("XDG_CONFIG_HOME", ""))
-    if not base.is_absolute():
-        base = Path.home() / ".config"
-    return base / "chemrefine"
+    return paths.config_home()
 
 
 def _path() -> Path:
@@ -203,11 +198,10 @@ def _path() -> Path:
 
 def check_config_directory(path: Path, *, create: bool = False) -> None:
     """Reject symlinks and directories another user could write to."""
-    if create:
+    if create and io.absent(path):
         with io.user_write(path):
-            path.mkdir(mode=0o700, parents=True, exist_ok=True)
-    info = path.lstat()
-    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o022:
+            portable_files.mkdir_private(path, parents=True, exist_ok=True)
+    if not portable_files.is_private(path, directory=True, relaxed=True):
         raise ConfigError("Use a user-owned ChemRefine config directory writable only by you.")
 
 
@@ -215,8 +209,7 @@ def _read(path: Path) -> dict[str, _Profile]:
     """Read a complete snapshot. Only a missing file permits starting from scratch."""
     try:
         check_config_directory(path.parent)
-        info = path.lstat()
-        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o077:
+        if not portable_files.is_private(path):
             raise ConfigError("Use a user-owned regular compute.json file with mode 0600.")
         data = path.read_bytes()
     except FileNotFoundError:
@@ -370,9 +363,9 @@ def _update(name: str, entry: list[_Profile] | None) -> dict[str, Any]:
     try:
         with io.user_write(path):
             check_config_directory(path.parent, create=True)
-            flags = os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW
-            with os.fdopen(os.open(path.with_suffix(".lock"), flags, 0o600), "r+b") as lock:
-                fcntl.flock(lock, fcntl.LOCK_EX)
+            fd = portable_files.open_private(path.with_suffix(".lock"))
+            with os.fdopen(fd, "r+b") as lock:
+                portable_files.lock(lock.fileno())
                 profiles = _read(path)
                 if entry is None:
                     if profiles.pop(name, None) is None:

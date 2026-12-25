@@ -1,0 +1,59 @@
+"""Open and close the installed Linux desktop in a disposable display and home."""
+
+from __future__ import annotations
+
+import os
+import sys
+import tempfile
+import time
+from typing import Any
+from unittest.mock import patch
+
+
+def main() -> None:
+    """Exercise private-mode WebKit with the real launcher, listener and installed assets."""
+    with tempfile.TemporaryDirectory() as temp:
+        for name in ("HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME"):
+            os.environ[name] = temp
+        os.environ.update(PYWEBVIEW_GUI="gtk", LIBGL_ALWAYS_SOFTWARE="1")
+        # Ubuntu 24.04's system GTK bindings match the Python 3.12 desktop job.
+        sys.path.append("/usr/lib/python3/dist-packages")
+        import webview
+
+        from chemrefine import desktop
+
+        create = webview.create_window
+        ready: list[bool] = []
+
+        def watch(*args: Any, **kwargs: Any) -> Any:
+            """Wait for authenticated application state before dismissing the window."""
+            window = create(*args, **kwargs)
+
+            def loaded() -> None:
+                """A blank window or an unconsumed launch code must fail the job."""
+                try:
+                    for _ in range(100):
+                        if window.evaluate_js(
+                            "document.body.innerText.includes('Workflow library') && "
+                            "document.body.innerText.includes('Projects') && "
+                            "location.search === '' && location.hash === ''"
+                        ):
+                            ready.append(True)
+                            break
+                        time.sleep(0.1)
+                finally:
+                    window.destroy()
+
+            window.events.loaded += loaded
+            return window
+
+        with (
+            patch.object(webview, "create_window", watch),
+            patch.object(desktop, "_browser", side_effect=RuntimeError("Native launch failed")),
+        ):
+            if desktop.main() or not ready:
+                raise RuntimeError("The installed WebKit window did not reach the library.")
+
+
+if __name__ == "__main__":
+    main()

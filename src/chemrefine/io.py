@@ -38,6 +38,7 @@ import errno
 import logging
 import os
 import re
+import secrets
 import shutil
 import stat
 import sys
@@ -50,7 +51,7 @@ import numpy as np
 from ase import Atoms
 from numpy.typing import NDArray
 
-from chemrefine import _integrity
+from chemrefine import _integrity, _windows_files, portable_files
 from chemrefine.errors import CacheError, ConfigError, OutputTreeError, WriteRefusedError
 from chemrefine.quantities import HARTREE_TO_KCALMOL, boltzmann_weights
 
@@ -158,7 +159,9 @@ def atomic_write(path: Path, data: bytes, *, mode: int | None = None) -> None:
     file never appears under ``path`` with other ones: ``None`` gives what a plain
     ``open()`` would — ``0o666`` under the umask, readable by the colleague a tree is
     shared with — ``0o600`` keeps a secret owner-only, ``0o755`` makes a script executable.
-    The mode is set through the open file, inside the ``with``: it is the one step here
+    On Windows every staging file starts with a protected owner-only DACL and the
+    replacement uses a write-through move. On POSIX the mode is set through the
+    open file, inside the ``with``: it is the one step here
     that shared filesystems and FUSE/CIFS mounts refuse, and there a failure still closes
     the descriptor and removes the temp file rather than stranding either.
 
@@ -170,13 +173,18 @@ def atomic_write(path: Path, data: bytes, *, mode: int | None = None) -> None:
     """
     path.parent.mkdir(parents=True, exist_ok=True)
     try:
-        fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".tmp_", suffix=".part")
-        staged = Path(tmp)
+        if portable_files.WINDOWS:
+            staged = path.parent / f".tmp_{secrets.token_hex(16)}.part"
+            fd = portable_files.open_private(staged, exclusive=True)
+        else:
+            fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".tmp_", suffix=".part")
+            staged = Path(tmp)
         owned: os.stat_result | None = None
         try:
             with os.fdopen(fd, "wb") as fh:
                 owned = os.fstat(fh.fileno())
-                os.fchmod(fh.fileno(), 0o666 & ~_umask() if mode is None else mode)
+                if not portable_files.WINDOWS:
+                    os.fchmod(fh.fileno(), 0o666 & ~_umask() if mode is None else mode)
                 fh.write(data)
                 fh.flush()
                 os.fsync(fh.fileno())
@@ -189,7 +197,10 @@ def atomic_write(path: Path, data: bytes, *, mode: int | None = None) -> None:
             )
             if not receipt.allowed():
                 raise OSError(errno.EIO, "staged file changed before replacement", path)
-            staged.replace(path)
+            if portable_files.WINDOWS:
+                _windows_files.replace(staged, path)
+            else:
+                staged.replace(path)
             owned = None
         finally:
             with cleanup(), contextlib.suppress(FileNotFoundError):
@@ -203,11 +214,27 @@ def atomic_write(path: Path, data: bytes, *, mode: int | None = None) -> None:
         raise OSError(e.errno, e.strerror, os.fspath(path)) from e
 
 
+def open_owner_file(path: Path, *, exclusive: bool) -> int:
+    """POSIX creation primitive used by portable_files before checking the descriptor."""
+    flags = os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK
+    return os.open(path, flags | os.O_EXCL if exclusive else flags, 0o600)
+
+
+def create_owner_directory(path: Path) -> None:
+    """POSIX directory creation used by portable_files for each private component."""
+    path.mkdir(mode=0o700)
+
+
 @contextlib.contextmanager
 def readonly_fd(path: Path, *, directory: bool = False) -> Generator[int, None, None]:
     """Open a local path without following its final component or blocking on a FIFO."""
-    flags = os.O_RDONLY | os.O_NOFOLLOW | (os.O_DIRECTORY if directory else os.O_NONBLOCK)
-    descriptor = os.open(path, flags)
+    if portable_files.WINDOWS:
+        if directory:
+            raise OSError(errno.ENOSYS, "Windows has no POSIX directory descriptors")
+        descriptor = _windows_files.open_file(path)
+    else:
+        flags = os.O_RDONLY | os.O_NOFOLLOW | (os.O_DIRECTORY if directory else os.O_NONBLOCK)
+        descriptor = os.open(path, flags)
     try:
         yield descriptor
     finally:

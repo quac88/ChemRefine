@@ -2,34 +2,28 @@
 
 from __future__ import annotations
 
-import fcntl
 import json
 import os
 import re
-import stat
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
-from chemrefine import compute, io
+from chemrefine import compute, io, paths, portable_files
 from chemrefine.errors import ConfigError
 from chemrefine.pool_policy import ComputePool
 
 
 def check_directory(path: Path) -> None:
     """Reject writable, shared or redirected run directories."""
-    info = path.lstat()
-    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o077:
+    if not portable_files.is_private(path, directory=True):
         raise ConfigError("Use a private user-owned pool directory with mode 0700.")
 
 
 def state_root() -> Path:
     """Keep managed runs outside workflow input directories."""
-    base = Path(os.environ.get("XDG_STATE_HOME", ""))
-    if not base.is_absolute():
-        base = Path.home() / ".local/state"
-    return base / "chemrefine/pools"
+    return paths.state_home() / "pools"
 
 
 def run_path(run_id: str) -> Path:
@@ -48,13 +42,7 @@ def run_path(run_id: str) -> Path:
 def read(path: Path) -> dict[str, Any]:
     """Read a single complete private record."""
     try:
-        info = path.lstat()
-        if (
-            not stat.S_ISREG(info.st_mode)
-            or info.st_nlink != 1
-            or info.st_uid != os.geteuid()
-            or info.st_mode & 0o077
-        ):
+        if not portable_files.is_private(path):
             raise ConfigError("Pool records must be private regular files.")
         return compute.decode_object(path.read_bytes())
     except OSError:
@@ -118,11 +106,11 @@ def _locked() -> Iterator[None]:
     root = _directory()
     with io.user_write(root):
         compute.check_config_directory(root.parent, create=True)
-        root.mkdir(mode=0o700, exist_ok=True)
+        portable_files.mkdir_private(root, exist_ok=True)
         check_directory(root)
-        fd = os.open(root / ".lock", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+        fd = portable_files.open_private(root / ".lock")
         with os.fdopen(fd, "r+b") as lock:
-            fcntl.flock(lock, fcntl.LOCK_EX)
+            portable_files.lock(lock.fileno())
             yield
 
 

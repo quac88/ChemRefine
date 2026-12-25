@@ -98,6 +98,22 @@ click-through workflow builder — [from a cluster](../workflow/builder.md#from-
 its own SSH forwarding recipe), [`chemrefine mcp`](../workflow/agents.md) (the tool server for AI
 agents) and [`chemrefine agent`](../workflow/agents.md) (a terminal chat over the same tools).
 
+## Desktop and Windows execution
+
+Use `chemrefine-desktop` from an installation with the
+[desktop extra](../get-started/install.md#install-the-desktop-preview).
+Use `chemrefine gui --no-browser` for a private URL on a headless host.
+
+On Windows, put WSL options before the ChemRefine action. Pass Linux
+paths and choose a distribution that already has ChemRefine installed.
+
+```powershell
+chemrefine wsl --distribution Ubuntu --directory /home/me/study --python /home/me/venv/bin/python run input.yaml --dry-run
+```
+
+The [Windows guide](../get-started/install.md#run-from-windows) covers
+working directories, the Linux environment and transferring results.
+
 ## Qiskit inspection (`chemrefine qiskit`)
 
 All three commands are read-only. See the [H₂ benchmark and IBM hardware

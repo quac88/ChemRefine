@@ -10,7 +10,7 @@ from typing import Annotated, Any
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
 
-from chemrefine import io
+from chemrefine import io, portable_files
 from chemrefine.config import Config
 from chemrefine.engines.api import OptionsDeclaring, get_engine
 from chemrefine.errors import ConfigError, WriteRefusedError
@@ -138,7 +138,7 @@ def copy_workflow(identifier: str, destination: Path, *, version: str | None = N
     directory = io.expand_user_path(str(destination))
     try:
         with io.user_write(directory):
-            directory.mkdir(mode=0o700)
+            portable_files.mkdir_private(directory)
             try:
                 for name, contents in inputs.items():
                     io.write_user_file(directory / name, contents)

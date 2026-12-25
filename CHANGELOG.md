@@ -31,6 +31,14 @@ for those and the full map.
 
 ### Added
 
+- `chemrefine-desktop` opens the builder in a private window with browser
+  fallback. Automatic launches use a one-time authorization code.
+- Platform-specific user storage, Windows private file and locking support,
+  portable SSH staging and the explicit `chemrefine wsl` bridge. Native
+  Windows refuses direct POSIX job submission before changing outputs.
+- Installed-wheel desktop checks on Windows, macOS and Linux, including a
+  native WebKit smoke check on Linux.
+
 - Local and networked scientific projects with immutable workflow versions,
   linked results, pinned datasets, dependency graphs, reviewed releases
   and revocable grants. The Projects page and `chemrefine team` use the same

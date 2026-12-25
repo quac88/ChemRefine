@@ -15,7 +15,6 @@ import re
 import stat
 import tempfile
 from collections.abc import Iterator
-from contextlib import contextmanager
 from decimal import ROUND_CEILING, Decimal
 from itertools import islice
 from pathlib import Path
@@ -23,7 +22,7 @@ from typing import Any
 
 import yaml
 
-from chemrefine import cloud_worker, io
+from chemrefine import cloud_worker, input_tree, io, portable_files
 from chemrefine.compute import CloudProfile
 from chemrefine.config import STEP_OPTION_PATHS, Config
 from chemrefine.engines.api import AuxFileConsuming, ExecutablesDeclaring, JobExecutable, get_engine
@@ -53,37 +52,28 @@ _SECRET_TEXT = re.compile(
 _TEMPLATES = (".py", ".yaml", ".yml", ".inp", ".in", ".xyz", ".slurm.header")
 
 
-@contextmanager
-def _directory(path: Path, parent: int | None = None) -> Iterator[int]:
-    """Keep a stable directory handle for all child reads and never follow a link."""
-    with io.user_write(path):
-        handle = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent)
-        try:
-            yield handle
-        finally:
-            os.close(handle)
+_directory = input_tree.directory
 
 
-def _names(handle: int) -> list[str]:
+def _names(handle: input_tree.Directory) -> list[str]:
     """Only portable component names can be included in a manifest."""
     with os.scandir(handle) as entries:
         names = [entry.name for entry in islice(entries, _MAX_FILES + 1)]
     if len(names) > _MAX_FILES or any(
-        not _NAME.fullmatch(name) or _SENSITIVE.search(name) for name in names
+        not input_tree.portable(name) or not _NAME.fullmatch(name) or _SENSITIVE.search(name)
+        for name in names
     ):
         raise ConfigError("Use only workflow inputs. Remove hidden, sensitive or unsafe filenames.")
     return sorted(names)
 
 
-def _read(handle: int, name: str, limit: int) -> bytes:
+def _read(handle: input_tree.Directory, name: str, limit: int) -> bytes:
     """Bound reads even for growing files and reject links, devices and pipes."""
-    with io.user_write(Path(name)):
-        descriptor = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=handle)
-        with os.fdopen(descriptor, "rb") as stream:
-            info = os.fstat(descriptor)
-            if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
-                raise ConfigError("Only regular input files without links are accepted.")
-            data = stream.read(max(limit + 1, 0))
+    with input_tree.file(handle, name) as stream:
+        info = os.fstat(stream.fileno())
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+            raise ConfigError("Only regular input files without links are accepted.")
+        data = stream.read(max(limit + 1, 0))
     if len(data) > limit:
         raise ConfigError("Cloud input size limit exceeded. Reduce the batch or file size.")
     if b"\0" in data or _SECRET_TEXT.search(data):
@@ -99,7 +89,9 @@ def _read(handle: int, name: str, limit: int) -> bytes:
 def _relative(value: str) -> bool:
     """Permit a restricted relative file or directory within one workflow."""
     path = Path(value)
-    return bool(path.parts) and all(_NAME.fullmatch(part) for part in path.parts)
+    return bool(path.parts) and all(
+        _NAME.fullmatch(part) and input_tree.portable(part) for part in path.parts
+    )
 
 
 def _external(value: Any) -> bool:
@@ -145,7 +137,11 @@ def _config(raw: bytes, resource: ComputeResource, notes: set[str]) -> tuple[Con
     for key, value in config.executables.items():
         if key not in commands or not _NAME.fullmatch(key):
             raise ConfigError("Only a declared engine program can be selected for cloud runs.")
-        if Path(value).is_absolute() and Path(value).name == key and ".." not in Path(value).parts:
+        if (
+            (Path(value).is_absolute() or value.startswith("/"))
+            and Path(value).name == key
+            and ".." not in Path(value).parts
+        ):
             staged["executables"][key] = key
             notes.add(f"Use {key} from the worker PATH in place of its absolute executable path.")
         elif not _NAME.fullmatch(value):
@@ -157,14 +153,20 @@ def _config(raw: bytes, resource: ComputeResource, notes: set[str]) -> tuple[Con
         max_cores=cores,
         max_gpus=gpus,
     )
+    # Files are staged for a POSIX worker even when reviewed on Windows.
+    for field in ("input", "template_dir", "scratch_dir"):
+        if staged.get(field) is not None:
+            staged[field] = Path(staged[field]).as_posix()
     return config, yaml.safe_dump(staged, sort_keys=False).encode()
 
 
-def _templates(handle: int, prefix: Path = Path("templates")) -> Iterator[tuple[int, Path]]:
+def _templates(
+    handle: input_tree.Directory, prefix: Path = Path("templates")
+) -> Iterator[tuple[input_tree.Directory, Path]]:
     """Walk only a shallow template tree using anchored handles."""
     for name in _names(handle):
         path = prefix / name
-        if stat.S_ISDIR(os.stat(name, dir_fd=handle, follow_symlinks=False).st_mode):
+        if stat.S_ISDIR(input_tree.entry(handle, name).st_mode):
             if len(path.parts) > 8:
                 raise ConfigError("The template tree is too deep.")
             with _directory(Path(name), handle) as child:
@@ -226,7 +228,7 @@ def _validate(root: Path, files: dict[Path, bytes], resource: ComputeResource) -
 def _write(root: Path, files: dict[Path, bytes]) -> None:
     """Write only validated relative names under a fresh private staging directory."""
     with io.user_write(root):
-        root.mkdir(mode=0o700)
+        portable_files.mkdir_private(root)
         for name, content in files.items():
             path = root / name
             path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -313,7 +315,7 @@ def _prepare(
                     needs_gpu = _validate(dest, files, resource) or needs_gpu
                     checked.add(key)
                 for path, data in sorted(files.items()):
-                    names.append(str(Path(folder) / path))
+                    names.append((Path(folder) / path).as_posix())
                     if (dest / path).read_bytes() != data:
                         raise ConfigError("Cloud input changed during staging.")
                     digest.update(len(data).to_bytes(8))
@@ -351,17 +353,14 @@ def _snapshot(
         with io.user_write(directory):
             if destination is not None:
                 destination = destination.absolute()
-                info = destination.lstat()
                 if (
                     destination.resolve(strict=True) != destination
-                    or not stat.S_ISDIR(info.st_mode)
-                    or info.st_uid != os.geteuid()
-                    or info.st_mode & 0o077
+                    or not portable_files.is_private(destination, directory=True)
                     or any(destination.iterdir())
                 ):
                     raise ConfigError("Staging requires an empty private directory (mode 0700).")
             with tempfile.TemporaryDirectory(dir=destination) as scratch:
-                temp = Path(scratch)
+                temp = Path(scratch).resolve(strict=True)
                 result = _prepare(profile, directory, workers, temp)
                 if destination is not None:
                     if approval != result["digest"]:

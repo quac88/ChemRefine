@@ -1,0 +1,79 @@
+name: Desktop portability
+
+on:
+  push:
+    branches: [main, codex/integrated-python]
+  pull_request:
+    branches: [main, codex/integrated-python]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  installed-desktop:
+    name: Installed desktop on ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    env:
+      PYTHONUTF8: "1"
+      OMP_NUM_THREADS: "1"
+      OPENBLAS_NUM_THREADS: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install the wheel and its platform-specific desktop dependencies
+        shell: python
+        run: |
+          from pathlib import Path
+          import subprocess
+          import sys
+          pip = [sys.executable, "-I", "-m", "pip"]
+          subprocess.run([*pip, "wheel", "--no-deps", "--wheel-dir", "dist", "."], check=True)
+          (wheel,) = Path("dist").glob("chemrefine-*.whl")
+          subprocess.run([*pip, "install", f"{wheel}[desktop]", "pytest>=8"], check=True)
+          subprocess.run([*pip, "check"], check=True)
+      - name: Check launcher discovery and engine inventory
+        shell: python
+        run: |
+          from importlib.metadata import distribution
+          from pathlib import Path
+          import shutil
+          import subprocess
+          import sys
+          import chemrefine
+          assert Path(chemrefine.__file__).is_relative_to(sys.prefix)
+          (launcher,) = [ep for ep in distribution("chemrefine").entry_points
+                         if ep.group == "gui_scripts" and ep.name == "chemrefine-desktop"]
+          assert callable(launcher.load()) and shutil.which(launcher.name)
+          subprocess.run([sys.executable, "-I", "-m", "chemrefine", "engines", "--json"], check=True)
+      - name: Exercise the GUI server, data stores, transfers, protected files and locking
+        run: >-
+          python -I -m pytest -q
+          tests/test_desktop_platforms.py
+          tests/test_wsl.py
+          tests/test_runtime.py::test_native_windows_refuses_posix_work_before_any_effect
+          tests/test_runtime.py::test_imported_workspace_anchors_relative_paths_after_loading
+          tests/test_runtime.py::test_windows_environment_layout_and_version_metadata
+          tests/test_portable_files.py::test_private_creation_and_atomic_replacement
+          tests/test_portable_files.py::test_shared_and_nonblocking_lock_lifetime
+          tests/test_portable_files.py::test_directory_lock_serializes_contending_writers
+          tests/test_portable_files.py::test_native_windows_directories_are_pinned
+          tests/test_desktop.py::test_ephemeral_server_owns_its_socket_and_never_logs_secrets
+          tests/test_desktop.py::test_bootstrap_code_is_single_use_and_confined_to_one_route
+          tests/test_desktop.py::test_windows_routes_refuse_before_dispatch_and_leave_editing_available
+      - name: Exercise a real WebKit window on Linux
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb xauth python3-gi python3-gi-cairo gir1.2-webkit2-4.1
+          timeout 90 xvfb-run -a python -I scripts/desktop_smoke.py

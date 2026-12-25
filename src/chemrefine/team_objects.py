@@ -7,7 +7,6 @@ These backends accept neither member-selected storage roots nor arbitrary keys.
 from __future__ import annotations
 
 import ast
-import fcntl
 import hashlib
 import os
 import re
@@ -24,7 +23,7 @@ import numpy as np
 from numpy.typing import NDArray
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
-from chemrefine import io
+from chemrefine import io, portable_files
 from chemrefine.errors import CacheError, ConfigError
 
 CHUNK_BYTES = 4 * 1024**2
@@ -90,13 +89,9 @@ class LocalObjects:
         for folder in (self.root, path.parent.parent, path.parent):
             if create:
                 with io.user_write(folder):
-                    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
-            info = folder.lstat()
-            if (
-                not stat.S_ISDIR(info.st_mode)
-                or info.st_uid != os.geteuid()
-                or info.st_mode & 0o077
-            ):
+                    if io.absent(folder):
+                        portable_files.mkdir_private(folder, parents=True, exist_ok=True)
+            if not portable_files.is_private(folder, directory=True):
                 raise ConfigError("Use private, owner-controlled object directories.")
         return path
 
@@ -105,13 +100,12 @@ class LocalObjects:
         digest = _digest(data)
         with io.user_write(self.root):
             path = self._path(project, digest, create=True)
-            with io.readonly_fd(path.parent, directory=True) as descriptor:
-                fcntl.flock(descriptor, fcntl.LOCK_EX)
+            with portable_files.directory_lock(path.parent, exclusive=True):
                 try:
                     path.lstat()
                 except FileNotFoundError:
                     io.atomic_write(path, data, mode=0o600)
-                    os.fsync(descriptor)
+                    portable_files.sync_directory(path.parent)
                 self.get(project, digest)
         return digest
 
@@ -121,13 +115,7 @@ class LocalObjects:
             path = self._path(project, digest, create=False)
             with io.readonly_fd(path) as descriptor:
                 info = os.fstat(descriptor)
-                if (
-                    not stat.S_ISREG(info.st_mode)
-                    or info.st_uid != os.geteuid()
-                    or info.st_mode & 0o077
-                    or info.st_nlink != 1
-                    or info.st_size > CHUNK_BYTES
-                ):
+                if not portable_files.is_private(descriptor) or info.st_size > CHUNK_BYTES:
                     raise CacheError("Expected a private, regular object file.")
                 with os.fdopen(descriptor, "rb", closefd=False) as stream:
                     return _verified(stream.read(info.st_size + 1), digest)
@@ -400,7 +388,7 @@ def download(payload: Payload, fetch: _Fetch, destination: Path) -> None:
     with io.user_write(destination), tempfile.TemporaryDirectory(dir=destination.parent) as tmp:
         staged = Path(tmp) / "download"
         with staged.open("xb") as stream:
-            os.fchmod(stream.fileno(), 0o600)
+            portable_files.set_private(stream.fileno())
             for block in _stream(payload, fetch):
                 stream.write(block)
             stream.flush()

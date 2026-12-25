@@ -7,7 +7,6 @@ committed manifests and their referenced objects, never an executable workflow.
 
 from __future__ import annotations
 
-import fcntl
 import hashlib
 import os
 import re
@@ -19,7 +18,7 @@ from contextlib import closing, contextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from chemrefine import catalog_index, io
+from chemrefine import catalog_index, io, paths, portable_files
 from chemrefine.catalog_models import ResultManifest, canonical
 from chemrefine.compute import decode_object
 from chemrefine.errors import CacheError, ConfigError
@@ -49,21 +48,12 @@ def capture(config: Config, producer: str, label: str) -> ResultManifest:
 
 def default_root() -> Path:
     """Keep the durable archive outside temporary state and calculation directories."""
-    home = Path(os.environ.get("XDG_DATA_HOME", ""))
-    if not home.is_absolute():
-        home = Path.home() / ".local/share"
-    return home / "chemrefine/results"
+    return paths.data_home() / "results"
 
 
 def _owned(path: Path, *, directory: bool = False) -> None:
     """Require private local storage. Only the service owner may open catalog files."""
-    info = path.lstat()
-    valid = (
-        stat.S_ISDIR(info.st_mode)
-        if directory
-        else stat.S_ISREG(info.st_mode) and info.st_nlink == 1
-    )
-    if not valid or info.st_mode & 0o077 or info.st_uid != os.geteuid():
+    if not portable_files.is_private(path, directory=directory):
         raise ConfigError("Catalog directories and files must be private, owned and unlinked.")
 
 
@@ -91,8 +81,7 @@ def _bounded(data: bytes) -> bytes:
 
 def _sync(path: Path) -> None:
     """Make directory entries durable before advancing the publication boundary."""
-    with io.readonly_fd(path, directory=True) as fd:
-        os.fsync(fd)
+    portable_files.sync_directory(path)
 
 
 def _rows(body: _Row) -> Iterator[_Row]:
@@ -177,10 +166,9 @@ class Catalog:
                 raise ConfigError("Choose a catalog directory without symlinks.")
             if new:
                 with io.user_write(self.root):
-                    self.root.mkdir(parents=True, mode=0o700, exist_ok=True)
+                    portable_files.mkdir_private(self.root, parents=True, exist_ok=True)
             _owned(self.root, directory=True)
-            with io.readonly_fd(self.root, directory=True) as fd:
-                fcntl.flock(fd, fcntl.LOCK_EX if write else fcntl.LOCK_SH)
+            with portable_files.directory_lock(self.root, exclusive=write):
                 if not new:
                     if _read(self.root / "FORMAT") != _FORMAT:
                         raise ConfigError("Unsupported catalog format.")
@@ -214,10 +202,13 @@ class Catalog:
     def initialize(self) -> None:
         """Create one empty project. Never adopt or overwrite an existing directory's data."""
         with self._lock(write=True, new=True), io.user_write(self.root):
-            if io.entries(self.root):
+            if any(
+                not (portable_files.WINDOWS and p.name == portable_files.DIRECTORY_LOCK_NAME)
+                for p, _ in io.entries(self.root)
+            ):
                 raise ConfigError("Choose an empty directory for a new catalog.")
-            self._records.mkdir(mode=0o700)
-            self._objects.mkdir(mode=0o700)
+            portable_files.mkdir_private(self._records)
+            portable_files.mkdir_private(self._objects)
             self._rebuild()
             io.atomic_write(self.root / "FORMAT", _FORMAT, mode=0o600)
             _sync(self.root)
@@ -351,9 +342,9 @@ class Catalog:
         """Replace the search index atomically after validating all referenced data."""
         with io.user_write(self._sql), tempfile.TemporaryDirectory(dir=self.root) as temp:
             staged = Path(temp) / _INDEX
+            os.close(portable_files.open_private(staged, exclusive=True))
             with closing(sqlite3.connect(staged)) as db:
                 report = self._replay(db)
-            staged.chmod(0o600)
             staged.replace(self._sql)
             marker = self.root / _MARKER
             if not io.absent(marker):

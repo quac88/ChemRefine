@@ -19,11 +19,11 @@ import time
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager, suppress
 from pathlib import Path
-from typing import Annotated, Any, Literal, cast
+from typing import TYPE_CHECKING, Annotated, Any, Literal, cast
 
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 
-from chemrefine import io
+from chemrefine import io, platforms
 from chemrefine.catalog import MAX_BUNDLE_BYTES, Catalog, default_root
 from chemrefine.catalog_models import ResultManifest
 from chemrefine.compute import decode_object
@@ -123,7 +123,15 @@ class _Handler(socketserver.BaseRequestHandler):
         connection.sendall(body)
 
 
-class _Server(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
+# Importing CLI commands must also work on platforms without Unix sockets.
+# The authenticated listener refuses an unsupported host before construction.
+if TYPE_CHECKING:
+    _UnixServer = socketserver.UnixStreamServer
+else:
+    _UnixServer = getattr(socketserver, "UnixStreamServer", socketserver.BaseServer)
+
+
+class _Server(socketserver.ThreadingMixIn, _UnixServer):
     """Keep a small, fixed upper bound on the number of concurrent responses."""
 
     db: Catalog
@@ -146,16 +154,10 @@ class _Server(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
         """A disconnected peer needs no traceback or further response."""
 
 
-def _linux() -> None:
-    """Fail closed on systems without Linux peer credentials."""
-    if not hasattr(socket, "SO_PEERCRED"):
-        raise ConfigError("Shared catalogs require Linux peer credentials.")
-
-
 @contextmanager
 def listener(root: Path, endpoint: Path, uids: Sequence[int] = ()) -> Iterator[_Server]:
     """Serve only an operator-prepared project. Omitted UIDs permit the owner alone."""
-    _linux()
+    platforms.require_peer_credentials()
     owner = os.geteuid()
     members = uids or (owner,)
     if any(type(uid) is not int or not 0 <= uid < 2**32 - 1 or uid == 65534 for uid in members):
@@ -194,7 +196,7 @@ def listener(root: Path, endpoint: Path, uids: Sequence[int] = ()) -> Iterator[_
 
 def _request(endpoint: Path, **selectors: Any) -> bytes:
     """Send one validated request, checking the service against its socket's owner."""
-    _linux()
+    platforms.require_peer_credentials()
     try:
         message = (
             _REQUEST.validate_python({"version": _VERSION, **selectors}).model_dump_json().encode()

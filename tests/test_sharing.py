@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import secrets
+import socket
 import sqlite3
 import tempfile
 import threading
@@ -23,7 +24,8 @@ from chemrefine import sharing_socket as wire
 from chemrefine.errors import ConfigError
 from chemrefine.sharing_commands import app
 
-_UID = os.geteuid()
+pytestmark = pytest.mark.skipif(not hasattr(socket, "SO_PEERCRED"), reason="Linux socket service")
+_UID = os.geteuid() if hasattr(os, "geteuid") else -1
 _OTHER = _UID + 1
 _PLAN = {"action": "plan", "pool": "lab", "workflow": "water", "workers": 3}
 _POLICY = share.Limits(

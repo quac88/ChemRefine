@@ -1,28 +1,11 @@
-"""Bind the GUI app to loopback behind a fresh token and open the browser.
+"""Launch ChemRefine on loopback with a fresh per-session authorization token.
 
-The serving posture in one place: **127.0.0.1 only** (reaching a cluster means SSH port
-forwarding, not a bind flag), a per-session ``secrets.token_urlsafe`` secret carried
-once in the launch URL's query string, waitress as the WSGI server (the same one the
-``[server]`` extra already pins for the ExtOpt sidecar), and a **stable per-user port**
-by default — hashed from the username, so an SSH forwarding setup written once keeps
-working across sessions — with a kernel-assigned free port as the fallback when that one
-is taken (``--port 0`` asks for a kernel port outright). The socket is bound here and
-handed to waitress, so the effective port is known before the URL is printed or opened.
-A session with no way to show a *window* gets the SSH forwarding recipe printed instead —
-never a text browser hijacking the terminal — and a remote session gets the recipe even
-when something did open, because a local tunnel beats a forwarded display.
+Automatic launches receive a short-lived code in a URL fragment. Only the
+first authenticated bootstrap can exchange it for an API token. A manual
+launch prints its connection link directly to the terminal for SSH forwarding.
+The server logs never need the connection URL or the session credentials.
 
-The token rides in that URL's query string, which means it also rides in the ``argv`` of
-whatever browser process is launched. See ``docs/internals/security.md``: on a shared node
-that is readable by other users, and ``--no-browser`` is the way to avoid it. The page
-itself moves the token out of the URL into the tab's ``sessionStorage`` before its first
-request, so the address bar, the history entry and a bookmark do not keep it; the argv
-does, for as long as the browser process shows its command line.
-
-waitress is imported at module scope for the reason :mod:`.app` imports Flask there: this
-is the module the CLI imports inside ``except ImportError``, so a deferred import would
-leave that guard unable to fire and ``chemrefine gui`` would traceback instead of naming
-the extra to install.
+Import waitress here so the CLI can give an install hint for a missing GUI extra.
 """
 
 from __future__ import annotations
@@ -33,9 +16,13 @@ import os
 import secrets
 import socket
 import sys
+import threading
 import webbrowser
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 
+from waitress import wasyncore
 from waitress.server import create_server
 
 from chemrefine.gui.app import create_app
@@ -131,28 +118,18 @@ def _log_forwarding_recipe(port: int) -> None:
     )
 
 
-def launch(
-    config_path: Path | None = None, *, port: int | None = None, open_browser: bool = True
-) -> None:
-    """Serve the GUI until interrupted; print (and usually open) the tokened URL.
-
-    ``port=None`` means the personal default (falling back to a kernel-assigned port);
-    an explicit port that is taken raises ``OSError`` to the CLI unchanged.
-    """
-    token = secrets.token_urlsafe(16)
-    app = create_app(token=token, config_path=config_path)
+def _listener(port: int | None) -> socket.socket:
+    """Bind a private loopback socket. Only the personal default may fall back."""
     # Bound here, not by waitress: a create_server that dies on a taken port leaves its
     # already-started handler threads behind, and the pre-bound socket is what waitress's
     # documented ``sockets=`` parameter exists for (same pattern as the ExtOpt server).
     sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-    # SO_REUSEADDR, because binding by hand bypasses the one waitress would have set: a
-    # stop-and-restart with a browser tab still connected leaves the previous session's
-    # connections in TIME_WAIT, and without the flag the personal-port bind fails for the
-    # next ~60 s — silently moving a "stable per-user port" onto a kernel-assigned one,
-    # which is exactly the SSH-forwarding breakage the stable port exists to prevent. Safe
-    # for a loopback listener: the flag admits rebinding over TIME_WAIT remnants, not over
-    # a *live* listener, so a genuinely squatted port still refuses below.
-    sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    # Windows uses exclusive bind semantics. Reuse there would allow another
+    # listener to intercept traffic to the live socket.
+    if sys.platform == "win32":
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+    else:
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     if port is None:
         try:
             sock.bind(("127.0.0.1", _personal_port()))
@@ -160,18 +137,66 @@ def launch(
             sock.bind(("127.0.0.1", 0))  # free port instead, and the printed URL says so
     else:
         sock.bind(("127.0.0.1", port))
+    return sock
+
+
+def _url(port: int, code: str) -> str:
+    """Send no authorization material in an HTTP request path, query or referrer."""
+    return f"http://127.0.0.1:{port}/#launch={code}"
+
+
+def open_browser_window(url: str) -> bool:
+    """Avoid console browsers and convert launcher failures to a manual choice."""
+    try:
+        return _opens_a_window() and webbrowser.open(url)
+    except (OSError, webbrowser.Error):
+        return False
+
+
+def launch(
+    config_path: Path | None = None, *, port: int | None = None, open_browser: bool = True
+) -> None:
+    """Serve the CLI GUI using the stable personal port and an optional desktop browser."""
+    token, code = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
+    app = create_app(token=token, config_path=config_path, launch_code=code)
+    sock = _listener(port)
     bound_port = sock.getsockname()[1]
     server = create_server(app, sockets=[sock])
-    url = f"http://127.0.0.1:{bound_port}/?token={token}"
-    logger.info("ChemRefine GUI: %s", url)
-    if open_browser:
-        # `webbrowser.open` returning True is not evidence that a window opened: every
-        # launcher registers as BackgroundBrowser, whose open() reports `poll() is None`
-        # the instant Popen succeeds. On a node where `xdg-open` exists but finds no
-        # browser it still returns True, having delegated to whatever the session
-        # associates with http. So the recipe is withheld only when a browser opened *and*
-        # this is the machine the user is sitting at.
-        opened = _opens_a_window() and webbrowser.open(url)
-        if not opened or _is_remote_session():
+    opened = open_browser and open_browser_window(_url(bound_port, code))
+    if not opened or _is_remote_session():
+        print(f"ChemRefine GUI: http://127.0.0.1:{bound_port}/#token={token}", file=sys.stderr)
+        if open_browser:
             _log_forwarding_recipe(bound_port)
     server.run()
+
+
+def _serve(channels: dict[int, object], stop: threading.Event) -> None:
+    """Drive only this window's sockets and return promptly after the window closes."""
+    while not stop.is_set():
+        wasyncore.loop(timeout=0.15, map=channels, count=1)
+
+
+@contextmanager
+def desktop_session(*, browser: bool) -> Iterator[tuple[str, threading.Event]]:
+    """Run a disposable server for one desktop window or its browser fallback."""
+    code = secrets.token_urlsafe(32)
+    pulse, stop = threading.Event(), threading.Event()
+    app = create_app(
+        token=secrets.token_urlsafe(32),
+        launch_code=code,
+        desktop=True,
+        heartbeat=pulse.set if browser else None,
+    )
+    channels: dict[int, object] = {}
+    with _listener(0) as sock:
+        port = sock.getsockname()[1]
+        server = create_server(app, sockets=[sock], map=channels)
+        thread = threading.Thread(target=_serve, args=(channels, stop), daemon=True)
+        thread.start()
+        try:
+            yield _url(port, code), pulse
+        finally:
+            stop.set()
+            thread.join()
+            server.task_dispatcher.shutdown()
+            wasyncore.close_all(channels)

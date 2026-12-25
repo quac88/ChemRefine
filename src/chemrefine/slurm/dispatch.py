@@ -33,7 +33,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TextIO
 
-from chemrefine import _decisions, _ownership, ids, io, job_log
+from chemrefine import _decisions, _ownership, ids, io, job_log, runtime
 from chemrefine.errors import CacheError, ConfigError, JobSubmissionError
 from chemrefine.hardware_access import worker_environment
 from chemrefine.slurm.script import array_fallback_log, sbatch_literal
@@ -53,8 +53,8 @@ def current_user() -> str:
     """
     try:
         return getpass.getuser()
-    except (KeyError, OSError):
-        return str(os.getuid())
+    except (ImportError, KeyError, OSError):
+        return "local" if runtime.windows() else str(os.getuid())
 
 
 _PARSABLE_ID_RE = re.compile(r"^(\d+)(?:;.*)?$")
@@ -777,6 +777,7 @@ def submit(
     reaches ``sbatch`` only: a local job is leased by its pid. The job's two logs are named
     to ``sbatch`` on the command line as well (:func:`_logged`).
     """
+    runtime.require_execution()
     if dispatch_locally(dispatch, sbatch_cmd=sbatch_cmd):
         return _submit_local(script_path, env=env)
     runlog, errlog = _logs(Path(script_path))
@@ -1031,6 +1032,7 @@ def submit_array(
     :class:`~chemrefine.errors.JobSubmissionError` like :func:`submit`.
     There is no local fallback — the engine only takes this path under SLURM.
     """
+    runtime.require_execution()
     fallback = array_fallback_log(Path(script_path).parent)
     try:
         # remaining argv entries are paths we generated.

@@ -23,7 +23,7 @@ from chemrefine.catalog import Catalog
 from chemrefine.errors import CacheError, ChemRefineError, ConfigError
 
 pytestmark = pytest.mark.skipif(not hasattr(socket, "SO_PEERCRED"), reason="Linux socket service")
-_SELF = os.geteuid()
+_SELF = os.geteuid() if hasattr(os, "geteuid") else -1
 _OTHER = 1204 if _SELF != 1204 else 1205
 
 

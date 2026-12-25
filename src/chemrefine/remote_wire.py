@@ -14,7 +14,7 @@ from typing import Annotated, BinaryIO, Literal, TypeVar
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from chemrefine import __version__, compute, io
+from chemrefine import __version__, compute, input_tree, io, paths, portable_files
 from chemrefine.errors import ConfigError
 
 ID = Annotated[str, Field(pattern=r"^[0-9a-f]{20}$")]
@@ -77,10 +77,7 @@ def read(stream: BinaryIO, model: type[T]) -> T:
 
 def home(side: Literal["client", "worker"]) -> Path:
     """Resolve the configured state root without creating it."""
-    base = Path(os.environ.get("XDG_STATE_HOME", ""))
-    if not base.is_absolute():
-        base = Path.home() / ".local/state"
-    return base / "chemrefine" / "remote" / side
+    return paths.state_home() / "remote" / side
 
 
 def directory(side: Literal["client", "worker"], run_id: str = "", *, create: bool = False) -> Path:
@@ -93,18 +90,14 @@ def directory(side: Literal["client", "worker"], run_id: str = "", *, create: bo
             if create:
                 with io.user_write(path):
                     try:
-                        path.mkdir(mode=0o700, exist_ok=path == root, parents=path == root)
+                        portable_files.mkdir_private(
+                            path, exist_ok=path == root, parents=path == root
+                        )
                     except FileExistsError:
                         raise ConfigError(
                             "SSH run already claimed. Recover the existing run."
                         ) from None
-            info = path.lstat()
-            if (
-                path.resolve() != path
-                or not stat.S_ISDIR(info.st_mode)
-                or info.st_uid != os.geteuid()
-                or info.st_mode & 0o077
-            ):
+            if path.resolve() != path or not portable_files.is_private(path, directory=True):
                 raise ConfigError("Use a private, user-owned SSH run directory without links.")
     except OSError:
         raise ConfigError("Unknown or inaccessible SSH run.") from None
@@ -114,13 +107,7 @@ def directory(side: Literal["client", "worker"], run_id: str = "", *, create: bo
 def load(path: Path, model: type[T]) -> T:
     """Load a private receipt. Never interpret corrupt state as permission to launch."""
     try:
-        info = path.lstat()
-        if (
-            not stat.S_ISREG(info.st_mode)
-            or info.st_uid != os.geteuid()
-            or info.st_nlink != 1
-            or info.st_mode & 0o077
-        ):
+        if not portable_files.is_private(path):
             raise ValueError
         return model.model_validate(compute.decode_object(path.read_bytes()))
     except (OSError, ValueError, ConfigError):
@@ -138,6 +125,7 @@ def _parts(name: str) -> Path:
     if (
         not path.parts
         or path.is_absolute()
+        or any(not input_tree.portable(part) for part in path.parts)
         or path.as_posix() != name
         or ".." in path.parts
         or not name.isprintable()
@@ -148,30 +136,25 @@ def _parts(name: str) -> Path:
     return path
 
 
-def _files(root: Path, folder: Path, parent: int | None = None) -> Iterator[tuple[str, int, int]]:
-    """Open children relative to a stable directory handle and reject links and devices."""
-    with io.user_write(root):
-        fd = os.open(
-            root if parent is None else folder.name,
-            os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW,
-            dir_fd=parent,
-        )
-        try:
-            with os.scandir(fd) as entries:
-                names = sorted(entry.name for entry in islice(entries, MAX_FILES + 1))
-            if len(names) > MAX_FILES:
-                raise ValueError("Too many files in one directory.")
-            for name in names:
-                relative = _parts((folder / name).as_posix())
-                info = os.stat(name, dir_fd=fd, follow_symlinks=False)
-                if stat.S_ISDIR(info.st_mode):
-                    yield from _files(root, relative, fd)
-                elif stat.S_ISREG(info.st_mode) and info.st_nlink == 1:
-                    yield relative.as_posix(), fd, info.st_size
-                else:
-                    raise ValueError("Only unlinked regular files may be transferred.")
-        finally:
-            os.close(fd)
+def _files(
+    root: Path, folder: Path, parent: input_tree.Directory | None = None
+) -> Iterator[tuple[str, input_tree.Directory, int]]:
+    """Reject devices and links before streaming any child of the pinned directory."""
+    base = root if parent is None else Path(folder.name)
+    with input_tree.directory(base, parent) as fd:
+        with os.scandir(fd) as entries:
+            names = sorted(entry.name for entry in islice(entries, MAX_FILES + 1))
+        if len(names) > MAX_FILES:
+            raise ValueError("Too many files in one directory.")
+        for name in names:
+            relative = _parts((folder / name).as_posix())
+            info = input_tree.entry(fd, name)
+            if stat.S_ISDIR(info.st_mode):
+                yield from _files(root, relative, fd)
+            elif stat.S_ISREG(info.st_mode) and info.st_nlink == 1:
+                yield relative.as_posix(), fd, info.st_size
+            else:
+                raise ValueError("Only unlinked regular files may be transferred.")
 
 
 def _copy(source: BinaryIO, dest: BinaryIO | None, size: int) -> bytes:
@@ -200,15 +183,11 @@ def pack(root: Path, stream: BinaryIO | None = None) -> str:
         if stream is not None:
             stream.write(header)
         digest.update(header)
-        with io.user_write(root):
-            fd = os.open(
-                Path(name).name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent
-            )
-            with os.fdopen(fd, "rb") as source:
-                info = os.fstat(fd)
-                if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_size != size:
-                    raise ValueError("File changed during transfer.")
-                digest.update(_copy(source, stream, size))
+        with input_tree.file(parent, Path(name).name) as source:
+            info = os.fstat(source.fileno())
+            if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_size != size:
+                raise ValueError("File changed during transfer.")
+            digest.update(_copy(source, stream, size))
     if stream is not None:
         stream.write(b"[]\n")
     return digest.hexdigest()
@@ -218,7 +197,7 @@ def unpack(stream: BinaryIO, root: Path, expected: str) -> None:
     """Create a new isolated tree and verify every filename, size and byte before publication."""
     digest = hashlib.sha256()
     with io.user_write(root):
-        root.mkdir(mode=0o700)
+        portable_files.mkdir_private(root)
         total = count = 0
         while (header := stream.readline(4096)) != b"[]\n":
             entry = json.loads(header)
@@ -232,7 +211,7 @@ def unpack(stream: BinaryIO, root: Path, expected: str) -> None:
             path = root / _parts(name)
             path.parent.mkdir(parents=True, exist_ok=True)
             digest.update(header)
-            fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW, 0o600)
+            fd = portable_files.open_private(path, exclusive=True)
             with os.fdopen(fd, "wb") as dest:
                 digest.update(_copy(stream, dest, size))
         if stream.read(1) or digest.hexdigest() != expected:

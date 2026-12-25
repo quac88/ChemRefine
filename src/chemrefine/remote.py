@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import fcntl
 import hashlib
 import json
 import math
@@ -16,7 +15,7 @@ import time
 from pathlib import Path
 from typing import Any, BinaryIO, Literal
 
-from chemrefine import cloud_plan, compute, io
+from chemrefine import cloud_plan, compute, io, portable_files, runtime
 from chemrefine import remote_wire as wire
 from chemrefine.errors import ChemRefineError, ConfigError
 from chemrefine.resources import ComputeResource, ResourceName
@@ -139,7 +138,16 @@ def _ssh(host: str, request: BinaryIO, response: BinaryIO) -> None:
         timeout=1800,
         check=False,
         env={
-            k: os.environ[k] for k in ("HOME", "USER", "PATH", "SSH_AUTH_SOCK") if k in os.environ
+            k: os.environ[k]
+            for k in (
+                ("HOME", "USER", "PATH", "SSH_AUTH_SOCK")
+                + (
+                    ("SystemRoot", "USERPROFILE", "PROGRAMDATA", "TEMP")
+                    if runtime.windows()
+                    else ()
+                )
+            )
+            if k in os.environ
         },
     )
     if result.returncode:
@@ -216,9 +224,9 @@ def launch(name: str, directory: str, approve: str) -> dict[str, Any]:
         raise ConfigError("Review a fresh remote plan. The approval does not match.")
     path = wire.directory("client", key, create=True)
     with io.user_write(path), (path / "update").open("xb") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
+        portable_files.lock(lock.fileno())
         staged = path / "inputs"
-        staged.mkdir(mode=0o700)
+        portable_files.mkdir_private(staged)
         cloud_plan.transport_stage(resource, source, staged, plan["digest"])
         ticket = wire.Ticket(
             run_id=key,
@@ -243,7 +251,7 @@ def recover(run_id: str) -> dict[str, Any]:
     """Poll a saved ID and collect a finished snapshot without starting another worker."""
     path = wire.directory("client", run_id)
     with io.user_write(path), (path / "update").open("r+b") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
+        portable_files.lock(lock.fileno())
         run = _read(path)
         local = path / "results"
         if run.state in ("complete", "failed") and not io.absent(local):

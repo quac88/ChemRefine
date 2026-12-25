@@ -28,45 +28,72 @@ the Run panel with its per-step survivors and failures, the results table, and t
 Structure pane with every step's computed geometries beside the seeds they came from.
 Unsaved edits are never overwritten; you are asked first.
 
-The app binds **127.0.0.1 only**, behind a per-session token carried in the launch URL —
-by default on a **stable per-user port** (hashed from your username), which is what makes
-the one-time cluster setup below possible.
+## Desktop window
 
-!!! warning "On a shared machine, use `--no-browser`"
-    Opening a browser for you passes the tokened URL as a command-line argument, where
-    any other user on the node can read it out of `/proc`. The token is the only thing
-    guarding `/api/save` and `/api/run`, so on a multi-user host print the URL and paste
-    it yourself. See [the security notes](../internals/security.md).
+From a checkout of this version, install the desktop extra in your Python
+environment and launch the app.
+
+```bash
+python -m pip install '.[desktop]'
+chemrefine-desktop
+```
+
+The desktop app opens the same builder in a private window. It uses a fresh
+loopback port for each session. If a native renderer is unavailable, it tries
+your default graphical browser. Save your edits before closing the window or
+tab. The browser fallback stops after three minutes without a request or
+heartbeat from the page. On a headless host, use the CLI and SSH instructions
+below.
+
+Choose **Host details** to see which computer serves this session and which
+actions it supports. Availability describes the host tools. Check the chosen
+worker, provider access and software before submitting work.
+
+On **native Windows**, you can edit workflows and templates, validate inputs,
+inspect local results, manage project data and configure compute profiles.
+An SSH client allows transfers to a prepared [remote host](../running/remote.md).
+Local pipeline execution, Slurm, cloud provisioning and pools require a
+compatible execution host. Use a Linux host over SSH, or install ChemRefine
+and its dependencies inside a configured WSL distribution. To open the Linux
+GUI from Windows, run the following in PowerShell and open the printed link.
+
+```powershell
+chemrefine wsl gui --no-browser
+```
+
+The WSL session uses its own paths, profiles and installed software. Detecting
+`wsl.exe` alone does not establish that the distribution is ready.
+
+!!! warning "Use `--no-browser` on a shared machine"
+    The automatic launcher passes a single-use code to the browser. Other
+    users may see it in the process arguments before the browser connects.
+    Keep the printed manual link private. See the [security notes](../internals/security.md#the-workflow-builder-gui).
 
 ## From a cluster
 
-The GUI runs where the scheduler and the output tree live — the same rule as
-[the MCP server](agents.md#route-1-your-own-mcp-client) — so install `chemrefine[gui]`
-on the cluster and run `chemrefine gui` inside your SSH session. A login node has no
-browser worth opening: the launch checks whether anything here would open a *window*
-— not merely whether a display is set, since `ssh -X` sets one on nodes whose only
-"browser" is lynx — and prints the route to your own machine instead. Over SSH it
-prints that route even when something did open locally, because a tunnel beats a
-forwarded display. Two shapes:
+Install `chemrefine[gui]` on the approved submission host. In your SSH
+session, run `chemrefine gui --no-browser`. The server listens only on
+`127.0.0.1` and prints a private URL. Note the port and replace `21244`
+below with that number.
 
-- **One-time** — add the two lines the launch prints to `~/.ssh/config` on your own
-  machine:
+For a single session, open a second terminal on your own machine and run
+the following, substituting your cluster login host.
 
-    ```
-    Host login.hpc.example.edu
-        LocalForward 21244 127.0.0.1:21244
-    ```
+```bash
+ssh -L 21244:127.0.0.1:21244 login.hpc.example.edu
+```
 
-    Every future connection to that host then carries the tunnel silently, and the
-    routine becomes: run `chemrefine gui` on the cluster, copy the printed URL, paste it
-    into your local browser. The port is hashed from your username, so it holds still
-    across sessions; if something else already holds it, that launch falls back to a
-    free port and prints an adjusted recipe for the session.
+For repeated visits, add a forwarding rule in your local `~/.ssh/config`.
 
-- **Ad-hoc** — `ssh -L 21244:127.0.0.1:21244 login.hpc.example.edu` in a second local
-  terminal, for exactly one session. Also the answer when a *second* concurrent
-  connection with the stanza reports `bind: Address already in use` — a warning, not a
-  failure: that connection works, it just carries no tunnel of its own.
+```sshconfig
+Host login.hpc.example.edu
+    LocalForward 21244 127.0.0.1:21244
+```
+
+The default port is stable for a given username. If it is occupied, the GUI
+chooses another available port for this launch. Use that port in a temporary
+forwarding command. Once connected, open the full printed link in your
+local browser, including its fragment.
 
 Any local machine qualifies — the requirements are an SSH client and a browser. Linux
 and macOS terminals and Windows PowerShell run exactly the commands above (Windows 10+
@@ -77,11 +104,10 @@ the same forward in their session settings. OpenSSH can even add a forward to a 
 connection (press Enter, type `~C`, then `-L 21244:127.0.0.1:21244`) — though OpenSSH
 ≥ 9.2 keeps that command line disabled unless `EnableEscapeCommandline yes` is set.
 
-Always paste the URL the **current** launch printed: yesterday's URL reaches today's
-server on the same stable port, but its token died with its session, so the page
-reports a stale token — that is the gate working, not the tunnel failing. A bookmark of
-the open page carries no token at all: the page moves it out of the address bar into the
-tab's `sessionStorage` on load, so a bookmark needs the printed URL too.
+Use the link from the current launch. Reopening the GUI creates a new
+token, even if the port stayed the same. The page removes the token from
+the address bar and uses tab session storage when available. A bookmark
+of the open page cannot authorize a new session.
 
 ## What the builder knows
 

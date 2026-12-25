@@ -43,6 +43,23 @@ This branch uses the Python planner for all installations. It contains no
 ChemRefine Rust extension or compiler steps. The `main` branch
 also supports the optional native planner.
 
+## Desktop preview
+
+From this fork's checkout, install the desktop dependencies into a dedicated
+Python environment and launch a local window.
+
+```bash
+python -m pip install ".[desktop]"
+chemrefine-desktop
+```
+
+The launcher uses a private loopback session and can fall back to your
+browser. The [platform guide](docs/get-started/install.md#supported-platforms)
+covers webview requirements, per-user storage and the Windows WSL bridge.
+Native Windows can prepare workflows and use supported remote and data
+features. Run Bash-based jobs on a POSIX worker. Both this branch and
+the Python-only edition use the same platform adapters.
+
 ## Install
 
 ```bash

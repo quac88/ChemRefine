@@ -4,14 +4,13 @@ from __future__ import annotations
 
 import os
 import sqlite3
-import stat
 from collections.abc import Iterator, Sequence
 from contextlib import closing, contextmanager
 from importlib import import_module
 from pathlib import Path
 from typing import Any
 
-from chemrefine import io
+from chemrefine import io, portable_files
 from chemrefine.errors import ConfigError
 
 _SCHEMA = """
@@ -126,21 +125,15 @@ class Database:
         with io.user_write(root):
             if root.resolve() != root:
                 raise ConfigError("Use an absolute project directory without links.")
-            root.mkdir(mode=0o700, parents=True, exist_ok=True)
+            if io.absent(root):
+                portable_files.mkdir_private(root, parents=True, exist_ok=True)
             path = root / "projects.sqlite3"
-            folder = root.lstat()
-            if folder.st_mode & 0o077 or folder.st_uid != os.geteuid():
+            if not portable_files.is_private(root, directory=True):
                 raise ConfigError("Project directory must be private and owned by this user.")
             try:
-                fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_RDWR, 0o600)
+                fd = portable_files.open_private(path, exclusive=True)
             except FileExistsError:
-                info = path.lstat()
-                if (
-                    info.st_mode & 0o077
-                    or info.st_uid != os.geteuid()
-                    or not stat.S_ISREG(info.st_mode)
-                    or info.st_nlink != 1
-                ):
+                if not portable_files.is_private(path):
                     raise ConfigError(
                         "Project storage must be private and owned by this user."
                     ) from None
