@@ -169,7 +169,7 @@ pub enum Column {
 pub fn column(index: usize, columns: usize, positions: &[usize], vector: &[usize]) -> Column {
     if index >= columns {
         Column::Outside
-    } else if positions != vector {
+    } else if !matches!(positions, [_, 3]) || positions != vector {
         Column::Shape
     } else {
         Column::Ready

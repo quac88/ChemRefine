@@ -1465,7 +1465,8 @@ def test_a_link_the_output_tree_refuses_is_its_refusal_not_the_locks(
     sending the reader to move ``output_dir`` to a filesystem with hard links.
     """
     outputs = tmp_path / "outputs"
-    claim = outputs / f"{pipeline.RUN_LOCK_NAME}.claim.{os.getpid()}"
+    monkeypatch.setattr(pipeline.secrets, "token_hex", lambda _: "nonce")
+    claim = pipeline._claim_path(outputs / pipeline.RUN_LOCK_NAME, "claim")
 
     def refuse(src: object, dst: object, **kwargs: object) -> None:
         raise OSError(code, os.strerror(code), str(src), None, str(dst))
@@ -1500,7 +1501,8 @@ def test_a_failed_record_write_leaves_no_lock_behind(
     later driver as unreadable until someone deleted it by hand.
     """
     outputs = tmp_path / "outputs"
-    claim = outputs / f"{pipeline.RUN_LOCK_NAME}.claim.{os.getpid()}"
+    monkeypatch.setattr(pipeline.secrets, "token_hex", lambda _: "nonce")
+    claim = pipeline._claim_path(outputs / pipeline.RUN_LOCK_NAME, "claim")
     real_write_bytes = Path.write_bytes
 
     def disk_full(self: Path, data: bytes) -> int:
@@ -1602,7 +1604,8 @@ def test_a_claim_the_tree_will_not_remove_leaves_the_writes_refusal(
     """
     outputs = tmp_path / "outputs"
     outputs.mkdir()
-    claim = outputs / f"{pipeline.RUN_LOCK_NAME}.claim.{os.getpid()}"
+    monkeypatch.setattr(pipeline.secrets, "token_hex", lambda _: "nonce")
+    claim = pipeline._claim_path(outputs / pipeline.RUN_LOCK_NAME, "claim")
     refused = OSError(errno.EROFS, os.strerror(errno.EROFS))
 
     def read_only(self: Path, data: bytes) -> int:
@@ -1690,7 +1693,7 @@ def test_a_swept_up_lock_the_filesystem_will_not_restore_stops_the_run(
     monkeypatch.setattr(os, "link", protected)
     with pytest.raises(OutputTreeError) as excinfo, pipeline.run_lock(outputs):
         pass
-    claim = outputs / f"{pipeline.RUN_LOCK_NAME}.reclaim.{os.getpid()}"
+    (claim,) = outputs.glob(f"{pipeline.RUN_LOCK_NAME}.reclaim.*")
     refusal = str(excinfo.value)
     assert refusal.startswith(f"cannot write {lock}: {claim}: Operation not permitted. ")
     assert f"(pid {live_pid} on {socket.gethostname()}, started " in refusal

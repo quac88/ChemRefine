@@ -865,12 +865,11 @@ def _incremental_step_outcome(
     """
     if not may_submit:
         return None
-    manifest = cache.load_manifest(ctx.step_dir)
+    manifest, provenance = cache.load_manifest_snapshot(ctx.step_dir)
     if manifest is None or not manifest.files:
         empty = _decisions.Manifest("resume", "absent" if manifest is None else "empty")
         _decisions.choose(empty, "full-run")
         return None
-    provenance = cache.load_manifest_provenance(ctx.step_dir)
     stamped = bool(provenance.fingerprint if artifact_engine is not None else provenance.rows)
     state = _decisions.Manifest("resume", "stamped" if stamped else "legacy")
     route = _decisions.choose(state, "inspect" if stamped else "refuse-unstamped")
@@ -1289,7 +1288,7 @@ def rebuild_cache_step(
     if step_cfg.nms and isinstance(engine, NmsCapableEngine):
         nms.require_frequencies(engine, ctx)
     key = derive_step_key(ctx, step_cfg, engine)
-    manifest = cache.load_manifest(ctx.step_dir)
+    manifest, provenance = cache.load_manifest_snapshot(ctx.step_dir)
     if manifest is None:
         _decisions.choose(_decisions.Manifest("rebuild", "absent"), "refuse-absent")
         # Named for what is missing rather than for the command that asked: `rebuild-cache`
@@ -1298,7 +1297,6 @@ def rebuild_cache_step(
             f"step {step_cfg.step}: nothing to rebuild from — no manifest on disk, so there "
             f"is no record of which output belongs to which structure"
         )
-    provenance = cache.load_manifest_provenance(ctx.step_dir)
     stamped = bool(
         provenance.fingerprint if isinstance(engine, ArtifactEngine) else provenance.rows
     )
@@ -1307,6 +1305,8 @@ def rebuild_cache_step(
     )
     _decisions.choose(state, "inspect")
     if provenance.rows:
+        if len(provenance.rows) != len(manifest.files):
+            raise CacheError(f"step {step_cfg.step}: cannot rebuild a partially stamped manifest")
         current = key.manifest_rows()
         _integrity.check_inputs(current, provenance.rows)
         foreign = sorted(
@@ -1396,7 +1396,7 @@ def _resubmit_failed(
     use :func:`chemrefine.nms.reattempt_nms` instead (they reuse round-1 rather than
     resubmit it).
     """
-    manifest = cache.load_manifest(ctx.step_dir)
+    manifest = cache.load_repair_inputs(ctx.step_dir, key)
     if manifest is None:
         raise CacheError(f"step {step_cfg.step}: cannot rerun — no manifest to rehydrate inputs")
     successes, failures = lifecycle.resubmit_unusable(engine, ctx, manifest)

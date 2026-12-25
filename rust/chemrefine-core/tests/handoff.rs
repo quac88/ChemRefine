@@ -107,5 +107,7 @@ fn frequency_evidence_must_support_the_requested_displacement() {
     assert_eq!(modes(false, true, false), Modes::Ready);
     assert_eq!(column(6, 6, &[2, 3], &[3, 3]), Column::Outside);
     assert_eq!(column(6, 7, &[2, 3], &[3, 3]), Column::Shape);
+    assert_eq!(column(0, 1, &[3], &[3]), Column::Shape);
+    assert_eq!(column(0, 1, &[2, 2], &[2, 2]), Column::Shape);
     assert_eq!(column(6, 7, &[2, 3], &[2, 3]), Column::Ready);
 }

@@ -14,13 +14,14 @@ from __future__ import annotations
 
 import logging
 from collections import deque
+from collections.abc import Collection
 from dataclasses import dataclass
 from pathlib import Path
 from typing import NamedTuple
 
 from chemrefine import _decisions, io, slurm, throttle
 from chemrefine.engines.api import NULL_SINK, CompletionSink, JobExecutable, sweep
-from chemrefine.errors import ChemRefineError, ConfigError
+from chemrefine.errors import ChemRefineError, ConfigError, JobSubmissionError
 from chemrefine.state import JobBatch, JobTriple, StepContext, StepInputs
 
 logger = logging.getLogger(__name__)
@@ -233,6 +234,13 @@ def run_batch(
     return JobBatch(jobs=jobs)
 
 
+def _check_receipt(job_id: str, active: Collection[str]) -> None:
+    """Stop before two submissions share a charge or a poll result."""
+    if job_id in active:
+        # Keep the batch tag on disk so recovery can find both jobs by name.
+        raise JobSubmissionError(f"scheduler returned duplicate active job ID {job_id}")
+
+
 def _submit_one(
     engine: JobExecutable,
     plan: BatchPlan,
@@ -275,11 +283,12 @@ def _submit_one(
         output_dirs=engine.output_dirs(ctx),
         extra_header_fields=engine.extra_header_fields(ctx),
     )
-    # A batch the plan runs locally asks for exactly that, so the scheduler is reached only
-    # from a batch that holds a tag.
+    # Keep the destination that determined the GPU budget and the batch tag.
+    # A change to PATH must not switch targets after preflight.
     job_id = slurm.submit(
-        script_path, batch=batch, env=env, dispatch="local" if plan.local else ctx.dispatch
+        script_path, batch=batch, env=env, dispatch="local" if plan.local else "slurm"
     )
+    _check_receipt(job_id, throttler.active_jobs)
     throttler.register(job_id, plan.shape.cores, gpus=plan.shape.gpus, device=device)
     # Leased before anyone waits on it, so the record survives a driver that dies without
     # unwinding — the case the resume fence exists for. Registered first, so a local job
@@ -438,6 +447,7 @@ def _run_array(
                 manifest=manifest,
                 batch=batch,
             )
+            _check_receipt(parent_id, submitted)
             submitted.append(parent_id)
             slurm.record_leases(output_dir, submitted, batch=batch)
             for inp, _out, _sid in chunk:

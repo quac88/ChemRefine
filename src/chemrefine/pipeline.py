@@ -22,6 +22,7 @@ import errno
 import json
 import logging
 import os
+import secrets
 import signal
 import socket
 import threading
@@ -335,7 +336,7 @@ def _reclaim_stale(lock: Path, holder: _Holder) -> bool:
     Reclaiming by ``unlink()`` would be a race: two drivers that both probed the same dead
     pid could interleave — A unlinks, A creates, B unlinks *A's fresh lock*, B creates — and
     both acquire, which is the one state the lock exists to prevent. ``os.replace`` moves
-    the inode to a per-pid claim name instead: exactly one process wins the rename (atomic
+    the inode to a unique claim name instead: exactly one process wins the rename (atomic
     on POSIX, and on NFS where this tree lives), and the loser sees
     :class:`FileNotFoundError` and re-reads whatever now holds the path. Any other refusal
     of the rename — a sticky directory guarding another account's lock, a read-only
@@ -512,11 +513,10 @@ _THREADS: dict[Path, threading.Thread] = {}
 
 
 def _claim_path(lock: Path, operation: str) -> Path:
-    """Separate concurrent claims before the atomic link, including on the same process."""
-    suffix = (
-        "" if threading.current_thread() is threading.main_thread() else f".{threading.get_ident()}"
-    )
-    return lock.with_name(f"{RUN_LOCK_NAME}.{operation}.{os.getpid()}{suffix}")
+    """Give each attempt its own file, including across hosts sharing a PID."""
+    # Between link and cleanup the claim is a second name for the live lock.
+    # Reusing it would overwrite that lock before the next link was even tried.
+    return lock.with_name(f"{RUN_LOCK_NAME}.{operation}.{os.getpid()}.{secrets.token_hex(12)}")
 
 
 @contextlib.contextmanager
@@ -545,7 +545,7 @@ def run_lock(output_dir: Path) -> Generator[None]:
     a container, whose pid is another process's number outside it, or no process's. Either
     lock is treated as live, and the error says to delete it once its run is known dead.
 
-    **The record and the lock are one operation.** The record is written to a per-pid
+    **The record and the lock are one operation.** The record is written to a unique
     claim beside the lock and *linked* into place, so the lock never exists without a
     complete record from this program. Created empty and written afterwards, it could:
     a full disk at that instant would leave a 0-byte lock the ownership-checked release
@@ -556,7 +556,7 @@ def run_lock(output_dir: Path) -> Generator[None]:
     **Reclaim is an atomic rename, and release is ownership-checked.** Deleting a stale lock
     with ``unlink()`` would let two drivers that both probed the same dead pid interleave —
     one deleting the other's freshly created lock — and both acquire; :func:`_reclaim_stale`
-    renames the stale lock to a per-pid claim instead, so exactly one process wins, and
+    renames the stale lock to a unique claim instead, so exactly one process wins, and
     verifies the claim against the record that justified it in case a fresh lock was swept
     up in the window. The release mirrors it: unlinking whatever sits at the lock path would
     let a driver whose lock was deleted out from under it (the error message's own advice,
@@ -632,7 +632,8 @@ def run_lock(output_dir: Path) -> Generator[None]:
                 # A replacement driver in the same process could write the same
                 # PID and timestamp after an operator removed the original lock.
                 with io.cleanup():
-                    if _lock_holder(lock) == me:
+                    # A child can unwind the context it inherited at fork.
+                    if me.pid == os.getpid() and _lock_holder(lock) == me:
                         io.remove_tree_file(lock)
 
 

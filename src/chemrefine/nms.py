@@ -228,13 +228,18 @@ def select_displacements(
     ``{parent}_{suffix}`` unique and traceable to its mode.
     """
     positions = struct.atoms.get_positions()
+    if modes.ndim != 3:
+        logger.warning(
+            "NMS %s: invalid normal-mode tensor shape %s; skipping", struct.id, modes.shape
+        )
+        return []
     n_modes = modes.shape[2]
     out: list[tuple[str, NDArray[np.float64]]] = []
     for idx in _selected_modes(imag_freqs, struct.frequencies or {}, opts, rng):
-        vector_shape = modes.shape[:2] + modes.shape[3:]
+        vector_shape = modes.shape[:2]
         column = _handoff.Column(idx, n_modes, positions.shape, vector_shape)
         expected = "ready"
-        if idx >= n_modes:
+        if isinstance(idx, (bool, np.bool_)) or not 0 <= idx < n_modes:
             expected = "outside"
         elif vector_shape != positions.shape:
             expected = "shape"
@@ -248,7 +253,16 @@ def select_displacements(
             logger.warning("NMS %s: mode %d shape mismatch; skipping", struct.id, idx)
             continue
         mode = modes[:, :, idx]
-        pos, neg = displace_along_mode(positions, mode, displacement=opts.displacement_value)
+        # A partial frequency calculation can leave zero-filled columns for
+        # modes whose frequencies were reported without displacement rows.
+        if not np.any(mode):
+            logger.warning("NMS %s: mode %d has no displacement; skipping", struct.id, idx)
+            continue
+        with np.errstate(over="ignore", invalid="ignore"):
+            pos, neg = displace_along_mode(positions, mode, displacement=opts.displacement_value)
+        if not np.isfinite(pos).all() or not np.isfinite(neg).all():
+            logger.warning("NMS %s: mode %d gives non-finite positions; skipping", struct.id, idx)
+            continue
         out.append((f"m{idx}_pos", pos))
         out.append((f"m{idx}_neg", neg))
     return out
@@ -636,7 +650,7 @@ def _read_resolution(structure_dir: Path, criterion_key: str) -> tuple[Path, str
     if record is None:
         return None
     try:
-        named, resolved_under = str(record["resolved_from"]), record.get("criterion_key")
+        named, resolved_under = record["resolved_from"], record.get("criterion_key")
     except (KeyError, TypeError) as e:
         # `read_json` is typed `Any`, so it guarantees only that the file parsed — not that
         # it is the object `_write_resolution` writes. An object without the key raises
@@ -654,7 +668,7 @@ def _read_resolution(structure_dir: Path, criterion_key: str) -> tuple[Path, str
         _decisions.choose(claim, False)
         return None
     _decisions.choose(claim, True)
-    if not _integrity.safe_component(named):
+    if not isinstance(named, str) or not _integrity.safe_component(named):
         raise CacheError(f"corrupt NMS resolution at {path}: invalid child ID")
     return attempt, named
 
@@ -1019,7 +1033,7 @@ def reattempt_nms(
     resolution's doing, not this function's, and it happens only once there is a winner to put
     at the canonical path.
     """
-    manifest = cache.load_manifest(ctx.step_dir)
+    manifest = cache.load_repair_inputs(ctx.step_dir, key)
     if manifest is None:
         raise CacheError(f"step {step_cfg.step}: cannot re-attempt NMS — no manifest on disk")
     failed_ids = {f.structure_id for f in cache.load_failure_records(ctx.step_dir)}

@@ -126,8 +126,16 @@ def test_train_split_preserves_every_seeded_occurrence(n, valid, test):
 @pytest.mark.parametrize("freq", [None, {}, {1: -88.0}])
 @pytest.mark.parametrize(
     "tensor",
-    [None, _modes(1), _modes(2)[:1], _modes(2)],
-    ids=["absent", "short", "wrong-shape", "ok"],
+    [
+        None,
+        _modes(1),
+        _modes(2)[:1],
+        _modes(2)[:, :, 0],
+        _modes(2) * 0,
+        _modes(2) * np.nan,
+        _modes(2),
+    ],
+    ids=["absent", "short", "wrong-shape", "wrong-rank", "missing-column", "nonfinite", "ok"],
 )
 def test_frequency_consumer_keeps_warnings_and_geometries(caplog, tensor, freq, target):
     row = replace(_h2("a"), normal_modes=tensor, frequencies=freq, imaginary_freqs={1: -88.0})
@@ -141,7 +149,7 @@ def test_frequency_consumer_keeps_warnings_and_geometries(caplog, tensor, freq, 
 
     assert observe(None) == observe(planner.recovery)
     assert "modes" in planner.decisions
-    if tensor is not None and target == "minimum":
+    if tensor is not None and tensor.ndim == 3 and target == "minimum":
         assert "column" in planner.decisions
 
 
@@ -153,6 +161,8 @@ def test_frequency_consumer_keeps_warnings_and_geometries(caplog, tensor, freq, 
         (native.partition_v7, (True, 0, 0, False)),
         (native.partition_v7, (2, -1, 0, False)),
         (native.column_v7, (False, 2, [2, 3], [2, 3])),
+        (native.column_v7, (0, 1, [True, 3], [1, 3])),
+        (native.column_v7, (0, 1, [1, 3], [True, 3])),
         (native.column_v7, (2**65, 2, [2, 3], [2, 3])),
     ],
 )

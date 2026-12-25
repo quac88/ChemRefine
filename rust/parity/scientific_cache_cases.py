@@ -220,16 +220,19 @@ def test_nonfinite_metadata_preserves_json_refusal(tmp_path, field, bad):
     """The JSON writer's ValueError must not become a planner error or a new cache hit."""
     rows = _rows()
     key = _save(tmp_path, rows)
-    document = tmp_path / "_cache/step.json"
-    before = document.read_bytes()
+    before = _stamp(tmp_path)
     value = {6: bad} if field in ("frequencies", "imaginary_freqs") else bad
-    invalid = replace(rows[0], **{field: value})
+    # A different geometry exposes a write of the sidecar before the
+    # serializer has rejected the new metadata.
+    atoms = rows[0].atoms.copy()
+    atoms.positions[0, 0] += 0.1
+    invalid = replace(rows[0], atoms=atoms, **{field: value})
     errors = []
     for decide in (None, NativePlanner().recovery):
         with _decisions.using(decide), pytest.raises(ValueError) as caught:
             _save(tmp_path, (invalid, *rows[1:]))
         errors.append((type(caught.value), str(caught.value)))
-        assert document.read_bytes() == before
+        assert _stamp(tmp_path) == before
         assert cache.load_if_valid(key=key, step_dir=tmp_path) is not None
     assert errors[0] == errors[1]
 

@@ -117,3 +117,153 @@ def test_malformed_cached_id_cannot_be_a_downstream_path(tmp_path: Path):
     path.write_text(json.dumps(doc), encoding="utf-8")
     with pytest.raises(CacheError, match="structure ID"):
         cache.load(root)
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("frequencies", []),
+        ("frequencies", {"1": 0.0, "01": 1.0}),
+        ("imaginary_freqs", {"-1": -10.0}),
+        ("frequencies", {"1": True}),
+        ("energy_hartree", True),
+        ("parent_id", 17),
+        ("resolved_from", "../another"),
+        ("terminated_normally", 0),
+        ("converged", "true"),
+        ("symbols", "H"),
+        ("symbols", [1]),
+    ],
+)
+def test_bad_scientific_metadata_is_a_cache_error(tmp_path, field, value):
+    cfg = _config(tmp_path)
+    task = cfg.steps[0]
+    root = cfg.step_dir(task)
+    step.run_step(cfg, task, _seed_state(["0"]))
+    path = root / "_cache" / "step.json"
+    data = json.loads(path.read_bytes())
+    data["structures"][0][field] = value
+    path.write_text(json.dumps(data), encoding="utf-8")
+    with pytest.raises(CacheError):
+        cache.load(root)
+
+
+@pytest.mark.parametrize(
+    "contents",
+    [
+        {},
+        "",
+        [{"structure_id": None, "kind": "output missing"}],
+        [{"structure_id": "1", "kind": "output missing", "reason": True}],
+    ],
+)
+def test_a_bad_ledger_does_not_prove_completion(tmp_path, contents):
+    ledger = cache.failed_jobs_path(tmp_path)
+    ledger.parent.mkdir()
+    ledger.write_text(json.dumps(contents), encoding="utf-8")
+    with pytest.raises(CacheError, match="failed-jobs ledger"):
+        cache.load_failure_records(tmp_path)
+
+
+@pytest.mark.parametrize(
+    "body", [None, {"files": {}}, {"files": [{"input": "a", "output": "b", "id": None}]}]
+)
+def test_damaged_manifest_is_distinct_from_no_work(tmp_path, body):
+    path = cache.manifest_path(tmp_path)
+    path.parent.mkdir()
+    path.write_text(json.dumps(body), encoding="utf-8")
+    with pytest.raises(CacheError, match="corrupt manifest"):
+        cache.load_manifest(tmp_path)
+
+
+@pytest.mark.parametrize("damage", ["missing", "key", "digest", "duplicate", "extra", "null"])
+def test_repair_never_discards_a_parent_or_its_pending_failure(tmp_path, damage):
+    cfg = _config(tmp_path)
+    task = cfg.steps[0]
+    root = cfg.step_dir(task)
+    rows = _seed_state(["0", "1"])
+    step.run_step(cfg, task, rows)
+    path = cache.manifest_path(root)
+    doc = json.loads(path.read_bytes())
+    files = doc["files"]
+    if damage == "missing":
+        files.pop()
+    elif damage == "key":
+        files[1]["row_key"] = "stale"
+    elif damage == "digest":
+        files[1]["parent_digest"] = "other"
+    elif damage == "duplicate":
+        files.append(dict(files[0], output=files[1]["output"]))
+    elif damage == "extra":
+        files.append({"input": "extra", "output": "extra.out", "id": "extra"})
+    else:
+        doc = None
+    path.write_text(json.dumps(doc), encoding="utf-8")
+    cache.failed_jobs_path(root).write_text(
+        json.dumps([{"structure_id": "1", "kind": "output missing"}]), encoding="utf-8"
+    )
+
+    def snapshot():
+        return {p: (p.stat().st_mtime_ns, p.read_bytes()) for p in root.rglob("*") if p.is_file()}
+
+    before = snapshot()
+    with pytest.raises(CacheError):
+        step.run_step(cfg, task, rows)
+    assert snapshot() == before
+    if damage in {"duplicate", "extra", "null"}:
+        with pytest.raises(CacheError):
+            step.rebuild_cache_step(cfg, task, rows)
+        assert snapshot() == before
+
+
+def test_layout_and_provenance_come_from_a_single_read(tmp_path, monkeypatch):
+    cfg = _config(tmp_path)
+    task = cfg.steps[0]
+    rows = _seed_state(["0", "1"])
+    root = cfg.step_dir(task)
+    step.run_step(cfg, task, rows)
+    path = cache.manifest_path(root)
+    original = cache.read_json
+    reads = []
+
+    def read(file, *args, **kwargs):
+        if file == path:
+            reads.append(file)
+        return original(file, *args, **kwargs)
+
+    monkeypatch.setattr(cache, "read_json", read)
+    for action in (step.run_step, step.rebuild_cache_step):
+        cache.invalidate(root)
+        reads.clear()
+        action(cfg, task, rows)
+        assert reads == [path]
+
+
+def test_legacy_repair_can_still_reparse_matching_jobs(tmp_path):
+    _write_manifest(tmp_path, 0, "0.out")
+    key = cache.StepKey(parent_ids=("0",), row_keys=("key",), parent_digests=("digest",))
+    assert cache.load_repair_inputs(tmp_path, key) == cache.load_manifest(tmp_path)
+
+
+@pytest.mark.parametrize("field", ["structures", "parent_ids"])
+def test_cache_arrays_need_record_lists(tmp_path, field):
+    cfg = _config(tmp_path)
+    task = cfg.steps[0]
+    root = cfg.step_dir(task)
+    step.run_step(cfg, task, _seed_state(["0"]))
+    path = root / "_cache" / "step.json"
+    doc = json.loads(path.read_bytes())
+    doc[field] = {}
+    path.write_text(json.dumps(doc), encoding="utf-8")
+    with pytest.raises(CacheError, match="lists"):
+        cache.load(root)
+
+
+def test_non_array_archive_member_is_a_cache_error(tmp_path):
+    import zipfile
+
+    sidecar = tmp_path / "arrays.npz"
+    with zipfile.ZipFile(sidecar, "w") as archive:
+        archive.writestr("positions.npy", b"not an array")
+    with pytest.raises(CacheError, match="sidecar"):
+        cache._read_arrays(sidecar)

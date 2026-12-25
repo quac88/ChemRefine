@@ -198,6 +198,27 @@ def test_data_are_rechecked_at_point_of_consumption(field):
     assert _split(row).train[0] is row
 
 
+@pytest.mark.parametrize("alias", [True, np.bool_(True), np.array([1.0])])
+def test_boolean_or_array_cannot_prove_a_scalar_energy(alias):
+    doc = _document()
+    doc["evaluations"][0]["energy_hartree"] = 1.0
+    with pytest.raises(ConfigError, match="scientific evidence"):
+        _receipt(doc).labels([replace(_input(), energy_hartree=alias)])
+
+
+def test_boolean_force_table_cannot_prove_zero_forces():
+    doc = _document()
+    doc["evaluations"][0]["forces_ev_per_a"] = [[0.0, 0.0, 0.0]] * 2
+    with pytest.raises(ConfigError, match="scientific evidence"):
+        _receipt(doc).labels([replace(_input(), forces_ev_per_a=np.zeros((2, 3), dtype=bool))])
+
+
+def test_rounding_the_observed_energy_cannot_lower_the_reference_precision():
+    observed = replace(_input(), energy_hartree=np.float32(-1.1))
+    with pytest.raises(ConfigError, match="scientific evidence"):
+        _receipt(_document()).labels([observed])
+
+
 def test_explicit_additions_and_no_force_table():
     doc = _document(3)
     doc["plan"][0].update(kind="docker", charge=1)

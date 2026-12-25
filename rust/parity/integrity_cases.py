@@ -184,3 +184,17 @@ def test_generated_boundary_cases(seed):
                 tuple(random.choices([False, True], k=3)) for _ in range(random.randrange(12))
             )
             assert native.input_conflict_v8(rows) is ((True, True, False) in rows)
+
+
+@pytest.mark.parametrize("damage", ["missing", "key", "digest", "duplicate", "extra", "null"])
+def test_native_repair_validates_before_any_effect(tmp_path, damage):
+    from test_integrity import test_repair_never_discards_a_parent_or_its_pending_failure as repair
+
+    planner = NativePlanner()
+    with d.using(planner.recovery):
+        repair(tmp_path, damage)
+    assert "cache" in planner.decisions
+    if damage == "key":
+        assert "rows" in planner.decisions
+    if damage == "digest":
+        assert "input-proof" in planner.decisions

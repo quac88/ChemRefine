@@ -263,9 +263,11 @@ class Throttler:
         that would be left behind if the loop ever changed.
         """
         done = tuple(finished(tuple(self._active)))
+        # Validate the whole poll before releasing the first device, including
+        # when no native planner is installed.
+        if len(set(done)) != len(done) or any(jid not in self._active for jid in done):
+            raise ValueError("unknown or duplicate job receipt")
         if done and _decisions.current() is not None:
-            # Validate the entire poll before releasing the first device. No
-            # native call sits between starting a process and registering it.
             active = tuple((jid, (cpu, gpu)) for jid, (cpu, gpu, _) in self._active.items())
             expected = [self._active[jid][:2] for jid in done]
             _decisions.resource_choice(

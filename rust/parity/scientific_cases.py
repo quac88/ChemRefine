@@ -126,6 +126,12 @@ def test_missing_evidence_and_opaque_atom_names():
         assert s.compose(opaque, (0, 2, 1)).atom_ids == ("O", r"\ud800", chr(0xD800))
 
 
+@pytest.mark.parametrize("charge, multiplicity", [(False, 1), (0, True)])
+def test_molecular_state_rejects_boolean_aliases(charge, multiplicity):
+    with pytest.raises(TypeError):
+        native.molecular_v6(b"\x02", b"\x02", [0], charge, multiplicity)
+
+
 @pytest.mark.parametrize("charge", [-1, 0, 1, 11])
 def test_full_electron_state_and_element_permutations(charge):
     for multiplicity, order in product(range(15), permutations(range(3))):

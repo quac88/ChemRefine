@@ -939,6 +939,20 @@ def test_resolve_gpu_budget_reads_an_empty_allocation_as_no_devices(monkeypatch)
     assert slurm.resolve_gpu_budget(None, local=True) == GpuBudget(0, ())
 
 
+@pytest.mark.parametrize(
+    ("grant", "devices"),
+    [
+        ("MIG-z,2, MIG-z ,GPU-a", ("MIG-z", "2", "GPU-a")),
+        ("-1", ()),
+        ("2, -1,3", ("2",)),
+    ],
+)
+def test_local_gpu_slots_count_distinct_visible_tokens(monkeypatch, grant, devices):
+    """A repeated or hidden token cannot support another concurrent job."""
+    monkeypatch.setenv("CUDA_VISIBLE_DEVICES", grant)
+    assert slurm.resolve_gpu_budget(None, local=True) == GpuBudget(len(devices), devices)
+
+
 def test_max_gpus_narrows_an_allocation_but_cannot_widen_it(monkeypatch, caplog):
     """`max_gpus` is a cap on what was granted, never a claim on more of it.
 
@@ -2136,6 +2150,27 @@ def test_a_lease_pid_that_is_no_integer_is_a_corrupt_ledger(tmp_path: Path, pid:
     path.write_text(f'[{{"id": "local-1", "host": "here", "pid": {pid}}}]', encoding="utf-8")
     with pytest.raises(CacheError, match=r"^corrupt job lease .* delete it"):
         slurm.load_leases(tmp_path)
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        "{}",
+        '""',
+        '[{"id": null, "host": "node", "pid": 42}]',
+        '[{"id": "local-3", "host": "", "pid": 42}]',
+        '[{"id": "123", "host": "node", "pid": 42}]',
+    ],
+)
+def test_a_damaged_lease_cannot_turn_a_worker_into_an_absent_scheduler_job(tmp_path, raw):
+    from chemrefine.errors import CacheError
+
+    path = slurm.lease_path(tmp_path)
+    path.parent.mkdir(parents=True)
+    path.write_text(raw, "utf-8")
+    with pytest.raises(CacheError, match=r"^corrupt job lease .* delete it"):
+        slurm.load_leases(tmp_path)
+    assert path.read_text("utf-8") == raw
 
 
 def test_a_lease_namespace_that_is_no_name_is_a_corrupt_ledger(tmp_path: Path):

@@ -1,5 +1,7 @@
 """Run the private planner boundary with the ordinary Python test dependencies."""
 
+import hashlib
+from base64 import urlsafe_b64encode
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from pathlib import Path
@@ -247,13 +249,77 @@ def test_installed_selection_is_pinned_through_nested_calls_and_resets(monkeypat
     assert load.call_count == 2
 
 
+@pytest.fixture
+def planner_files(tmp_path, monkeypatch):
+    """Model the two native wheel files and their installed RECORD entries."""
+    from chemrefine import __version__, _native
+
+    package = tmp_path / "chemrefine"
+    package.mkdir()
+    binary = package / "_chemrefine_planner_test.abi3.so"
+    source = package / "_rust.py"
+    monkeypatch.setattr(_native, "__file__", str(package / "_native.py"))
+    record = tmp_path / f"chemrefine-{__version__}.dist-info" / "RECORD"
+    record.parent.mkdir()
+    entries = ["chemrefine/__init__.py,,"]
+    for path in (binary, source):
+        data = path.name.encode()
+        path.write_bytes(data)
+        digest = urlsafe_b64encode(hashlib.sha256(data).digest()).decode().rstrip("=")
+        entries.append(f"chemrefine/{path.name},sha256={digest},{len(data)}")
+    record.write_text("\n".join(entries), encoding="utf-8")
+    return binary, source, record
+
+
+@pytest.mark.parametrize(
+    "fault",
+    [
+        "absent",
+        "symlink",
+        "adapter-symlink",
+        "missing-record",
+        "malformed-record",
+        "pure-record",
+        "truncated-binary",
+        "changed-binary",
+        "changed-adapter",
+    ],
+)
+def test_incomplete_wheel_falls_back_before_import(planner_files, tmp_path, monkeypatch, fault):
+    """A truncated shared object may crash the process during import."""
+    from chemrefine import _native
+
+    binary, source, record = planner_files
+    if fault == "absent":
+        binary.unlink()
+    elif fault in ("symlink", "adapter-symlink"):
+        path = binary if fault == "symlink" else source
+        external = path.rename(tmp_path / "external")
+        path.symlink_to(external)
+    elif fault == "missing-record":
+        record.unlink()
+    elif fault == "malformed-record":
+        record.write_text("unfinished,", encoding="utf-8")
+    elif fault == "pure-record":
+        record.write_text("chemrefine/__init__.py,,", encoding="utf-8")
+    elif fault == "truncated-binary":
+        binary.write_bytes(binary.read_bytes()[:5])
+    else:
+        path = binary if fault == "changed-binary" else source
+        path.write_bytes(path.read_bytes()[::-1])
+
+    monkeypatch.setattr(_native, "find_spec", lambda *_: pytest.fail("looked up a broken wheel"))
+    monkeypatch.setattr(_native, "import_module", lambda *_: pytest.fail("imported a broken wheel"))
+    assert _native.load() is None
+
+
 @pytest.mark.parametrize(
     "fault",
     [
         None,
-        "absent",
-        "symlink",
         "no-spec",
+        "wrong-adapter-origin",
+        "wrong-adapter-file",
         "wrong-origin",
         "wrong-file",
         "version",
@@ -266,26 +332,20 @@ def test_installed_selection_is_pinned_through_nested_calls_and_resets(monkeypat
         "incompatible",
     ],
 )
-def test_default_requires_a_compatible_bundled_planner(tmp_path, monkeypatch, fault):
+def test_default_requires_a_compatible_bundled_planner(planner_files, monkeypatch, fault):
     """Do not import a stand-alone binding or replay work when selection fails."""
     from chemrefine import __version__, _native
 
-    binary = tmp_path / "_chemrefine_planner_test.abi3.so"
-    monkeypatch.setattr(_native, "__file__", str(tmp_path / "_native.py"))
-    if fault == "symlink":
-        external = tmp_path / "external.so"
-        external.touch()
-        binary.symlink_to(external)
-    elif fault != "absent":
-        binary.touch()
-
+    binary, source, _ = planner_files
     spec = Mock(origin="elsewhere" if fault == "wrong-origin" else str(binary))
-    find = Mock(return_value=None if fault == "no-spec" else spec)
+    adapter_spec = Mock(origin="elsewhere" if fault == "wrong-adapter-origin" else str(source))
+    find = Mock(side_effect=[None if fault == "no-spec" else spec, adapter_spec])
     monkeypatch.setattr(_native, "find_spec", find)
     binding = Mock(PACKAGE_VERSION="old" if fault == "version" else __version__)
     binding.CONTRACT_VERSION = {"older-contract": 7, "noninteger-contract": 8.0}.get(fault, 8)
     binding.__file__ = "elsewhere" if fault == "wrong-file" else str(binary)
     adapter = Mock(CONTRACT_VERSION=7 if fault == "older-adapter" else 8)
+    adapter.__file__ = "elsewhere" if fault == "wrong-adapter-file" else str(source)
     if fault == "unversioned-adapter":
         del adapter.CONTRACT_VERSION
     if fault == "incompatible":
@@ -300,13 +360,11 @@ def test_default_requires_a_compatible_bundled_planner(tmp_path, monkeypatch, fa
     with _workflow.selection():
         expected = adapter.attach.return_value if fault is None else None
         assert _workflow.candidate.get() is expected
-    if fault in ("absent", "symlink"):
-        find.assert_not_called()
-    if fault in ("absent", "symlink", "no-spec", "wrong-origin"):
+    if fault in ("no-spec", "wrong-origin", "wrong-adapter-origin"):
         imports.assert_not_called()
     if fault in ("older-contract", "noninteger-contract"):
         imports.assert_called_once_with("chemrefine._chemrefine_planner_test")
-    if fault in ("older-adapter", "unversioned-adapter"):
+    if fault in ("older-adapter", "unversioned-adapter", "wrong-adapter-file"):
         adapter.attach.assert_not_called()
     if fault is None:
         assert imports.call_args_list == [

@@ -291,13 +291,23 @@ class Receipt:
         ids = row.atoms.arrays.get("atom_id")
         positions = np.asarray(ev.positions_angstrom, dtype="<f8")
         forces = row.forces_ev_per_a
+        # Equality alone would let True stand for 1.0 or a one-element
+        # array stand for a scalar in a verified training pair.
+        energy = row.energy_hartree
+        if (
+            isinstance(energy, bool)
+            or not isinstance(energy, (int, float, np.integer, np.floating))
+            or (forces is not None and forces.dtype.kind not in "iuf")
+        ):
+            raise ValueError("invalid numeric labels")
         if (
             (ids is not None and tuple(ids.tolist()) != ev.atom_ids)
             or (inv is not None and inv.symbols != tuple(row.atoms.get_chemical_symbols()))
             or row.parent_id != (inv.parent_id if inv else None)
             or row.resolved_from != (ev.sampling.resolved_from if ev.sampling else None)
             or not np.array_equal(positions, row.atoms.positions)
-            or row.energy_hartree != ev.energy_hartree
+            # Scalar comparison can round the reference down to float32.
+            or not np.array_equal(energy, ev.energy_hartree)
             or (forces is None) != (ev.forces_ev_per_a is None)
             or (
                 forces is not None

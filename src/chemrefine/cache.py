@@ -639,7 +639,14 @@ def _freq_record(table: dict[int, float] | None) -> dict[str, float] | None:
 
 def _freq_from_record(raw: Any) -> dict[int, float] | None:
     """The inverse of :func:`_freq_record` — mode indices back to the ints they are."""
-    return None if raw is None else {int(mode): cm1 for mode, cm1 in raw.items()}
+    if raw is None:
+        return None
+    if not isinstance(raw, dict):
+        raise ValueError("expected a mode table")
+    values = {int(mode): cm1 for mode, cm1 in raw.items()}
+    if len(values) != len(raw) or any(index < 0 for index in values):
+        raise ValueError("ambiguous or negative mode index")
+    return values
 
 
 def structure_from_record(d: dict[str, Any]) -> Structure:
@@ -706,12 +713,13 @@ def write_json(path: Path, data: Any, *, indent: int | None = 2) -> None:
     answer every file of the run's tree gives; :class:`CacheError` is this module's verdict
     on what it reads, proves or stores.
     """
+    write_tree_file(path, _json_text(data, indent), atomic=True)
+
+
+def _json_text(data: Any, indent: int | None) -> str:
+    """Prepare a complete JSON document before committing any member of a cache pair."""
     separators = None if indent is not None else _COMPACT_SEPARATORS
-    write_tree_file(
-        path,
-        json.dumps(data, indent=indent, separators=separators, allow_nan=False),
-        atomic=True,
-    )
+    return json.dumps(data, indent=indent, separators=separators, allow_nan=False)
 
 
 def _npz_bytes(arrays: _SidecarArrays) -> bytes:
@@ -747,7 +755,12 @@ def _read_arrays(path: Path) -> Any:
         # collector — a ``ResourceWarning`` on every torn sidecar. Owned by this ``with``,
         # the handle closes on every exit below.
         with path.open("rb") as handle, np.load(handle, allow_pickle=False) as loaded:
-            return {key: loaded[key] for key in loaded.files}
+            arrays = {key: loaded[key] for key in loaded.files}
+            if len(arrays) != len(loaded.files) or not all(
+                isinstance(block, np.ndarray) for block in arrays.values()
+            ):
+                raise ValueError("ambiguous or invalid array members")
+            return arrays
     except FileNotFoundError:
         raise CacheError(
             f"step cache at {path.parent} has no {path.name}; rebuild the step"
@@ -882,10 +895,13 @@ def save(
     # `_cache/` atomic, and a step is re-saved whenever `resume` repairs one, which leaves the
     # previous document beside the new sidecar. `arrays_digest` is what makes the pair
     # provable rather than merely likely.
+    # A serialization failure is knowable before either replace. Previously
+    # it could leave an older valid document beside a new, incompatible sidecar.
+    metadata = _json_text(document, None)
     with _decisions.cache_write(results, "arrays"):
         write_tree_file(_arrays_path(step_dir), _npz_bytes(arrays), atomic=True)
     with _decisions.cache_write(results, "metadata"):
-        write_json(_cache_path(step_dir), document, indent=None)
+        write_tree_file(_cache_path(step_dir), metadata, atomic=True)
     logger.info("saved step %d cache (fingerprint %s)", step_cfg.step, key.fingerprint)
 
 
@@ -1050,6 +1066,13 @@ def load(step_dir: Path) -> StepCache | None:
                 f"expected {CACHE_FORMAT_VERSION}"
             )
         records = data["structures"]
+        if not isinstance(records, list) or not isinstance(data["parent_ids"], list):
+            raise ValueError("expected lists of structures and parents")
+        for row in records:
+            if not isinstance(row["symbols"], list) or not all(
+                isinstance(symbol, str) for symbol in row["symbols"]
+            ):
+                raise ValueError("invalid element symbols")
         # Arrays come from the sidecar or not at all: the document holds none, so an absent
         # sidecar is an error, not a fallback.
         arrays = _read_arrays(_arrays_path(step_dir))
@@ -1062,6 +1085,17 @@ def load(step_dir: Path) -> StepCache | None:
         for structure in structures:
             if not isinstance(structure.id, str) or not _integrity.safe_component(structure.id):
                 raise CacheError(f"invalid structure ID in cache at {path}")
+            if any(
+                name is not None
+                and (not isinstance(name, str) or not _integrity.safe_component(name))
+                for name in (structure.parent_id, structure.resolved_from)
+            ):
+                raise CacheError(f"invalid structure lineage in cache at {path}")
+            if any(
+                flag is not None and type(flag) is not bool
+                for flag in (structure.converged, structure.terminated_normally)
+            ):
+                raise CacheError(f"invalid calculation status in cache at {path}")
             energies = (
                 structure.energy_hartree,
                 structure.gibbs_hartree,
@@ -1075,6 +1109,8 @@ def load(step_dir: Path) -> StepCache | None:
                 for value in table.values()
             )
             supplied = (*(e for e in energies if e is not None), *modes)
+            if not all(type(value) in (int, float) for value in supplied):
+                raise CacheError(f"invalid energy or frequency in cache at {path}")
             finite = all(math.isfinite(value) for value in supplied)
             if not _decisions.choose(_decisions.Measurements(energies, modes), finite):
                 raise CacheError(f"non-finite energy or frequency in cache at {path}")
@@ -1268,6 +1304,13 @@ class _Manifest:
     records: tuple[_ManifestRecord, ...]
 
 
+def _job_id(value: object) -> str:
+    """Keep legacy numeric IDs without manufacturing names out of nulls or containers."""
+    if type(value) not in (str, int):
+        raise TypeError("invalid job ID")
+    return str(value)
+
+
 def _read_manifest(step_dir: Path) -> _Manifest | None:
     """Read a step's manifest once, for both public readers; ``None`` when there is none.
 
@@ -1286,17 +1329,20 @@ def _read_manifest(step_dir: Path) -> _Manifest | None:
     without ambiguity.
     """
     path = manifest_path(step_dir)
-    data = read_json(path, None, label="manifest")
-    if data is None:
+    absent = object()
+    data = read_json(path, absent, label="manifest")
+    if data is absent:
         return None
     if not isinstance(data, dict):
         raise CacheError(f"corrupt manifest at {path}: not a JSON object")
     try:
+        if not isinstance(data["files"], list):
+            raise TypeError("files must be a list")
         records = tuple(
             _ManifestRecord(
                 input=_anchor(rec["input"], step_dir),
                 output=_anchor(rec["output"], step_dir),
-                id=str(rec["id"]),
+                id=_job_id(rec["id"]),
                 row_key=str(rec["row_key"]) if "row_key" in rec else None,
                 parent_digest=str(rec.get("parent_digest", "")),
             )
@@ -1304,6 +1350,8 @@ def _read_manifest(step_dir: Path) -> _Manifest | None:
         )
     except (KeyError, TypeError) as e:
         raise CacheError(f"corrupt manifest at {path}: {e}") from e
+    if len({rec.id for rec in records}) != len(records):
+        raise CacheError(f"corrupt manifest at {path}: duplicate job ID")
     for record in records:
         if not _integrity.safe_component(record.id):
             raise CacheError(f"corrupt manifest at {path}: invalid job ID")
@@ -1325,10 +1373,21 @@ def load_manifest_provenance(step_dir: Path) -> ManifestProvenance:
     manifest of the wrong shape is :func:`_read_manifest`'s :class:`CacheError` — the same
     one :func:`load_manifest` raises over the same file.
     """
+    return load_manifest_snapshot(step_dir)[1]
+
+
+def load_manifest(step_dir: Path) -> StepInputs | None:
+    """Return the persisted job triples or None if no manifest exists."""
+    return load_manifest_snapshot(step_dir)[0]
+
+
+def load_manifest_snapshot(step_dir: Path) -> tuple[StepInputs | None, ManifestProvenance]:
+    """Bind job paths to one manifest read for incremental resume and explicit rebuild in step."""
     manifest = _read_manifest(step_dir)
     if manifest is None:
-        return ManifestProvenance(fingerprint="", search_key="", rows={})
-    return ManifestProvenance(
+        return None, ManifestProvenance(fingerprint="", search_key="", rows={})
+    inputs = StepInputs(files=tuple((r.input, r.output, r.id) for r in manifest.records))
+    provenance = ManifestProvenance(
         fingerprint=manifest.fingerprint,
         search_key=manifest.search_key,
         rows={
@@ -1337,20 +1396,30 @@ def load_manifest_provenance(step_dir: Path) -> ManifestProvenance:
             if rec.row_key is not None
         },
     )
+    return inputs, provenance
 
 
-def load_manifest(step_dir: Path) -> StepInputs | None:
-    """Rehydrate :class:`StepInputs` from the persisted manifest, or ``None``.
+def load_repair_inputs(step_dir: Path, key: StepKey) -> StepInputs | None:
+    """Recheck the manifest before step or NMS recovery repairs a cache hit.
 
-    The job triples of :func:`_read_manifest`'s reading: its anchoring is what lets a
-    moved tree find its own outputs, and its :class:`CacheError` for a malformed document
-    or a record missing a field is what makes a corrupt manifest fatal rather than
-    silently re-parsed as an empty batch.
+    An interrupted run can leave the previous cache alongside a newer manifest.
+    Refuse a missing or changed row before parsing, archiving or clearing the ledger.
+    Older manifests that carry only the layout still need the expected job IDs.
     """
-    manifest = _read_manifest(step_dir)
-    if manifest is None:
+    inputs, proof = load_manifest_snapshot(step_dir)
+    if inputs is None:
         return None
-    return StepInputs(files=tuple((rec.input, rec.output, rec.id) for rec in manifest.records))
+    current = key.manifest_rows()
+    if {job[2] for job in inputs.files} != current.keys():
+        raise CacheError(f"cannot repair {step_dir}: manifest jobs disagree with cached parents")
+    if proof.rows:
+        _integrity.check_inputs(current, proof.rows)
+        changed = sorted(
+            sid for sid in current if sid not in proof.rows or current[sid][0] != proof.rows[sid][0]
+        )
+        if _decisions.choose(_decisions.Rows("resume", current, proof.rows), changed):
+            raise CacheError(f"cannot repair {step_dir}: manifest rows disagree with the cache")
+    return inputs
 
 
 def _anchor(text: str, step_dir: Path) -> Path:
@@ -1410,7 +1479,17 @@ def load_failure_records(step_dir: Path) -> list[FailureRecord]:
     path = failed_jobs_path(step_dir)
     raw = read_json(path, [], label="failed-jobs ledger")
     try:
-        return [FailureRecord.from_json(rec) for rec in raw]
+        if not isinstance(raw, list):
+            raise TypeError("expected a list")
+        records = [FailureRecord.from_json(rec) for rec in raw]
+        for record in records:
+            if (
+                not isinstance(record.structure_id, str)
+                or not _integrity.safe_component(record.structure_id)
+                or not isinstance(record.reason, str)
+            ):
+                raise ValueError("invalid failure record")
+        return records
     except (KeyError, TypeError, ValueError) as e:
         raise CacheError(f"corrupt failed-jobs ledger at {path}: {e!r}") from e
 

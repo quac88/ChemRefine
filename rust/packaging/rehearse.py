@@ -106,10 +106,24 @@ print(chemrefine.__version__, sys.argv[1], sys.version.split()[0])
             shadow.write_text("raise AssertionError('unverified module loaded')", encoding="utf-8")
             self.replay("resume", directory, "python")
             shadow.unlink()
+            # A truncated ELF with a valid header can kill the process inside
+            # the dynamic loader, before Python has an exception to handle.
+            binary.write_bytes(original[: len(original) // 2])
+            self.replay("resume", directory, "python")
             binary.write_bytes(b"damaged shared object")
             self.replay("resume", directory, "python")
         finally:
             binary.write_bytes(original)
+        adapter = binary.with_name("_rust.py")
+        source = adapter.read_bytes()
+        try:
+            adapter.write_bytes(source[: len(source) // 2])
+            self.replay("resume", directory, "python")
+            # A same-size copy must also match the installed wheel's digest.
+            adapter.write_bytes(source[:-1] + b" ")
+            self.replay("resume", directory, "python")
+        finally:
+            adapter.write_bytes(source)
         self.replay("resume", directory, "rust")
 
 

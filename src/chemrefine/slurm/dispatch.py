@@ -195,7 +195,16 @@ def _inherited_devices() -> tuple[str, ...] | None:
     raw = os.environ.get("CUDA_VISIBLE_DEVICES")
     if raw is None:
         return None
-    return tuple(token for token in (part.strip() for part in raw.split(",")) if token)
+    # A repeated token still names one slot. The -1 sentinel hides everything
+    # after it, which must stay hidden when a child receives just one token.
+    devices: dict[str, None] = {}
+    for part in raw.split(","):
+        device = part.strip()
+        if device == "-1":
+            break
+        if device:
+            devices[device] = None
+    return tuple(devices)
 
 
 @functools.lru_cache(maxsize=1)
@@ -511,15 +520,20 @@ def load_leases(step_dir: Path) -> list[JobLease]:
     path = lease_path(step_dir)
     try:
         raw = json.loads(path.read_text(encoding="utf-8"))
-        return [
-            JobLease(
-                str(r["id"]),
-                str(r["host"]),
-                _recorded_pid(r.get("pid")),
-                _recorded_namespace(r.get("pidns")),
+        if not isinstance(raw, list):
+            raise TypeError("expected a list of job leases")
+        leases = []
+        for row in raw:
+            job_id, host = row["id"], row["host"]
+            if not all(isinstance(s, str) and s.strip() for s in (job_id, host)):
+                raise TypeError("expected a job ID and host as nonempty strings")
+            lease = JobLease(
+                job_id, host, _recorded_pid(row.get("pid")), _recorded_namespace(row.get("pidns"))
             )
-            for r in raw
-        ]
+            if not lease.local and (lease.pid is not None or lease.namespace is not None):
+                raise ValueError("scheduler lease carries a local process identity")
+            leases.append(lease)
+        return leases
     except FileNotFoundError:
         return []
     except OSError as e:

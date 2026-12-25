@@ -1,7 +1,7 @@
 //! Translate private scientific metadata. Numerical arrays stay in Python.
 
 use chemrefine_core::scientific::{self, AtomMap, Convention, Label, Pair, Provenance, Unit};
-use pyo3::exceptions::PyValueError;
+use pyo3::exceptions::{PyTypeError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::PyInt;
 
@@ -80,24 +80,29 @@ fn lineage_v6(
     .ok_or_else(|| PyValueError::new_err("frame outside fan-out"))
 }
 
-type Rows<'py> = Vec<Bound<'py, PyInt>>;
+pub(super) type Rows<'py> = Vec<Bound<'py, PyInt>>;
 
 #[pyfunction]
 fn molecular_v6(
     source: &[u8],
     evaluated: &[u8],
     rows: Rows<'_>,
-    charge: i64,
-    multiplicity: u64,
+    charge: &Bound<'_, PyInt>,
+    multiplicity: &Bound<'_, PyInt>,
 ) -> PyResult<bool> {
+    if !charge.is_exact_instance_of::<PyInt>() || !multiplicity.is_exact_instance_of::<PyInt>() {
+        return Err(PyTypeError::new_err(
+            "expected integer charge and multiplicity",
+        ));
+    }
     let state = scientific::MolecularState {
-        charge,
-        multiplicity,
+        charge: charge.extract()?,
+        multiplicity: multiplicity.extract()?,
     };
     Ok(state.compatible(source, evaluated, &indices(&rows)?))
 }
 
-fn indices(rows: &Rows<'_>) -> PyResult<Vec<usize>> {
+pub(super) fn indices(rows: &[Bound<'_, PyInt>]) -> PyResult<Vec<usize>> {
     rows.iter().map(super::step_number).collect()
 }
 

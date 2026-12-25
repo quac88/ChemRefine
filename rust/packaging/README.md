@@ -16,8 +16,12 @@ downloads a planner at startup or asks the user to build one.
 ## How selection works
 
 Both wheels use the [same selector](../../src/chemrefine/_native.py). It only
-accepts a regular file beside the Python package with a matching import origin
-and package version. A separately installed test binding cannot enable Rust.
+loads the compiled library and adapter when both are regular files inside the
+package with matching import origins. Before either import, the selector checks
+both sizes and SHA-256 digests against the installed wheel's RECORD. A partial
+library can otherwise crash the dynamic loader. The selector uses Python if
+RECORD is missing, a rollback leaves unlisted files or the package version
+differs. A separately installed test binding cannot enable Rust.
 The CLI, API, extras and backend environment markers have the same contract.
 
 The [builder](build_candidate.py) creates the ordinary pair first. It uses Maturin's

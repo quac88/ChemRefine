@@ -6,7 +6,7 @@ use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::PyInt;
 
-use super::scientific::{energy_kind, pair_name};
+use super::scientific::{energy_kind, indices, pair_name, Rows};
 
 type Row = (Vec<u8>, Option<Vec<u8>>, [bool; 4]);
 
@@ -86,15 +86,15 @@ fn modes_v7(random: bool, tensor: bool, frequencies: bool) -> &'static str {
 fn column_v7(
     index: &Bound<'_, PyInt>,
     columns: &Bound<'_, PyInt>,
-    positions: Vec<usize>,
-    vector: Vec<usize>,
+    positions: Rows<'_>,
+    vector: Rows<'_>,
 ) -> PyResult<&'static str> {
     Ok(
         match handoff::column(
             super::step_number(index)?,
             super::step_number(columns)?,
-            &positions,
-            &vector,
+            &indices(&positions)?,
+            &indices(&vector)?,
         ) {
             Column::Ready => "ready",
             Column::Outside => "outside",

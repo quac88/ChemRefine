@@ -201,7 +201,7 @@ def test_interrupted_resume(compare, interrupt):
     def scenario(root, patch):
         case, config, step, jobs = _start(root, patch)
         _seeds(config.input, [1, 9, 3])
-        manifest, write = cache.save_manifest, cache.write_json
+        manifest, write = cache.save_manifest, cache.write_tree_file
 
         def stamp(*args, **kwargs):
             assert (step / "1" / "attempt1" / "step1_1.out").is_file()
@@ -218,7 +218,7 @@ def test_interrupted_resume(compare, interrupt):
 
         with patch.context() as fault, pytest.raises(InterruptedError):
             fault.setattr(cache, "save_manifest", stamp)
-            fault.setattr(cache, "write_json", commit)
+            fault.setattr(cache, "write_tree_file", commit)
             recovery.execute(config, Action.RESUME)
         if interrupt == "after-sidecar":
             with pytest.raises(CacheError):

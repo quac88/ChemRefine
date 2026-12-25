@@ -67,8 +67,9 @@ records themselves and the original file formats. No progress file is added.
 | Failures and repaired rows | Write the union, updating current failures | Replace it with just the current failures |
 | Failures and an unreadable ledger | Preserve the unreadable file | Replace it with the current failures |
 
-Preparation applies the failure policy and orders the results. Only then can
-Python write `arrays.npz` followed by `step.json`. A raised exception stops the
+Preparation applies the failure policy and orders the results. Python encodes
+all the metadata before replacing either member of an existing pair. It then
+writes `arrays.npz` followed by `step.json`. A raised exception stops the
 sequence even if a rename already took effect. On restart the existing digest
 check detects arrays from a different save. A new driver can use either planner.
 These checks cover interrupted drivers and refused writes. They do not make
@@ -102,7 +103,9 @@ same manifests, outputs and failure records as before.
 
 The Python throttler owns the active job IDs, demand and device tokens. Rust
 checks a snapshot before submission and before Python releases any completed
-charges. It checks the first free token in the inherited order. Hardware probes,
+charges. Local device tokens are distinct and retain their inherited order.
+A duplicate active scheduler ID stops submission and preserves the batch
+receipt. A malformed completion list releases no charges. Hardware probes,
 processes, scheduler calls, deadlines and cleanup stay with Python. Counts outside
 the native unsigned 64-bit range retain Python's exact arithmetic.
 
@@ -156,6 +159,10 @@ math. Random mode selection distinguishes an absent frequency table from a
 reported empty table.
 
 For a cache hit, the saved parent IDs must agree with the ordered inputs.
+Before repairing a hit, the driver checks that the manifest still names
+those jobs and that any recorded row keys and parent digests agree. Each
+decision reads paths and provenance from one snapshot. A damaged manifest
+or ledger cannot stand in for an empty one.
 An artifact step passes its inputs through, so its saved result also supplies
 a copy of its training labels. Compare those inputs including force shape and
 float64 bytes before reusing a product or rebuilding a matching cache. The

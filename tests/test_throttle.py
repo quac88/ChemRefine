@@ -194,6 +194,17 @@ def test_a_wait_sleeps_until_something_actually_finishes():
     assert t.active_jobs == ("b",)
 
 
+@pytest.mark.parametrize("receipts", [("a", "unknown"), ("a", "a")])
+def test_a_bad_poll_releases_no_partial_charges(receipts):
+    t = Throttler(max_cores=8, gpus=GpuBudget(1, ("GPU-a",)))
+    t.register("a", 4, gpus=1, device="GPU-a")
+    t.register("b", 4)
+    with pytest.raises(ValueError, match="unknown or duplicate job receipt"):
+        t.wait_for_completion(finished=lambda _: receipts)
+    assert t.active_jobs == ("a", "b")
+    assert t.cores_in_use == 8 and t.gpus_in_use == 1
+
+
 def test_reap_logs_freed_cores(caplog):
     """The reap log line announcing freed cores must fire when a job completes."""
     import logging as _logging

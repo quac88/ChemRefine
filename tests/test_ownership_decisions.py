@@ -1,5 +1,6 @@
 """No competing driver or uncertain queue response may release a live owner."""
 
+import os
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 from subprocess import CompletedProcess
@@ -7,7 +8,7 @@ from threading import Barrier, Event
 from unittest.mock import Mock
 
 import pytest
-from test_pipeline import _config, _plant_leases
+from test_pipeline import _config, _plant_leases, _write_lock
 
 from chemrefine import _decisions, _ownership, pipeline, slurm
 from chemrefine.errors import ChemRefineError, RunLockError
@@ -51,6 +52,27 @@ def test_simultaneous_threads_claim_once(tmp_path):
         attempts = [pool.submit(contend) for _ in range(6)]
         assert sum(f.result(timeout=30) for f in attempts) == 1
     assert list(tmp_path.iterdir()) == []
+
+
+def test_another_host_with_the_same_pid_keeps_its_linked_claim(tmp_path):
+    """A driver paused after linking still has two names for its lock record."""
+    lock = _write_lock(tmp_path, host="other-node", pid=os.getpid())
+    original = lock.read_bytes()
+    claim = pipeline._claim_path(lock, "claim")
+    claim.hardlink_to(lock)
+    with pytest.raises(RunLockError, match="other-node"), pipeline.run_lock(tmp_path):
+        pytest.fail("a competing driver entered")
+    assert claim.read_bytes() == lock.read_bytes() == original
+
+
+def test_child_unwinding_an_inherited_context_cannot_release_parent_lock(tmp_path, monkeypatch):
+    """Simulate a fork inside a run, followed by the child's exit from the with block."""
+    lock = tmp_path / pipeline.RUN_LOCK_NAME
+    parent = os.getpid()
+    with pipeline.run_lock(tmp_path):
+        original = lock.read_bytes()
+        monkeypatch.setattr(os, "getpid", lambda: parent + 1)
+    assert lock.read_bytes() == original
 
 
 def test_queue_evidence_uses_exact_incoming_ordinals(monkeypatch):
