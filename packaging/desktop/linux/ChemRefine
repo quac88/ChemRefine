@@ -1,0 +1,6 @@
+#!/bin/sh
+# Resolve the launcher even when reached via /usr/bin or a desktop shortcut.
+set -eu
+file=$(/usr/bin/readlink -f -- "$0")
+dir=${file%/*}
+exec "$dir/python/bin/python3" -I -B -X utf8 "$dir/launch.py" "$@"

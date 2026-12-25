@@ -1,0 +1,154 @@
+name: Standalone desktop
+
+on:
+  push:
+    branches: [main, codex/integrated-python]
+    paths:
+      - 'packaging/desktop/**'
+      - '.github/workflows/standalone.yml'
+      - 'scripts/desktop_smoke.py'
+  workflow_dispatch:
+    inputs:
+      preview:
+        type: boolean
+        description: Publish verified installers to a new GitHub prerelease
+        default: false
+
+permissions:
+  contents: read
+
+env:
+  EDITION: ${{ github.ref == 'refs/heads/main' && 'main' || 'python' }}
+  PYTHONUTF8: "1"
+  OMP_NUM_THREADS: "1"
+  OPENBLAS_NUM_THREADS: "1"
+
+jobs:
+  package:
+    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/codex/integrated-python'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-2025
+            target: windows-x86_64
+          - os: macos-15
+            target: macos-arm64
+          - os: macos-15-intel
+            target: macos-x86_64
+          - os: ubuntu-24.04
+            target: linux-x86_64
+    name: Package and install ${{ matrix.target }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    env:
+      TARGET: ${{ matrix.target }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Install host tools for the GTK build and display test
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb xauth desktop-file-utils python3-gi python3-gi-cairo gir1.2-webkit2-4.1
+      - name: Build the application's wheel from this checkout
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -I -m pip install build==1.6.1 hatchling==1.33.0
+          if [[ "$TARGET" == linux-x86_64 && "$EDITION" == main ]]; then
+            export RUSTUP_TOOLCHAIN=1.87.0
+            rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+            python -I -m pip install wheel==0.48.0 maturin==1.17.0
+            python -I rust/packaging/build_candidate.py packages
+            mkdir wheels
+            cp packages/candidate/*.whl wheels/
+          else
+            python -I -m build --no-isolation --wheel --outdir wheels
+          fi
+      - name: Verify interpreter and dependency hashes, install offline, run self-test
+        shell: python
+        run: |
+          import os, pathlib, subprocess, sys, tomllib
+          args = os.environ
+          root = pathlib.Path(args["RUNNER_TEMP"])
+          version = tomllib.loads(pathlib.Path("pyproject.toml").read_text("utf-8"))["project"]["version"]
+          with open(args["GITHUB_ENV"], "a", encoding="utf-8") as out:
+              print(f"VERSION={version}", file=out)
+              print(f"STEM=ChemRefine-{version}-{args['EDITION']}-{args['TARGET']}", file=out)
+          subprocess.run([
+              sys.executable, "-I", "packaging/desktop/bundle.py",
+              "--target", args["TARGET"], "--edition", args["EDITION"],
+              "--revision", args["GITHUB_SHA"], "--wheels", "wheels",
+              "--payload", str(root / "app"), "--cache", str(root / "inputs"),
+          ], check=True)
+      - name: Open the private WebKit window and verify the workflow library
+        if: runner.os == 'Linux'
+        run: timeout 90 xvfb-run -a "$RUNNER_TEMP/app/python/bin/python3" -I -B scripts/desktop_smoke.py --bundled
+      - name: Build, install, launch and remove the Windows application
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          ./packaging/desktop/windows/build.ps1 -Payload "$env:RUNNER_TEMP/app" -Output "$env:RUNNER_TEMP/installers" -Stem $env:STEM -Edition $env:EDITION -Version $env:VERSION
+      - name: Build and test the mounted disk image
+        if: runner.os == 'macOS'
+        run: bash packaging/desktop/macos/build.sh "$RUNNER_TEMP/app" "$RUNNER_TEMP/installers" "$STEM" "$EDITION" "$VERSION"
+      - name: Build and test the Debian package and portable installation
+        if: runner.os == 'Linux'
+        run: bash packaging/desktop/linux/build.sh "$RUNNER_TEMP/app" "$RUNNER_TEMP/installers" "$STEM" "$EDITION" "$VERSION"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: standalone-${{ matrix.target }}
+          path: ${{ runner.temp }}/installers/*
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+  preview:
+    needs: package
+    if: >-
+      github.repository == 'quac88/ChemRefine' &&
+      (inputs.preview || (github.event_name == 'push' &&
+      contains(github.event.head_commit.message, '[desktop-preview]')))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: standalone-*
+          merge-multiple: true
+          path: installers
+      - name: Publish the tested files without replacing another release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        working-directory: installers
+        run: |
+          set -euo pipefail
+          files=(ChemRefine-*-"$EDITION"-windows-x86_64.exe ChemRefine-*-"$EDITION"-macos-arm64.dmg
+                 ChemRefine-*-"$EDITION"-macos-x86_64.dmg ChemRefine-*-"$EDITION"-linux-x86_64.deb
+                 ChemRefine-*-"$EDITION"-linux-x86_64.tar.gz)
+          [[ ${#files[@]} == 5 ]]
+          for file in "${files[@]}"; do test -s "$file"; done
+          sha256sum "${files[@]}" > SHA256SUMS
+          tag="desktop-$EDITION-${GITHUB_SHA:0:12}"
+          cat > "$RUNNER_TEMP/notes" <<EOF
+          Standalone **$EDITION** preview. Python, desktop dependencies and example workflows are included.
+          No separate Python installation or Docker is required.
+
+          * **Windows x64** — download the EXE. Run it and open ChemRefine from the Start menu.
+          * **macOS 14+** — use the arm64 DMG on Apple silicon, x86_64 on Intel. Drag the app to Applications.
+          * **Ubuntu 24.04 x64** — open the DEB with the system installer. For a user-only installation, extract the tar.gz and run ChemRefine or install.sh.
+
+          These test builds lack an Authenticode certificate and Apple notarization. Operating system policies can block them. Use the browser fallback if a native renderer is unavailable. Compute engines and remote services are separate.
+
+          [Install, run and uninstall](https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_SHA/packaging/desktop/README.md) · [Source](https://github.com/$GITHUB_REPOSITORY/tree/$GITHUB_SHA)
+          EOF
+          gh release create "$tag" "${files[@]}" SHA256SUMS --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" --prerelease --latest=false --title "ChemRefine Desktop · $EDITION · ${GITHUB_SHA:0:12}" \
+            --notes-file "$RUNNER_TEMP/notes"

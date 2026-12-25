@@ -17,8 +17,18 @@ def main() -> None:
             os.environ[name] = temp
         os.environ.update(PYWEBVIEW_GUI="gtk", LIBGL_ALWAYS_SOFTWARE="1")
         # Ubuntu 24.04's system GTK bindings match the Python 3.12 desktop job.
-        sys.path.append("/usr/lib/python3/dist-packages")
+        if "--bundled" not in sys.argv:
+            sys.path.append("/usr/lib/python3/dist-packages")
         import webview
+
+        if "--bundled" in sys.argv:
+            from importlib import import_module
+            from pathlib import Path
+
+            gi = import_module("gi")
+            for module in (gi, webview):
+                if not Path(module.__file__).is_relative_to(sys.prefix):
+                    raise RuntimeError("Renderer was imported from outside the package.")
 
         from chemrefine import desktop
 

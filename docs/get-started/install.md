@@ -9,6 +9,14 @@ For molecular Qiskit calculations, install `chemrefine[qiskit]` or provision the
 managed `qiskit` backend. See [Qiskit installation](../engines/installing.md#qiskit-nature)
 for optional providers and [the H2 tutorial](../tutorials/qiskit.md) for a first run.
 
+## Desktop installers for this fork
+
+Choose a ChemRefine Desktop preview from [GitHub Releases](https://github.com/quac88/ChemRefine/releases).
+The Windows EXE, macOS disk images and Linux packages include their own Python runtime.
+Check the release notes for OS requirements and signing status. See
+[supported platforms](#supported-platforms) for execution options and storage. The Python installation steps
+below are for developers and CLI users.
+
 ## Requirements
 
 --8<-- "README.md:requirements"
@@ -122,8 +130,7 @@ include `python3-gi`, `python3-gi-cairo` and `gir1.2-webkit2-4.1`. The chosen
 interpreter must be able to import these bindings. See the
 [pywebview installation notes](https://pywebview.flowrl.com/guide/installation.html).
 If a native window cannot start, the launcher tries a graphical browser.
-Use `chemrefine gui --no-browser` on a headless host. The preview is
-distributed as a Python package. It still needs a suitable interpreter.
+Use `chemrefine gui --no-browser` on a headless host. This source-install route requires Python. The standalone packages include it.
 
 ### Run from Windows
 

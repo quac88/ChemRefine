@@ -31,6 +31,9 @@ for those and the full map.
 
 ### Added
 
+- Standalone desktop installers for Windows x64, macOS 14+ on Apple silicon and Intel,
+  and Ubuntu x64. Both editions include a relocatable interpreter, locked desktop
+  dependencies and workflow examples. Native package jobs check installation and startup.
 - `chemrefine-desktop` opens the builder in a private window with browser
   fallback. Automatic launches use a one-time authorization code.
 - Platform-specific user storage, Windows private file and locking support,

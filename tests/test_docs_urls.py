@@ -154,6 +154,13 @@ def test_every_self_referential_url_names_the_canonical_owner():
         for m in _OWNER_RE.finditer(text):
             found += 1
             owner = m.group(1) or m.group(2)
+            # This fork distributes its own desktop installers. Only the two
+            # download links point at the fork. Upstream source and security
+            # references must still use the canonical project owner.
+            if path in (_REPO_ROOT / "README.md", _DOCS / "get-started/install.md") and (
+                text.startswith("https://github.com/quac88/ChemRefine/releases)", m.start())
+            ):
+                continue
             if owner != _ORG:
                 wrong.append(f"{_where(path, text, m.start())} -> {owner}/{_PROJECT}")
     assert found, "no URLs naming this project were found — the scanner itself has broken"

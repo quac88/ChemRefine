@@ -266,3 +266,22 @@ def test_imported_workspace_anchors_relative_paths_after_loading(tmp_path):
     assert cfg.scratch_dir == project / "Scratch Data"
     assert cfg.input == project / "Molecule Files/water.xyz"
     assert cfg.steps[0].options["model_path"] == (project / "Model files/weights.dat").as_posix()
+
+
+def test_packaged_backend_source_follows_the_private_runtime(tmp_path, monkeypatch):
+    monkeypatch.setenv("CHEMREFINE_PYTHON", sys.executable)
+    monkeypatch.setattr(sys, "prefix", str(tmp_path))
+    monkeypatch.setattr(provision, "_this_distribution", lambda: None)
+    assert provision._direct_url() is None
+    folder = tmp_path / "chemrefine-wheel"
+    folder.mkdir()
+    with pytest.raises(ConfigError, match="Repair"):
+        provision._install_target("pyscf")
+    wheel = folder / f"chemrefine-{provision.__version__}-py3-none-any.whl"
+    wheel.touch()
+    assert provision._install_target("pyscf") == [f"chemrefine[pyscf] @ {wheel.as_uri()}"]
+    moved = tmp_path / "H₂O moved"
+    moved.mkdir()
+    folder.rename(moved / folder.name)
+    monkeypatch.setattr(sys, "prefix", str(moved))
+    assert provision._direct_url() == {"url": (moved / folder.name / wheel.name).as_uri()}

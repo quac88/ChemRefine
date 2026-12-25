@@ -1,0 +1,157 @@
+"""Private desktop bootstrap, run by the OS launchers with -I -B -X utf8."""
+
+from __future__ import annotations
+
+import hashlib
+import http.client
+import json
+import os
+import subprocess
+import sys
+import tempfile
+from importlib import import_module
+from pathlib import Path
+from urllib.parse import urlsplit
+
+HOME = Path(__file__).resolve().parent
+
+
+def check(ok: object, reason: str) -> None:
+    if not ok:
+        raise RuntimeError(reason)
+
+
+def prepare() -> Path:
+    """Never select a system interpreter or an environment inherited from a shell."""
+    private = HOME / "python"
+    exe = private / ("python.exe" if os.name == "nt" else "bin/python3")
+    check(sys.flags.isolated and Path(sys.prefix).samefile(private), "Wrong Python runtime")
+    for name in ("PYTHONPATH", "PYTHONHOME", "VIRTUAL_ENV", "CONDA_PREFIX", "PYTHONSTARTUP"):
+        os.environ.pop(name, None)
+    os.environ.update(
+        CHEMREFINE_PYTHON=str(exe),
+        PYTHONNOUSERSITE="1",
+        PYTHONSAFEPATH="1",
+        PYTHONDONTWRITEBYTECODE="1",
+        PYTHONUTF8="1",
+    )
+    return exe
+
+
+def self_test(exe: Path, workspace: Path) -> None:
+    """Exercise the installed program with only disposable data, offline."""
+    for area in ("CONFIG", "DATA", "STATE"):
+        os.environ[f"XDG_{area}_HOME"] = str(workspace / area)
+    os.environ.update(
+        HOME=str(workspace),
+        USERPROFILE=str(workspace),
+        CHEMREFINE_HOME=str(workspace / "engines"),
+        MPLCONFIGDIR=str(workspace / "plots"),
+    )
+    from rdkit import Chem
+
+    import chemrefine
+    from chemrefine import catalog, compute, runtime, team_client, team_records, workflows
+    from chemrefine.engines import _provision
+    from chemrefine.gui import serve
+
+    info = json.loads((HOME / "manifest.json").read_text("utf-8"))
+    check(chemrefine.__version__ == info["version"], "Application version mismatch")
+    check(Path(chemrefine.__file__).is_relative_to(Path(sys.prefix)), "Wrong package")
+    for name in ("webview", "scipy.linalg", "pandas", "numpy", "ase.io", "matplotlib"):
+        module = import_module(name)
+        check(Path(module.__file__).is_relative_to(Path(sys.prefix)), f"External package {name}")
+    if sys.platform == "darwin":
+        import_module("WebKit")
+    elif sys.platform == "win32":
+        import_module("win32security")
+        import_module("clr")
+    check(Chem.MolFromSmiles("O").GetNumAtoms() == 1, "RDKit failed to load")
+    if info["native_planner"]:
+        check(import_module("chemrefine._native").load() is not None, "Missing native planner")
+    else:
+        check(
+            not list(Path(chemrefine.__file__).parent.glob("_chemrefine_planner_test*")),
+            "Unexpected planner library",
+        )
+    wheel = Path(sys.prefix) / "chemrefine-wheel" / info["application"]["wheel"]
+    with wheel.open("rb") as file:
+        check(
+            hashlib.file_digest(file, "sha256").hexdigest() == info["application"]["sha256"],
+            "Missing or changed application wheel",
+        )
+    check(
+        _provision._install_target("pyscf") == [f"chemrefine[pyscf] @ {wheel.resolve().as_uri()}"],
+        "Engine source is not relocatable",
+    )
+    check(Path(runtime.python()).samefile(exe), "Wrong worker")
+    child = subprocess.run(  # noqa: S603 - bundled executable, fixed offline probe
+        [exe, "-I", "-B", "-X", "utf8", "-m", "chemrefine", "engines", "--json"],
+        check=True,
+        capture_output=True,
+        timeout=60,
+    )
+    check("pyscf" in child.stdout.decode("utf-8"), "Engine metadata missing")
+    workflows.copy_workflow("pyscf-water", workspace / "Water study")
+    compute.add({"name": "desk", "kind": "local", "max_cores": 2})
+    check(compute.get_target("desk").max_cores == 2, "Profile round trip failed")
+    compute.remove("desk")
+    db = catalog.Catalog(catalog.default_root())
+    db.initialize()
+    db.verify()
+    project = team_client.connect()
+    project.call("create", project="lab")
+    workflow = team_records.bundled_workflow("pyscf-water")
+    project.call("put", project="lab", document=workflow.model_dump(mode="json"))
+    check(
+        project.call("get", project="lab", revision=workflow.revision)["document"]
+        == workflow.model_dump(mode="json"),
+        "Project data changed",
+    )
+    with serve.desktop_session(browser=False) as (address, _):
+        link = urlsplit(address)
+        connection = http.client.HTTPConnection("127.0.0.1", link.port, timeout=10)
+        try:
+            for path in ("/", "/static/app.js", "/api/bootstrap"):
+                connection.request(
+                    "GET",
+                    path,
+                    headers={"X-ChemRefine-Launch": link.fragment.removeprefix("launch=")}
+                    if path.startswith("/api/")
+                    else {},
+                )
+                response = connection.getresponse()
+                check(response.status == 200 and response.read(), "Desktop server startup failed")
+        finally:
+            connection.close()
+    print(f"ChemRefine {info['version']} {info['edition']} on {info['target']} passed.")
+
+
+def main() -> int:
+    exe = prepare()
+    if sys.argv[1:] == ["--self-test"]:
+        with tempfile.TemporaryDirectory() as folder:
+            self_test(exe, Path(folder).resolve())
+        return 0
+    if sys.argv[1:2] == ["--cli"]:
+        from chemrefine import cli
+
+        sys.argv = ["chemrefine", *sys.argv[2:]]
+        cli.main()
+        return 0
+    from chemrefine import desktop
+    from chemrefine.gui import serve
+
+    if sys.platform == "win32":
+        # pywebview otherwise falls back to legacy MSHTML, which cannot run the UI.
+        try:
+            renderer = import_module("webview.platforms.winforms").renderer
+        except (Exception, SystemExit):
+            renderer = None
+        if renderer != "edgechromium":
+            return desktop._browser(serve)
+    return desktop.main()
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
