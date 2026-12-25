@@ -49,6 +49,15 @@ Review the allocation and files before submitting. Reconnect using **Show
 recent Slurm jobs**. The [remote guide](../../docs/running/remote.md) covers
 site prerequisites, worker installation and recovery.
 
+## Desktop refreshes
+
+The **2.0.0.dev4-r2** files update the Slurm readiness check on your
+computer. Keep the existing 2.0.0.dev4 worker. The Mac may still display
+2.0.0 in Finder. In the installation manifest, `desktop_build` identifies the
+desktop revision and `version` identifies the compatible package version.
+The worker import check now allows 120 seconds and the enclosing SSH check
+allows 180 seconds. Worker setup and submission are separate actions.
+
 ## Upgrade and uninstall
 
 Close the app and finish or safely detach local jobs first. Keep project folders outside the installation directory. Download a newer copy of the same edition. Run the new Windows installer, replace the macOS application, or install the newer DEB. For a per-user Linux upgrade, run `./install.sh` from a fresh extraction. It checks the staged copy before switching versions. Keep the prior installer for rollback. Windows keeps older runtime generations until uninstall.
@@ -83,3 +92,15 @@ portable wheel and save the four reports as `core-311.json`, `pyscf-311.json`,
 catalog and the engine-specific manifests in each plugin’s `worker-wheels/` directory. Review file origins, versions,
 platform requirements, byte counts and hashes. Update size estimates if
 necessary and test a disconnected installation before publication.
+
+### Reproducing a controller-only release
+
+For a desktop refresh that leaves worker code unchanged, record the original
+source revision and SHA-256 of each edition's published portable wheel in
+`worker-releases.json`. This file is keyed by package version. Use a full
+checkout, the same pinned wheel builder as the workflow and
+`python -I packaging/desktop/portable_worker.py --edition main --output worker-wheels`
+(or the python edition). Pass `--worker-wheels worker-wheels` to the bundler.
+Both build steps reject a hash mismatch. The manifest records the controller
+and worker revisions separately. Bump the package version for a new worker
+or a protocol change.

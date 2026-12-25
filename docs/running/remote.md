@@ -219,6 +219,18 @@ app=/Applications/ChemRefine.app/Contents/MacOS/ChemRefine
 Review the returned version and partitions. The value in the partition
 input may be a preset. **Reported by Slurm** shows the actual response.
 
+## A slow worker check
+
+**Check cluster & partitions** is read-only. Remote Slurm allows 120 seconds
+for the Python worker import inside a separate 180-second SSH request. These
+limits are independent of the installation deadline. In the CLI response,
+`worker_check_ms` measures only the import attempt and `worker_status` reports
+`ok`, `missing`, `timeout`, `permission_denied`, `start_failed`, `import_failed` or
+`version_mismatch`. A timeout does not establish that the worker is missing.
+Verify the saved SSH alias and shared storage before considering a new setup.
+The scheduler can report partitions even if the worker cannot start.
+A run requires a matching worker and a visible partition.
+
 ## Remote Slurm over SSH
 
 Use a **remote Slurm** profile for a scheduler-managed login host. The desktop

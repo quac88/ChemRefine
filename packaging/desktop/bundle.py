@@ -7,6 +7,7 @@ import hashlib
 import json
 import platform
 import re
+import runpy
 import shutil
 import subprocess
 import sys
@@ -158,8 +159,13 @@ def stage(args: argparse.Namespace) -> None:
     portable = args.worker_wheels or args.wheels
     (worker,) = portable.glob(f"chemrefine-{VERSION}-py3-none-any.whl")
     (python / "worker-wheel").mkdir()
+    release = runpy.run_path(str(HERE / "portable_worker.py"))["release"](edition)
+    if "sha256" in release and digest(worker) != release["sha256"]:
+        raise ValueError("Supply the approved portable worker with --worker-wheels")
     shutil.copyfile(worker, python / "worker-wheel" / worker.name)
     manifest = {
+        "desktop_build": release["build"],
+        "worker_revision": release.get("revision", args.revision),
         "worker_sha256": digest(worker),
         "edition": edition,
         "version": VERSION,

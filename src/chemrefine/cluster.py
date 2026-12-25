@@ -114,22 +114,53 @@ class _Run(wire.Record):
 
 # A read-only login probe written for stock Python 3. The selected interpreter
 # is passed as data over stdin, never parsed as part of a login-shell command.
-_PROBE = """import json, os, shutil, subprocess, sys
+_IMPORT_SECONDS = 120
+_CHECK_SECONDS = 180
+_PROBE = """import json, os, shutil, subprocess, sys, time
 tools = ('sbatch', 'squeue', 'scancel', 'sinfo')
 if not all(shutil.which(tool) for tool in tools):
     sys.exit(20)
 env = {k:v for k,v in os.environ.items() if k != 'SLURM_CLUSTERS' and not k.startswith('SINFO_')}
-partitions = subprocess.check_output(['sinfo', '-h', '-o', '%P'], timeout=10, env=env).decode()
-version = None
 try:
-    python = os.path.expanduser(json.load(sys.stdin)['python'])
+    partitions = subprocess.check_output(['sinfo', '-h', '-o', '%P'], timeout=10, env=env).decode()
+except subprocess.TimeoutExpired:
+    sys.exit(21)
+except (OSError, subprocess.SubprocessError):
+    sys.exit(22)
+python = os.path.expanduser(json.load(sys.stdin)['python'])
+version = None
+status = 'ok'
+started = time.monotonic()
+try:
     version = subprocess.check_output([python, '-I', '-B', '-c',
         'import chemrefine.cluster_worker, chemrefine; print(chemrefine.__version__)'],
-        timeout=20).decode().strip()
+        stdin=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        timeout=IMPORT_SECONDS).decode().strip()
+except subprocess.TimeoutExpired:
+    status = 'timeout'
+except FileNotFoundError:
+    status = 'missing'
+except PermissionError:
+    status = 'permission_denied'
+except subprocess.CalledProcessError:
+    status = 'import_failed'
 except (OSError, subprocess.SubprocessError):
-    pass
-print(json.dumps(dict(version=version, partitions=partitions.split())))
-"""
+    status = 'start_failed'
+elapsed = int((time.monotonic() - started) * 1000)
+print(json.dumps(dict(version=version, partitions=partitions.split(),
+                      worker_status=status, worker_check_ms=elapsed)))
+""".replace("IMPORT_SECONDS", str(_IMPORT_SECONDS))
+
+_PROBLEMS = {
+    "timeout": f"Slurm connected. Worker import exceeded {_IMPORT_SECONDS} seconds. "
+    "Check shared storage and login-node load. No installation was attempted.",
+    "missing": f"Slurm connected. The worker Python was not found. Select its path or "
+    f"install ChemRefine {__version__} on this cluster.",
+    "permission_denied": "Slurm connected. Permission denied starting the selected worker Python.",
+    "import_failed": "Slurm connected. Worker Python ran but the ChemRefine import failed. "
+    "Check the environment and its shared libraries.",
+    "start_failed": "Slurm connected. The worker interpreter could not start. Check its path.",
+}
 
 
 def _target(name: str) -> compute.Target:
@@ -157,12 +188,21 @@ def _ssh(host: str, command: str, request: BinaryIO, response: BinaryIO, *, time
             timeout=timeout,
             check=False,
         )
-    except (OSError, subprocess.TimeoutExpired):
+    except subprocess.TimeoutExpired:
+        raise ConfigError(
+            f"Slurm SSH request interrupted after {timeout} seconds. "
+            "Check the connection and login-node load."
+        ) from None
+    except OSError:
         raise ConfigError("Slurm SSH request interrupted. Check your network and VPN.") from None
     if result.returncode == 255:
         raise ConfigError(remote.ssh_error(result.stderr or b""))
     if result.returncode == 20:
         raise ConfigError("The login shell needs sbatch, squeue, scancel and sinfo on PATH.")
+    if result.returncode == 21:
+        raise ConfigError("Slurm partition discovery timed out before checking the worker.")
+    if result.returncode == 22:
+        raise ConfigError("Slurm could not list partitions. Check sinfo on the login host.")
     if result.returncode:
         raise ConfigError(
             "Check the login Python, Slurm tools and configured worker. "
@@ -181,7 +221,7 @@ def check(connection: Connection) -> dict[str, Any]:
             "python3 -I -B -c " + shlex.quote(_PROBE),
             source,
             response,
-            timeout=50,
+            timeout=_CHECK_SECONDS,
         )
         response.seek(0)
         try:
@@ -193,6 +233,16 @@ def check(connection: Connection) -> dict[str, Any]:
                 {p.rstrip("*") for p in partitions if re.fullmatch(_PARTITION, p.rstrip("*"))}
             )
             version = data["version"]
+            status = data["worker_status"]
+            elapsed = data["worker_check_ms"]
+            if (
+                not isinstance(status, str)
+                or (status != "ok" and status not in _PROBLEMS)
+                or (status == "ok") != (version is not None)
+                or type(elapsed) is not int
+                or not 0 <= elapsed <= 86_400_000
+            ):
+                raise ValueError
             if version is not None and (
                 not isinstance(version, str)
                 or not re.fullmatch(r"[0-9][a-zA-Z0-9.+-]{0,79}", version)
@@ -202,15 +252,29 @@ def check(connection: Connection) -> dict[str, Any]:
             raise ConfigError(
                 "Unexpected Slurm probe output. Remove login banners from noninteractive stdout."
             ) from None
-    ready = version == __version__ and bool(parts)
-    message = (
-        f"Slurm connected. Install ChemRefine {__version__} on this cluster or select its Python."
-        if version != __version__
-        else "No partitions reported. Check your cluster account."
-        if not parts
-        else "Slurm and worker ready. Review the partition and account before submitting."
-    )
-    return {"partitions": parts, "version": version, "ready": ready, "message": message}
+    if status != "ok":
+        message = _PROBLEMS[status]
+    elif version != __version__:
+        status = "version_mismatch"
+        message = (
+            f"Worker version {version} differs from desktop {__version__}. "
+            "Select a matching environment."
+        )
+    elif not parts:
+        message = "No partitions reported. Check your cluster account."
+    else:
+        message = (
+            f"Slurm and worker ready. ChemRefine {version} verified in {elapsed / 1000:.1f}s. "
+            "Review the partition and account before submitting."
+        )
+    return {
+        "partitions": parts,
+        "version": version,
+        "ready": status == "ok" and bool(parts),
+        "worker_status": status,
+        "worker_check_ms": elapsed,
+        "message": message,
+    }
 
 
 def _review(

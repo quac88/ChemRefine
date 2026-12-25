@@ -404,6 +404,8 @@ def test_probe_filters_and_preserves_worker_arguments(folder, monkeypatch, tmp_p
     actual = []
     data: dict[str, object] = {
         "version": __version__,
+        "worker_status": "ok",
+        "worker_check_ms": 28000,
         "partitions": ["cpu-preempt*", "cpu-preempt", "bad=option", "gpu-preempt"],
     }
 
@@ -411,7 +413,7 @@ def test_probe_filters_and_preserves_worker_arguments(folder, monkeypatch, tmp_p
         assert argv[-2] == "g2" and "BatchMode=yes" in " ".join(argv)
         assert "-oStrictHostKeyChecking=yes" in argv
         assert "provider-secret" not in str(kwargs)
-        assert kwargs["timeout"] == 50
+        assert kwargs["timeout"] == 180
         actual.append((argv[-1], json.load(kwargs["stdin"])))
         kwargs["stdout"].write(json.dumps(data).encode())
         return subprocess.CompletedProcess(argv, 0)
@@ -422,19 +424,43 @@ def test_probe_filters_and_preserves_worker_arguments(folder, monkeypatch, tmp_p
     assert report["ready"] and report["partitions"] == ["cpu-preempt", "gpu-preempt"]
     assert actual[0][1] == connection.model_dump()
     assert shlex.split(actual[0][0]) == ["python3", "-I", "-B", "-c", cluster._PROBE]
-    data["version"] = None
-    assert "Install" in cluster.check(connection)["message"]
-    data.update(version=__version__, partitions=[])
+    assert report["worker_status"] == "ok" and report["worker_check_ms"] == 28000
+    assert "28.0s" in report["message"]
+    data.update(version=None, worker_status="missing")
+    assert "not found" in cluster.check(connection)["message"]
+    data.update(version="1.9.0", worker_status="ok")
+    mismatch = cluster.check(connection)
+    assert mismatch["worker_status"] == "version_mismatch" and not mismatch["ready"]
+    data.update(version=__version__, partitions=[], worker_status="ok", worker_check_ms=10)
     assert "No partitions" in cluster.check(connection)["message"]
-    for invalid in ({"partitions": "bad"}, {"version": "PRIVATE BANNER"}):
+    invalid_cases: tuple[dict[str, object], ...] = (
+        {"partitions": "bad"},
+        {"version": "PRIVATE BANNER"},
+        {"worker_status": "unknown"},
+        {"worker_status": "timeout"},
+        {"worker_check_ms": True},
+        {"worker_check_ms": -1},
+        {"version": None},
+        {"worker_status": {}},
+    )
+    for invalid in invalid_cases:
         data.update(invalid)
         with pytest.raises(ConfigError, match="banners"):
             cluster.check(connection)
-        data.update(version=__version__, partitions=[])
+        data.update(version=__version__, partitions=[], worker_status="ok", worker_check_ms=10)
 
 
 @pytest.mark.parametrize(
-    "code,match", [(255, "host key"), (20, "sbatch"), (127, "login Python"), (-1, "interrupted")]
+    "code,match",
+    [
+        (255, "host key"),
+        (20, "sbatch"),
+        (21, "partition discovery"),
+        (22, "list partitions"),
+        (127, "login Python"),
+        (-1, "180 seconds"),
+        (-2, "interrupted"),
+    ],
 )
 def test_probe_failed_login_diagnostics(folder, monkeypatch, tmp_path, code, match):
     monkeypatch.setattr(remote.shutil, "which", lambda _: str(tmp_path / "ssh"))
@@ -443,6 +469,8 @@ def test_probe_failed_login_diagnostics(folder, monkeypatch, tmp_path, code, mat
             [], code, stderr=b"host key verification failed PRIVATE"
         )
     )
+    if code == -2:
+        mock.side_effect = OSError("PRIVATE")
     if code == -1:
         mock.side_effect = subprocess.TimeoutExpired("PRIVATE", 1)
     monkeypatch.setattr(subprocess, "run", mock)
@@ -498,3 +526,73 @@ def test_gui_round_trip(link, folder, monkeypatch):
     assert post("recover", existing)["job_id"] == run["job_id"]
     post("cancel", {**existing, "confirm": False}, 400)
     assert post("cancel", {**existing, "confirm": True})["state"] == "cancelling"
+
+
+@pytest.mark.parametrize(
+    ("failure", "status"),
+    [
+        (None, "ok"),
+        (subprocess.TimeoutExpired("private", 120), "timeout"),
+        (FileNotFoundError("private"), "missing"),
+        (PermissionError("private"), "permission_denied"),
+        (subprocess.CalledProcessError(1, "private"), "import_failed"),
+        (OSError("private"), "start_failed"),
+    ],
+)
+def test_login_probe_measures_slow_import_and_keeps_errors_distinct(
+    folder, monkeypatch, failure, status
+):
+    """Drive the actual noninteractive program, including the previously failing 28s case."""
+    connection = cluster.Connection(name="Ganymede")
+
+    def ssh(host, command, request, response, *, timeout):
+        assert timeout == 180 and host == "g2"
+        argv = shlex.split(command)
+        assert argv[:4] == ["python3", "-I", "-B", "-c"]
+        out = io.StringIO()
+
+        def output(args, **kwargs):
+            if args[0] == "sinfo":
+                assert kwargs["timeout"] == 10
+                return b"cpu-preempt*\n"
+            assert args[0] == str(Path(cluster.DEFAULT_PYTHON).expanduser())
+            assert args[1:4] == ["-I", "-B", "-c"]
+            assert "chemrefine.cluster_worker" in args[4]
+            assert kwargs["timeout"] == 120 and kwargs["stderr"] == subprocess.DEVNULL
+            if failure is not None:
+                raise failure
+            return (__version__ + "\n").encode()
+
+        with monkeypatch.context() as m:
+            m.setattr(sys, "stdout", out)
+            m.setattr(sys, "stdin", request)
+            m.setattr("shutil.which", lambda name: name)
+            m.setattr(
+                "time.monotonic", Mock(side_effect=[0.0, 120.0 if status == "timeout" else 28.0])
+            )
+            m.setattr(subprocess, "check_output", output)
+            exec(argv[4], {})
+        response.write(out.getvalue().encode())
+
+    monkeypatch.setattr(cluster, "_ssh", ssh)
+    result = cluster.check(connection)
+    assert result["ready"] is (failure is None)
+    assert result["worker_status"] == status
+    assert result["partitions"] == ["cpu-preempt"]
+    assert result["worker_check_ms"] == (120000 if status == "timeout" else 28000)
+    assert "private" not in json.dumps(result)
+    if status == "timeout":
+        assert "120 seconds" in result["message"] and "Install" not in result["message"]
+
+
+@pytest.mark.parametrize(
+    ("error", "code"), [(subprocess.TimeoutExpired("sinfo", 10), 21), (OSError(), 22)]
+)
+def test_partition_probe_failure_is_independent_of_worker_import(monkeypatch, error, code):
+    monkeypatch.setattr("shutil.which", lambda name: name)
+    command = Mock(side_effect=error)
+    monkeypatch.setattr(subprocess, "check_output", command)
+    with pytest.raises(SystemExit) as exc:
+        exec(cluster._PROBE, {})
+    assert exc.value.code == code
+    command.assert_called_once()
