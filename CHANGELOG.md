@@ -31,6 +31,68 @@ for those and the full map.
 
 ### Added
 
+- **Qiskit molecular single points.** Strict component registries support exact,
+  VQE, ADAPT and native fermionic solvers, active spaces, spectra and independently
+  selected mapping, state preparation, execution and optimization components.
+- **One Qiskit engine.** Select `sp`, `properties`, `dynamics`, `circuit_analysis`
+  or `resources` with `operation` and the method with `options.algorithm`.
+  Link reports to each surviving structure with `options.source: previous` or
+  an earlier named step. Independent reports run once. If you tried the
+  development-only `qiskit-experiment` engine, follow the
+  [migration guide](https://sterling-group.github.io/ChemRefine/engines/qiskit/#migrate-a-development-configuration)
+  before resuming, especially for remote jobs.
+- **Reusable quantum data.** Integrity-checked integral, circuit, state and experiment
+  bundles participate in file-sensitive caching. Provider journals support explicit
+  recovery without storing credentials.
+- **Qiskit measurement and hardware planning.** Compare H₂ energies with
+  `chemrefine qiskit report`, count planned circuits, jobs and shots with
+  `qiskit estimate`, and inspect a device snapshot with `qiskit devices`.
+  A linked measurement can select `observable: hamiltonian` to restore the
+  source's energy offsets. The [benchmark guide](https://sterling-group.github.io/ChemRefine/engines/qiskit-hardware/)
+  covers offline simulation, explicit IBM usage queries and the new
+  `--allow-hardware BACKEND` requirement for real submissions.
+- **Qiskit error mitigation.** The `pauli_estimation` properties calculation
+  reuses a saved preparation with independently selectable TREX, gate-folding
+  ZNE and Z symmetry verification. The H₂ examples show how to compare
+  energies before and after verification and account for calibration shots.
+- **Qiskit Runtime compatibility.** Variational dynamics passes the current
+  execution grant into SDK estimator callbacks and preserves per-job precision
+  metadata. Single-qubit spectrum and adaptive calculations reuse Pauli
+  expectations within a bound state. Complex response measurements retain
+  small Hermitian components across SDK conversion.
+- **Pauli sampler accuracy.** Adaptive allocation now reserves a share of the
+  existing shot budget for groups whose pilots miss rare outcomes. The
+  production counts still determine the reported covariance and standard error.
+
+- Persistent execution history, step outcomes and submission receipts in a
+  private SQLite journal per output tree. `history` and `reconcile` help
+  inspect and resolve interrupted work before another job can start.
+- **Recover** for known cloud workers, also available as `cloud recover RUN_ID`.
+  Unverified transfers no longer trigger immediate deletion. The original
+  ten-minute idle teardown timer still applies.
+
+- Immutable compute resources and job requirements, plus offline workflow fit checks
+  in Python, the Compute panel and `chemrefine compute resources`. Local profiles
+  honor process CPU affinity. Repeated or hidden GPU device IDs no longer add slots.
+
+- A Cloud tab and `chemrefine cloud` commands for SkyPilot worker profiles,
+  offline batch estimates, explicit launch approval, result collection and teardown.
+
+- A searchable workflow library shared by the GUI, documentation, Python and
+  `chemrefine workflows`. Copies include the starting structures and templates.
+- Private local and Slurm profiles for the GUI and `--compute`, SSH and cloud VM
+  profiles, and named IBM Quantum connections with read-only device discovery.
+- Reviewed transfers to SSH workstations and existing VMs, with detached
+  execution and verified collection by run ID. SSH and VM profiles now report
+  the `remote` route in the resource API.
+- A Pools tab and `chemrefine pool` for batch placement, worker sizing,
+  cost and time comparisons, graceful stop and recovery across local,
+  Slurm, SSH and optional temporary cloud workers.
+- Operator commands for reviewed OpenTofu provisioning and SSH inventory
+  import. Includes local, AWS and Google Cloud examples.
+- A Linux sharing service for approved workflows, with member and pool
+  limits, expiring grants, revocation and a private SQLite ledger.
+
 - **A per-step gradient timeout for the ExtOpt engines.** `gradient_timeout_seconds`
   (default `600`) bounds one call of the bridge ORCA invokes per geometry, where v1.3.1's
   wrapper waited on its server indefinitely. Expiry is recorded as a timeout that names

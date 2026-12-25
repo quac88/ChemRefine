@@ -17,15 +17,27 @@ backend gradients).
 from __future__ import annotations
 
 import shlex
+from collections.abc import Callable
 from pathlib import Path
 from typing import ClassVar
 
+from ase import Atoms
+
 from chemrefine.engines._job import JobEngine
-from chemrefine.engines.api import NmsInputInfo, ParsedResult, RunBlock, register
+from chemrefine.engines.api import (
+    AssemblyRoute,
+    NativeAssembly,
+    NativeConformers,
+    NmsInputInfo,
+    ParsedResult,
+    RunBlock,
+    ScientificRoute,
+    register,
+)
 from chemrefine.engines.orca import input as orca_input
 from chemrefine.engines.orca import inspect, output
 from chemrefine.ids import StepTemplate, require_template, step_relative
-from chemrefine.state import StepContext
+from chemrefine.state import StepContext, Structure
 
 
 @register("orca")
@@ -88,6 +100,166 @@ class OrcaEngine(JobEngine):
     the reason it quotes, read without importing a concrete engine."""
 
     # -- input -------------------------------------------------------------
+
+    def force_input_renderer(self, ctx: StepContext) -> Callable[[Path], str]:
+        """Restrict identity transfer to a single native fixed-geometry gradient."""
+        route = self.scientific_route(ctx)
+        if route.kind != "engrad":
+            raise ValueError("Identity tracking requires a single native ORCA EnGrad calculation")
+        return route.render
+
+    def scientific_route(self, ctx: StepContext) -> ScientificRoute:
+        """Choose the evidence contract from the template, independently of parser hints."""
+        template = require_template(ctx.template, label=self.label)
+        growth = inspect.assembly_settings(template.text)
+        sampling = (
+            inspect.sampling_kind(template.text)
+            if ctx.step_cfg.nms or ctx.operation == "goat"
+            else None
+        )
+        if ctx.step_cfg.nms != (sampling == "frequencies"):
+            raise ValueError("Expected an ORCA Freq job for NMS, or a fixed-geometry or Opt step")
+        path = None if growth or sampling else inspect.path_kind(template.text)
+        kind = growth.kind if growth else sampling or path or inspect.scientific_kind(template.text)
+        expected = inspect.inspect_template(template.text).operation
+        if self.name != OrcaEngine.name or ctx.operation != expected:
+            raise ValueError("Unsupported engine or parser for native ORCA EnGrad or geometry work")
+
+        def render(xyz_path: Path) -> str:
+            return orca_input.render_input(
+                xyz_path=xyz_path,
+                template=template,
+                charge=ctx.charge,
+                multiplicity=ctx.multiplicity,
+                max_pal=ctx.max_cores,
+            )
+
+        def restart(rendered: str, text: str, submitted: Atoms) -> tuple[Atoms, tuple[int, ...]]:
+            if kind == "optts":
+                from chemrefine.engines.orca.output.saddle import saddle_restart
+
+                return saddle_restart(
+                    rendered=rendered,
+                    text=text,
+                    submitted=submitted,
+                    charge=ctx.charge,
+                    multiplicity=ctx.multiplicity,
+                )
+            if kind == "frequencies":
+                from chemrefine.engines.orca.output.vibrations import verify_frequency_restart
+
+                return verify_frequency_restart(
+                    rendered=rendered,
+                    text=text,
+                    submitted=submitted,
+                    charge=ctx.charge,
+                    multiplicity=ctx.multiplicity,
+                )
+            from chemrefine.engines.orca.output.identity import verify_restart
+
+            return verify_restart(
+                rendered, text, submitted, charge=ctx.charge, multiplicity=ctx.multiplicity
+            )
+
+        def read_assembly(rendered: str, text: str, out_path: Path) -> NativeAssembly:
+            from chemrefine.engines.orca.output.assembly import verify_assembly
+
+            return verify_assembly(
+                kind=kind,
+                rendered=rendered,
+                text=text,
+                out_path=out_path,
+                charge=ctx.charge,
+                multiplicity=ctx.multiplicity,
+            )
+
+        def conformers(
+            rendered: str, text: str, out_path: Path, submitted: Atoms
+        ) -> NativeConformers:
+            from chemrefine.engines.orca.output.goat import verify_goat
+
+            return verify_goat(
+                rendered=rendered,
+                text=text,
+                out_path=out_path,
+                submitted=submitted,
+                charge=ctx.charge,
+                multiplicity=ctx.multiplicity,
+            )
+
+        def vibrations(
+            rendered: str, text: str, submitted: Atoms
+        ) -> tuple[ParsedResult, tuple[int, ...]]:
+            from chemrefine.engines.orca.output.vibrations import verify_vibrations
+
+            return verify_vibrations(
+                rendered=rendered,
+                text=text,
+                submitted=submitted,
+                charge=ctx.charge,
+                multiplicity=ctx.multiplicity,
+            )
+
+        assembly = None
+        if growth:
+            fragment_path = template.path.parent / growth.file if growth.file else None
+            if fragment_path is not None:
+                # The writer expands paths and clamps PAL tokens. Check the exact
+                # file the native reader will see, including its parent directory.
+                preview = render(ctx.step_dir / "preview.xyz").rsplit("* xyzfile", 1)[0]
+                effective = inspect.assembly_settings(preview)
+                if (
+                    not effective
+                    or not effective.file
+                    or Path(effective.file).resolve() != fragment_path.resolve()
+                ):
+                    raise ValueError(
+                        "Assembly fragment file is missing or changed during rendering"
+                    )
+            assembly = AssemblyRoute(
+                role="guest" if kind == "docker" else "solvent",
+                count=growth.count,
+                template_path=fragment_path,
+                charge=growth.charge,
+                multiplicity=growth.multiplicity,
+                read=read_assembly,
+            )
+        trajectory = None
+        if path:
+            from chemrefine.engines.orca.paths import path_route
+
+            trajectory = path_route(kind, template, ctx, render)
+        return ScientificRoute(
+            kind,
+            render,
+            self.verify_force_rows if kind == "engrad" else self._verify_geometry,
+            restart if kind in {"opt", "optts", "frequencies"} and expected == "opt_sp" else None,
+            assembly,
+            conformers if kind == "goat" else None,
+            vibrations if kind == "frequencies" else None,
+            trajectory,
+        )
+
+    def _verify_geometry(
+        self, ctx: StepContext, rendered: str, output: str, seed: Structure, result: Structure
+    ) -> tuple[int, ...]:
+        """Bind a single point or optimization to its specific submitted geometry."""
+        from chemrefine.engines.orca.output.identity import verify_calculation
+
+        return verify_calculation(
+            rendered, output, seed.atoms, result, charge=ctx.charge, multiplicity=ctx.multiplicity
+        )
+
+    def verify_force_rows(
+        self, ctx: StepContext, rendered: str, output: str, seed: Structure, result: Structure
+    ) -> tuple[int, ...]:
+        """Check the effective input and transfer identities only on a proven row match."""
+        from chemrefine.engines.orca.output.identity import verify_engrad, verify_input_echo
+
+        verify_input_echo(output, rendered)
+        return verify_engrad(
+            output, seed.atoms, result, charge=ctx.charge, multiplicity=ctx.multiplicity
+        )
 
     def template_aux_files(self, template: Path) -> dict[str, Path]:
         """Satisfies :class:`~chemrefine.engines.api.AuxFileConsuming`.

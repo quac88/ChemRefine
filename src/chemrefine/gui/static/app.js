@@ -176,10 +176,11 @@ function builder() {
     serverHost: "",
     ready: false,
     fatal: "",
-    schema: null,
+    schema: {}, // Alpine evaluates topFields and executableKeys before bootstrap returns.
     cfg: { steps: [] },
     execRows: [],
     stepKeys: [], // stable per-card identity; see rekeySteps()
+    methodDrafts: {}, // Unparseable JSON stays on its own card, outside the YAML.
     _uid: 0,
     // One entry per drawn label: its sprite, its texture height, the atom it names, and how
     // far in front of that atom it has to sit to clear the atom's own sphere.
@@ -204,6 +205,7 @@ function builder() {
     // have discarded unsaved edits: { path } until the user answers.
     pendingReload: null,
     runStatus: null,
+    executions: { generation: 0, busy: false, report: null, detail: null, message: "" },
     runFailures: null,
     runResults: null,
     resultsStep: "",
@@ -277,6 +279,895 @@ function builder() {
     _glLib: null, // the in-flight or settled load of the vendored bundle
     _timer: null,
 
+    // Library and compute settings stay outside the editable YAML.
+    page: "builder",
+    library: {
+      rows: [],
+      scope: "All",
+      query: "",
+      engine: "",
+      selected: "",
+      destination: "",
+      message: "",
+      error: "",
+      copying: false,
+      starter: "",
+    },
+    compute: {
+      machine: {},
+      targets: [],
+      clouds: [],
+      services: [],
+      selected: "",
+      busy: false,
+      message: "",
+      checked: "",
+      result: "",
+    },
+    ssh: { name: "", directory: "", runs: [], plan: null, busy: false, message: "", revision: 0 },
+    sshTargets() {
+      return this.compute.targets.filter((t) => t.host);
+    },
+    clearSSH() {
+      this.ssh.revision++;
+      this.ssh.message = "";
+      this.ssh.plan = null;
+    },
+    sshFromBuilder() {
+      if (!this.savedPath) return;
+      this.clearSSH();
+      this.ssh.directory = parentDir(this.savedPath);
+      this.ssh.message = "Review checks files saved to disk. Unsaved edits are excluded.";
+    },
+    async sshRequest(action, runId) {
+      const s = this.ssh;
+      if (this.staticMode || s.busy || this.page !== "compute") return;
+      const name = s.name,
+        directory = s.directory.trim();
+      let body;
+      if (action === "plan") {
+        if (!name || !directory) return;
+        this.clearSSH();
+        body = { name, directory };
+      } else if (action === "launch") {
+        if (
+          !s.plan ||
+          s.plan.profile !== name ||
+          s.plan.directory !== directory ||
+          !s.plan.approval
+        )
+          return;
+        if (
+          !window.confirm(
+            `Send ${s.plan.files.length} files to ${name} and run ${s.plan.workflows} workflows? Only approve trusted inputs.`,
+          )
+        )
+          return;
+        body = { name, directory, approve: s.plan.approval };
+        this.clearSSH();
+      } else if (action === "recover") body = { run_id: runId };
+      const revision = s.revision;
+      s.busy = true;
+      s.message = action === "plan" ? "Checking local inputs…" : "Reading SSH run records…";
+      try {
+        const response = await this.api(
+          body ? "POST" : "GET",
+          body ? `/api/remote/${action}` : "/api/remote",
+          body,
+        );
+        if (s.revision !== revision) return;
+        if (!response) {
+          s.message = this.flash;
+          return;
+        }
+        s.message = "";
+        if (action === "list") s.runs = response.runs;
+        else if (action === "plan") s.plan = { ...response, directory };
+        else {
+          s.runs = [response, ...s.runs.filter((r) => r.run_id !== response.run_id)];
+          if (!response.result_sha256)
+            s.message =
+              "Use Check and collect to retrieve the original run. Do not resubmit if the connection was interrupted.";
+        }
+      } finally {
+        s.busy = false;
+      }
+    },
+    fit: { generation: 0, busy: false, resources: [], message: "" },
+    connection: {
+      kind: "ibm",
+      name: "",
+      account: "",
+      instance: "",
+      host: "",
+      cores: "4",
+      gpus: "",
+    },
+
+    // Pools assign independent workflows to existing profiles. Editing a pool
+    // never changes a workflow or gives the placement planner launch authority.
+    pools: {
+      rows: [],
+      runs: [],
+      name: "",
+      directory: "",
+      busy: false,
+      message: "",
+      formMessage: "",
+      plan: null,
+      confirmed: false,
+      revision: 0,
+    },
+    poolDraft: {
+      name: "",
+      members: [{ key: 0, profile: "here", minutes: "15", startup_minutes: "0", hourly_usd: "0" }],
+      strategy: "cost",
+      max_workers: "1",
+      max_cpus: "4",
+      max_gpus: "0",
+      deadline_minutes: "60",
+      budget_usd: "0",
+      allow_cloud: false,
+    },
+    poolCount(n, unit) {
+      return `${n} ${unit}${n === 1 ? "" : "s"}`;
+    },
+    poolComparison(plan) {
+      const other = plan?.comparison;
+      if (
+        !other ||
+        ["workers", "forecast_minutes", "estimated_usd"].every((key) => other[key] === plan[key])
+      )
+        return "";
+      const priority = other.strategy === "time" ? "Favor speed" : "Favor lower cost";
+      return `${priority} · ${this.poolCount(other.workers, "worker")} · ${other.forecast_minutes} min · $${other.estimated_usd.toFixed(2)}`;
+    },
+    poolTargets() {
+      return [
+        ...this.compute.targets.map((item) => ({ name: item.name, label: this.targetName(item) })),
+        ...this.compute.clouds.map((item) => ({
+          name: item.name,
+          label: `${item.name} · ${item.provider.toUpperCase()} · ${item.region}`,
+        })),
+      ];
+    },
+    poolCloud(name) {
+      return this.compute.clouds.some((item) => item.name === name);
+    },
+    poolUsed(name) {
+      return this.poolDraft.members.some((member) => member.profile === name);
+    },
+    addPoolMember() {
+      const available = this.poolTargets().find((item) => !this.poolUsed(item.name));
+      if (!available) return;
+      this.poolDraft.members.push({
+        key: ++this._uid,
+        profile: available.name,
+        minutes: "15",
+        startup_minutes: "0",
+        hourly_usd: "0",
+      });
+    },
+    poolDefinition() {
+      const draft = this.poolDraft;
+      const members = draft.members.map((item) => ({
+        profile: item.profile,
+        minutes: Number(item.minutes),
+        startup_minutes: Number(item.startup_minutes),
+        hourly_usd: this.poolCloud(item.profile) ? 0 : Number(item.hourly_usd),
+      }));
+      const policy = { strategy: draft.strategy, allow_cloud: draft.allow_cloud };
+      for (const k of ["max_workers", "max_cpus", "max_gpus", "deadline_minutes", "budget_usd"])
+        policy[k] = Number(draft[k]);
+      return { name: draft.name.trim(), members, policy };
+    },
+    selectedPool() {
+      return this.pools.rows.find((pool) => pool.name === this.pools.name);
+    },
+    clearPoolReview() {
+      this.pools.revision++;
+      this.pools.plan = null;
+      this.pools.confirmed = false;
+      this.pools.message = "";
+    },
+    async updatePools(action = "refresh") {
+      const state = this.pools;
+      if (state.busy || this.staticMode) return;
+      const creating = action === "save";
+      const removing = action === "remove";
+      if (
+        removing &&
+        (!this.selectedPool() ||
+          !window.confirm(`Remove ${state.name} from saved pools? Existing runs will continue.`))
+      )
+        return;
+      const definition = this.poolDefinition();
+      if (
+        creating &&
+        !definition.policy.allow_cloud &&
+        definition.members.some((item) => this.poolCloud(item.profile))
+      ) {
+        state.formMessage = "Enable cloud use or remove the cloud profile.";
+        return;
+      }
+      this.clearPoolReview();
+      state.formMessage = "";
+      state.busy = true;
+      try {
+        if (!creating && !removing) await this.refreshCompute();
+        const body = creating ? definition : removing ? { name: state.name } : undefined;
+        const reply = await this.api(
+          body ? "POST" : "GET",
+          removing ? "/api/pools/remove" : "/api/pools",
+          body,
+        );
+        if (!reply) {
+          if (creating) state.formMessage = this.flash;
+          else state.message = this.flash;
+          return;
+        }
+        state.rows = reply.pools;
+        state.runs = reply.runs;
+        if (creating) {
+          state.name = definition.name;
+          this.poolDraft.name = "";
+          state.formMessage = "Pool saved. Review a batch before launching.";
+        }
+        if (!this.selectedPool()) state.name = state.rows[0]?.name || "";
+      } finally {
+        state.busy = false;
+      }
+    },
+    poolFromBuilder() {
+      if (!this.savedPath) return;
+      this.clearPoolReview();
+      this.pools.directory = parentDir(this.savedPath);
+      this.pools.message = "Review uses the folder on disk. Unsaved edits are excluded.";
+    },
+    async reviewPool() {
+      const state = this.pools;
+      if (state.busy || this.staticMode || !this.selectedPool() || !state.directory.trim()) return;
+      this.clearPoolReview();
+      const { revision, name, directory } = state;
+      state.busy = true;
+      state.message = "Checking inputs and comparing schedules…";
+      try {
+        const plan = await this.api("POST", "/api/pools/plan", {
+          name,
+          directory: directory.trim(),
+        });
+        if (state.revision !== revision || name !== state.name || directory !== state.directory)
+          return;
+        state.message = plan ? "" : this.flash;
+        if (plan) state.plan = { ...plan, requestedDirectory: directory };
+      } finally {
+        state.busy = false;
+      }
+    },
+    poolActive(run) {
+      return ["pending", "running", "recovery_required"].includes(run.state);
+    },
+    async poolAction(action, run = null) {
+      const state = this.pools;
+      if (state.busy || this.staticMode) return;
+      let body;
+      if (action === "launch") {
+        const plan = state.plan;
+        if (
+          !plan ||
+          !state.confirmed ||
+          plan.name !== state.name ||
+          plan.requestedDirectory !== state.directory ||
+          !plan.approval
+        )
+          return;
+        if (
+          !window.confirm(
+            `Launch ${this.poolCount(plan.workflows, "workflow")} on ${this.poolCount(plan.workers, "worker")} in ${plan.name}? Files may leave this host and charges may exceed the estimate.`,
+          )
+        )
+          return;
+        body = { name: plan.name, directory: plan.directory, approve: plan.approval };
+      } else {
+        if (!["recover", "stop"].includes(action) || !run || !this.poolActive(run)) return;
+        if (
+          action === "stop" &&
+          !window.confirm(
+            `Stop new work for ${run.run_id}? Already submitted jobs may finish and incur charges.`,
+          )
+        )
+          return;
+        body = { run_id: run.run_id };
+      }
+      this.clearPoolReview();
+      state.busy = true;
+      try {
+        const result = await this.api("POST", `/api/pools/${action}`, body);
+        if (!result) {
+          state.message = this.flash;
+          return;
+        }
+        state.runs = [result, ...state.runs.filter((entry) => entry.run_id !== result.run_id)];
+        state.message = "Request recorded. Refresh to check progress.";
+      } finally {
+        state.busy = false;
+      }
+    },
+
+    // Paid work is separate from ordinary Run. Only reviewing a particular
+    // folder and profile can supply a one-time launch approval.
+    cloudProviders: [
+      { id: "aws", title: "Amazon Web Services", region: "us-east-1", setup: "aws configure" },
+      { id: "runpod", title: "RunPod", region: "US", setup: "runpod config" },
+      { id: "do", title: "DigitalOcean", region: "nyc3", setup: "doctl auth init" },
+      {
+        id: "gcp",
+        title: "Google Compute Engine",
+        region: "us-central1",
+        setup: "gcloud init\ngcloud auth application-default login",
+      },
+      {
+        id: "azure",
+        title: "Microsoft Azure",
+        region: "eastus",
+        setup: "az login\naz account set --subscription SUBSCRIPTION",
+      },
+      {
+        id: "oci",
+        title: "Oracle Cloud Infrastructure",
+        region: "us-ashburn-1",
+        setup: "oci setup config",
+      },
+    ],
+    elastic: {
+      provider: "aws",
+      name: "",
+      region: "",
+      cpus: "4",
+      memory_gb: "8",
+      gpus: "0",
+      accelerator: "",
+      image_id: "",
+      max_workers: "1",
+      max_minutes: "60",
+      hourly_usd: "",
+      budget_usd: "",
+    },
+    cloud: {
+      name: "",
+      workers: "1",
+      directory: "",
+      plan: null,
+      busy: false,
+      confirmed: false,
+      runs: [],
+      refreshId: 0,
+      message: "",
+      formMessage: "",
+      timer: null,
+    },
+    currentVendor() {
+      return this.cloudProviders.find((v) => v.id === this.elastic.provider);
+    },
+    cloudInstall() {
+      return `python -m pip install 'skypilot[${this.elastic.provider}]==0.15.0'`;
+    },
+    switchProvider() {
+      const gpu = this.elastic.provider === "runpod";
+      Object.assign(this.elastic, {
+        region: "",
+        image_id: "",
+        accelerator: "",
+        gpus: gpu ? "1" : "0",
+        hourly_usd: "",
+      });
+      this.cloud.formMessage = "";
+    },
+    selectedCloud() {
+      return this.compute.clouds.find((p) => p.name === this.cloud.name);
+    },
+    cloudLabel(item) {
+      const vendor = this.cloudProviders.find((v) => v.id === item.provider);
+      return `${item.name} · ${vendor.title} · ${item.region}`;
+    },
+    cloudShape(item) {
+      const gpu = item.gpus ? ` · ${item.gpus} × ${item.accelerator}` : "";
+      return `${item.cpus} vCPUs · ${item.memory_gb} GB${gpu} per worker`;
+    },
+    async openCloud() {
+      this.clearReview();
+      await this.refreshCompute();
+      if (!this.selectedCloud()) this.cloud.name = this.compute.clouds[0]?.name || "";
+      this.cloud.message = this.compute.message;
+      await this.refreshCloudRuns();
+    },
+    async cloudFromBuilder() {
+      if (!this.savedPath) return;
+      this.cloud.directory = parentDir(this.savedPath);
+      this.clearReview();
+      await this.showPage("cloud");
+      this.cloud.message =
+        "Only files saved on disk are included. Review any unsaved edits in Builder first.";
+    },
+    clearReview() {
+      this.cloud.plan = null;
+      this.cloud.confirmed = false;
+      this.cloud.message = "";
+    },
+    async saveCloud() {
+      if (this.cloud.busy) return;
+      this.cloud.busy = true;
+      const p = { ...this.elastic, kind: "elastic" };
+      for (const k of [
+        "cpus",
+        "gpus",
+        "memory_gb",
+        "max_workers",
+        "max_minutes",
+        "hourly_usd",
+        "budget_usd",
+      ])
+        p[k] = Number(p[k]);
+      for (const k of ["accelerator", "image_id"]) p[k] = p[k].trim() || null;
+      try {
+        if (await this.updateInventory("POST", "/api/compute", p)) {
+          this.clearReview();
+          this.cloud.name = p.name;
+          this.elastic.name = "";
+          this.cloud.formMessage = "Profile saved. Test access before launching.";
+        } else this.cloud.formMessage = this.compute.message;
+      } finally {
+        this.cloud.busy = false;
+      }
+    },
+    async forgetCloud() {
+      const item = this.selectedCloud();
+      if (!item || this.cloud.busy) return;
+      await this.unlink(item);
+      this.clearReview();
+      if (!this.selectedCloud()) this.cloud.name = "";
+      this.cloud.message = this.compute.message;
+    },
+    async testCloud() {
+      if (!this.cloud.name || this.cloud.busy) return;
+      this.cloud.busy = true;
+      const name = this.cloud.name;
+      this.cloud.message = "Checking provider access…";
+      try {
+        const response = await this.api("POST", "/api/compute/check-cloud", { name });
+        if (name === this.cloud.name)
+          this.cloud.message = response?.ok
+            ? "Compute access verified. Capacity is checked at launch."
+            : this.flash;
+      } finally {
+        this.cloud.busy = false;
+      }
+    },
+    cloudRequest() {
+      const { name, directory, workers } = this.cloud;
+      return { name, directory: directory.trim(), workers: Number(workers) };
+    },
+    async reviewCloud() {
+      if (this.cloud.busy) return;
+      const request = this.cloudRequest();
+      this.clearReview();
+      this.cloud.busy = true;
+      this.cloud.message = "Checking inputs…";
+      try {
+        const plan = await this.api("POST", "/api/compute/plan", request);
+        if (JSON.stringify(this.cloudRequest()) !== JSON.stringify(request)) return;
+        this.cloud.plan = plan;
+        this.cloud.message = plan ? "" : this.flash;
+      } finally {
+        this.cloud.busy = false;
+      }
+    },
+    async launchCloud() {
+      const plan = this.cloud.plan;
+      if (!plan || plan.image_required || !this.cloud.confirmed || this.cloud.busy) return;
+      const { profile, directory, workers, approval } = plan;
+      if (
+        !window.confirm(
+          `Launch ${workers} billable workers for ${this.cloudLabel(profile)}? This uploads the reviewed files and may exceed the estimate.`,
+        )
+      )
+        return;
+      this.clearReview();
+      this.cloud.busy = true;
+      this.cloud.message = "Checking access and staging approved inputs…";
+      try {
+        const run = await this.api("POST", "/api/compute/launch", {
+          name: profile.name,
+          directory,
+          workers,
+          approve: approval,
+        });
+        this.cloud.message = run
+          ? `Run ${run.run_id} submitted. Check worker status below.`
+          : this.flash;
+        await this.refreshCloudRuns();
+      } finally {
+        this.cloud.busy = false;
+      }
+    },
+    canStopCloud(batch) {
+      return batch.workers.some(
+        (w) => !["complete", "cancelled", "failed", "refused"].includes(w.state),
+      );
+    },
+    canRecoverCloud(batch) {
+      return !batch.stopping && this.canStopCloud(batch);
+    },
+    cloudProgress(batch) {
+      const counts = new Map();
+      for (const w of batch.workers) counts.set(w.state, (counts.get(w.state) || 0) + 1);
+      const summary = Array.from(counts, ([s, n]) => `${n} ${s.replaceAll("_", " ")}`).join(" · ");
+      return counts.has("cleanup_required")
+        ? `${summary} · Check SkyPilot and provider billing immediately`
+        : summary;
+    },
+    cloudRecoveryNote(batch) {
+      if (batch.stopping) return "";
+      const states = new Set(batch.workers.map((w) => w.state));
+      if (states.has("transfer_failed"))
+        return "Transfer failed. Recover now to retry collection before SkyPilot deletes idle workers. The idle timeout is 10 minutes.";
+      if (states.has("recovery_required"))
+        return "Monitoring was interrupted. Recover to reconnect to existing workers. SkyPilot may delete idle workers after 10 minutes.";
+      if (states.has("cleanup_required"))
+        return "Release is unconfirmed. Recover to retry cleanup and verify the workers in your provider console.";
+      return "";
+    },
+    resultName(batch, index, source) {
+      const worker = index % batch.count;
+      const folder = batch.workers[worker]?.result_dir || String(worker).padStart(3, "0");
+      return `${folder}/${String(index).padStart(6, "0")} · ${source}`;
+    },
+    async refreshCloudRuns() {
+      clearTimeout(this.cloud.timer);
+      const id = ++this.cloud.refreshId;
+      const data = await this.api("GET", "/api/compute/runs");
+      if (id !== this.cloud.refreshId) return;
+      if (!data) {
+        this.cloud.message = this.flash;
+        return;
+      }
+      this.cloud.runs = data.runs;
+      if (this.page === "cloud" && data.runs.some((batch) => this.canStopCloud(batch))) {
+        this.cloud.timer = setTimeout(() => this.refreshCloudRuns(), 8000);
+      }
+    },
+    async recoverCloud(batch) {
+      if (this.staticMode || this.cloud.busy || !this.canRecoverCloud(batch)) return;
+      this.cloud.busy = true;
+      this.cloud.message = "Requesting recovery for existing workers…";
+      try {
+        const response = await this.api("POST", "/api/compute/recover", { run_id: batch.run_id });
+        this.cloud.message = response
+          ? "Recovery requested. Check worker status below. No new workers were launched."
+          : this.flash;
+        await this.refreshCloudRuns();
+      } finally {
+        this.cloud.busy = false;
+      }
+    },
+    async stopCloud(batch) {
+      if (
+        this.staticMode ||
+        !this.canStopCloud(batch) ||
+        this.cloud.busy ||
+        !window.confirm(
+          `Stop and delete workers for ${batch.run_id}? Uncollected results may be lost.`,
+        )
+      )
+        return;
+      this.cloud.busy = true;
+      try {
+        const response = await this.api("POST", "/api/compute/down", {
+          run_id: batch.run_id,
+          confirm: true,
+        });
+        this.cloud.message = response
+          ? "Stop requested. Watch status until all workers are released."
+          : this.flash;
+        await this.refreshCloudRuns();
+      } finally {
+        this.cloud.busy = false;
+      }
+    },
+
+    async showPage(page) {
+      this.clearSSH();
+      this.clearPoolReview();
+      this.clearFit();
+      this.clearExecutions();
+      this.cloud.refreshId++;
+      clearTimeout(this.cloud.timer);
+      this.page = page;
+      if (page === "pools") await this.updatePools();
+      if (page === "cloud") await this.openCloud();
+      if (page === "compute") await this.refreshCompute();
+      if (page === "library" && !this.library.rows.length) {
+        this.library.error = "Loading workflows…";
+        const catalog = await this.api("GET", "/api/workflows");
+        this.library.rows = catalog?.workflows || [];
+        this.library.error = catalog ? "" : this.flash;
+      }
+    },
+    libraryEngines() {
+      return Array.from(new Set(this.library.rows.flatMap((entry) => entry.engines))).sort();
+    },
+    workflowMatches() {
+      const { rows, engine, query, scope } = this.library;
+      const words = query.toLowerCase().trim().split(/\s+/);
+      return rows.filter(({ xyz: _xyz, ...item }) => {
+        if (engine && !item.engines.includes(engine)) return false;
+        if (scope === "Paper examples" && !item.doi) return false;
+        if (scope === "CPU only" && item.gpu) return false;
+        const text = Object.values(item).join(" ").toLowerCase();
+        return words.every((word) => text.includes(word));
+      });
+    },
+    chosenWorkflow() {
+      const found = this.workflowMatches();
+      return found.find((item) => item.id === this.library.selected) || found[0];
+    },
+    async copyExample() {
+      const row = this.chosenWorkflow();
+      const dir = this.library.destination.trim();
+      if (!row || this.library.copying || !dir) return;
+      const changed = this.savedPath
+        ? this.dirty()
+        : this.library.starter !== JSON.stringify(this.cfg);
+      if (
+        (changed || this.rawEdit) &&
+        !window.confirm("Replace unsaved builder edits with a new copy?")
+      )
+        return;
+      this.library.message = "";
+      this.library.copying = true;
+      try {
+        const result = await this.api("POST", "/api/workflows/copy", {
+          identifier: row.id,
+          version: row.version,
+          destination: dir,
+        });
+        if (!result) {
+          this.library.message = this.flash;
+          return;
+        }
+        if (await this.loadConfigFrom(result.path, { reason: "open", force: true })) {
+          this.library.destination = "";
+          this.page = "builder";
+          this.showTab("left", "builder");
+          this.showTab("right", "yaml");
+          this.flash = "Working copy opened. Review paths, software and templates before running.";
+        } else this.library.message = `Copy saved at ${result.path}. ${this.flash}`;
+      } finally {
+        this.library.copying = false;
+      }
+    },
+    // Non-interactive projection of the first seed. Bonds are illustrative distance
+    // hints only. The builder's 3D viewer remains the place to inspect individual frames.
+    drawSeed(xyz) {
+      if (!xyz) return;
+      const canvas = this.$refs.seed;
+      const ctx = canvas.getContext("2d");
+      const { width, height } = canvas;
+      ctx.clearRect(0, 0, width, height);
+      const colors = {
+        H: "#e7edf3",
+        O: "#db5056",
+        N: "#457ad7",
+        C: "#415970",
+        Cl: "#309665",
+        P: "#ed923d",
+        Fe: "#ad634d",
+      };
+      const radii = { H: 0.31, C: 0.76, N: 0.71, O: 0.66, Cl: 1.02, P: 1.07, Fe: 1.32, Pd: 1.39 };
+      const atoms = xyz
+        .split("\n")
+        .slice(2)
+        .map((line) => {
+          const [el, ...coords] = line.trim().split(/\s+/);
+          const [x, y, z] = coords.map(Number);
+          return {
+            el,
+            x: 0.8 * x + 0.6 * z,
+            y: 0.6 * y + 0.8 * (0.6 * x - 0.8 * z),
+            z: 0.8 * y - 0.6 * (0.6 * x - 0.8 * z),
+            radius: radii[el] || 0.8,
+          };
+        })
+        .sort((a, b) => a.z - b.z);
+      const bounds = (key) => {
+        const values = atoms.map((a) => a[key]);
+        const min = Math.min(...values);
+        const max = Math.max(...values);
+        return [(min + max) / 2, max - min + 1.1];
+      };
+      const [cx, w] = bounds("x");
+      const [cy, h] = bounds("y");
+      const scale = Math.min((width - 90) / w, (height - 24) / h);
+      const px = (a) => width / 2 + (a.x - cx) * scale;
+      const py = (a) => height / 2 - (a.y - cy) * scale;
+      ctx.lineCap = "round";
+      for (const [i, a] of atoms.entries()) {
+        for (const b of atoms.slice(i + 1)) {
+          if (Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z) > (a.radius + b.radius) * 1.18) continue;
+          ctx.beginPath();
+          ctx.moveTo(px(a), py(a));
+          ctx.lineTo(px(b), py(b));
+          ctx.strokeStyle = "#8399ac";
+          ctx.lineWidth = scale * 0.15;
+          ctx.stroke();
+        }
+        const r = scale * (a.el === "H" ? 0.205 : 0.32);
+        const x = px(a),
+          y = py(a);
+        const surface = ctx.createRadialGradient(x - r * 0.32, y - r * 0.4, 0, x, y, r);
+        surface.addColorStop(0, "#ffffff");
+        surface.addColorStop(0.48, colors[a.el] || "#7395ac");
+        surface.addColorStop(1, a.el === "H" ? "#9eb0c4" : "#273f56");
+        ctx.fillStyle = surface;
+        ctx.beginPath();
+        ctx.arc(x, y, r, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    },
+
+    // This is a read-only comparison against disk. It cannot select a target,
+    // authorize work, or test provider credentials. Forget even in-flight answers
+    // when a file, profile, or page changes (including saves to the same path).
+    clearFit() {
+      this.fit = { generation: this.fit.generation + 1, busy: false, resources: [], message: "" };
+    },
+    async checkWorkflowFit() {
+      if (
+        this.staticMode ||
+        this.page !== "compute" ||
+        !this.savedPath ||
+        this.compute.busy ||
+        this.fit.busy
+      )
+        return;
+      this.clearFit();
+      const { generation } = this.fit;
+      const path = this.savedPath;
+      this.fit.busy = true;
+      let failure = "Could not check the saved workflow. Check the connection and try again.";
+      try {
+        const report = await this.api(
+          "POST",
+          "/api/compute/resources",
+          { config_path: path },
+          {
+            quiet: true,
+            onFailure: (error) => {
+              failure = error.error || failure;
+            },
+          },
+        );
+        if (
+          this.fit.generation !== generation ||
+          this.savedPath !== path ||
+          this.page !== "compute"
+        )
+          return;
+        if (!report) this.fit.message = failure;
+        else if (report.schema !== "chemrefine.resources/1" || !Array.isArray(report.resources))
+          this.fit.message = "Unsupported resource report. Reload the GUI and try again.";
+        else if (!report.resources.length) this.fit.message = "No compute targets to compare.";
+        else this.fit.resources = report.resources;
+      } finally {
+        if (this.fit.generation === generation) this.fit.busy = false;
+      }
+    },
+    fitName(resource) {
+      if (resource.route === "cloud") return this.cloudLabel(resource);
+      if (resource.route === "remote") return `${resource.name} · SSH transfer`;
+      return this.targetName(resource);
+    },
+    fitStatus(status) {
+      return (
+        { fits: "Fits declared limits", blocked: "Blocked", unknown: "Unknown" }[status] ||
+        "Not assessed"
+      );
+    },
+    fitLimits(resource) {
+      const gpu = resource.accelerator
+        ? `${resource.gpus} × ${resource.accelerator}`
+        : (resource.gpus ?? "unknown");
+      const memory = resource.memory_gb == null ? "unknown" : `${resource.memory_gb} GB`;
+      const unit = resource.route === "cloud" ? " per worker" : "";
+      return `CPU ${resource.cpus} · GPU ${gpu} · Memory ${memory}${unit}`;
+    },
+    fitStep(step) {
+      const tasks = step.ntasks === 1 ? "1 task" : `${step.ntasks} tasks`;
+      const threads = step.cpus_per_task === 1 ? "1 CPU" : `${step.cpus_per_task} CPUs`;
+      const memory = step.memory_mb == null ? "Memory unspecified" : `${step.memory_mb} MB`;
+      return `Step ${step.step} · ${step.engine} · ${tasks} × ${threads} · GPU ${step.gpus} · ${memory}`;
+    },
+
+    async updateInventory(method, url, body) {
+      this.clearSSH();
+      if (this.compute.busy) return false;
+      this.clearFit();
+      this.compute.busy = true;
+      this.compute.message = "";
+      try {
+        const reply = await this.api(method, url, body);
+        if (!reply) {
+          this.compute.message = this.flash;
+          return false;
+        }
+        Object.assign(this.compute, reply, { checked: "", result: "" });
+        if (this.compute.selected && !reply.targets.some((t) => t.name === this.compute.selected)) {
+          this.compute.selected = "";
+          this.compute.message =
+            "The selected profile was removed. Review dispatch before running.";
+        }
+        return true;
+      } finally {
+        this.compute.busy = false;
+      }
+    },
+    async refreshCompute() {
+      return this.updateInventory("GET", "/api/compute");
+    },
+    targetName(machine) {
+      const types = { local: "Local", slurm: "Slurm", ssh: "SSH", cloud: "Cloud VM" };
+      return machine.name === "here" ? "This computer" : `${machine.name} · ${types[machine.kind]}`;
+    },
+    targetSummary(machine) {
+      const gpu = machine.max_gpus === null ? "GPU auto" : `${machine.max_gpus} GPU limit`;
+      return `${machine.host || this.compute.machine.hostname} · ${machine.max_cores} CPUs · ${gpu}`;
+    },
+    canSelect(machine) {
+      return !machine.host && (machine.kind !== "slurm" || this.compute.machine.slurm);
+    },
+    selectCompute(machine) {
+      this.compute.selected = this.compute.selected === machine.name ? "" : machine.name;
+    },
+    async saveConnection() {
+      const { name, kind, host, cores, gpus, account, instance } = this.connection;
+      const profile = { name: name.trim(), kind };
+      if (kind === "ibm")
+        Object.assign(profile, { account: account.trim(), instance: instance.trim() });
+      else {
+        profile.max_cores = Number(cores);
+        profile.max_gpus = gpus === "" ? null : Number(gpus);
+        if (kind === "ssh" || kind === "cloud") profile.host = host.trim();
+      }
+      if (await this.updateInventory("POST", "/api/compute", profile)) {
+        Object.assign(this.connection, { name: "", account: "", instance: "", host: "" });
+        this.compute.message =
+          kind === "ibm" ? "Reference saved. Test access to verify it." : "Target saved.";
+      }
+    },
+    async unlink(item) {
+      const message =
+        item.kind === "ibm"
+          ? "The IBM SDK will keep the saved account."
+          : "Running jobs will continue.";
+      if (!window.confirm(`Remove ${item.name}? ${message}`)) return;
+      await this.updateInventory("DELETE", `/api/compute/${encodeURIComponent(item.name)}`);
+    },
+    async checkService(service) {
+      if (this.compute.busy) return;
+      this.compute.busy = true;
+      this.compute.message = "";
+      this.compute.checked = service.name;
+      this.compute.result = "Checking access…";
+      try {
+        const reply = await this.api("POST", "/api/compute/check", { name: service.name });
+        this.compute.result = reply
+          ? reply.backends.join(", ") || "No available devices"
+          : this.flash;
+      } finally {
+        this.compute.busy = false;
+      }
+    },
+
     // ---------------- boot ----------------
     async init() {
       // One page, three worlds, told apart by how the probe ends. Served by the local
@@ -337,6 +1228,13 @@ function builder() {
         }
       }
       if (!adopted) this.refreshForm(); // adopt() has already done this for a loaded config
+      if (!this.staticMode) {
+        this.refreshCompute();
+        if (!data.initial) {
+          this.library.starter = JSON.stringify(this.cfg);
+          this.showPage("library");
+        }
+      }
       this.ready = true;
       if (this.savedPath) {
         // A launched config is on disk and the form now mirrors it, so record that —
@@ -437,6 +1335,7 @@ function builder() {
 
     // ---------------- schema-derived field lists ----------------
     get topFields() {
+      if (!this.schema) return [];
       // Presentation order only (the emitted YAML uses the schema's canonical order):
       // where things live, what the molecule is, what resources it gets, how it runs.
       const curated = [
@@ -462,7 +1361,95 @@ function builder() {
       // The step's engine as the config reads it — `engine:` in any case — so a step
       // naming an engine in capitals gets that engine's operations, fields and template, as
       // the loader and the run give it. Every lookup of a step's engine goes through here.
-      return this.schema.engines?.[foldEngineName(step.engine)];
+      const descriptor = this.schema.engines?.[foldEngineName(step.engine)];
+      const profiles = descriptor?.operation_profiles;
+      if (!profiles) return descriptor;
+      const operation = String(step.operation ?? "")
+        .toLowerCase()
+        .replaceAll("+", "_");
+      const profile = operation
+        ? profiles[operation]
+        : Object.values(profiles).find((item) => item.default);
+      if (!profile) return descriptor;
+      return {
+        ...descriptor,
+        ...profile,
+        template_suffix: profile.template_driven ? descriptor.template_suffix : null,
+      };
+    },
+    methodName(step) {
+      const value = step.options?.algorithm;
+      return value?.name ?? value ?? "";
+    },
+    setMethod(index, name) {
+      const step = this.cfg.steps[index];
+      delete this.methodDrafts[this.stepKeys[index]];
+      const options = { ...step.options };
+      const existing = options.algorithm?.options;
+      if (!name) delete options.algorithm;
+      else options.algorithm = existing ? { name, options: existing } : name;
+      this.setStep(index, "options", options);
+    },
+    setMethodOptions(index, raw) {
+      const step = this.cfg.steps[index];
+      const name = this.methodName(step);
+      const key = this.stepKeys[index];
+      this.report = null;
+      try {
+        const settings = JSON.parse(raw.trim() || "{}");
+        if (!settings || Array.isArray(settings) || typeof settings !== "object") {
+          throw new Error("Expected a JSON object");
+        }
+        const algorithm = Object.keys(settings).length ? { name, options: settings } : name;
+        if (this.flash === this.methodDrafts[key]?.message) this.flash = "";
+        delete this.methodDrafts[key];
+        this.setStep(index, "options", { ...step.options, algorithm });
+      } catch (error) {
+        this.flash = `Invalid algorithm options: ${error.message}`;
+        this.methodDrafts[key] = { raw, message: this.flash };
+      }
+    },
+    methodOptionsReady() {
+      if (this.rawEdit) return true;
+      const issues = this.cfg.steps.flatMap((_, index) => {
+        const draft = this.methodDrafts[this.stepKeys[index]];
+        return draft
+          ? [
+              {
+                kind: "JSON",
+                loc: ["steps", index, "options", "algorithm", "options"],
+                message: draft.message,
+              },
+            ]
+          : [];
+      });
+      if (issues.length) this.report = { ok: false, issues, warnings: [] };
+      return !issues.length;
+    },
+    setMethodSource(index, source) {
+      const options = { ...this.cfg.steps[index].options };
+      if (source === "previous") options.source = source;
+      else if (source) options.source = { step: /^\d+$/.test(source) ? Number(source) : source };
+      else delete options.source;
+      this.setStep(index, "options", options);
+    },
+    setMethodRoot(index, raw) {
+      const options = { ...this.cfg.steps[index].options };
+      const source = { ...options.source };
+      if (raw === "") delete source.root;
+      else source.root = Number(raw);
+      this.setStep(index, "options", { ...options, source });
+    },
+    sourceChoices(step, index) {
+      const engine = foldEngineName(step.engine);
+      return this.cfg.steps.slice(0, index).filter((s) => foldEngineName(s.engine) === engine);
+    },
+    sourceSelected(step, prior) {
+      // Alpine's :selected needs a boolean even for unnamed earlier steps.
+      const source = step.options?.source?.step;
+      return (
+        String(source) === String(prior.step) || (Boolean(prior.name) && source === prior.name)
+      );
     },
     engineNamesFor(step) {
       // The registered names, plus the step's own when it names none of them (a typo, or
@@ -473,6 +1460,7 @@ function builder() {
       return names;
     },
     get executableKeys() {
+      if (!this.schema) return [];
       // Every key a registered engine reads from `executables:`, for the name field's
       // suggestions: what the engines declare, not a list of program names kept here.
       const keys = Object.values(this.schema.engines ?? {}).flatMap((d) => d.executable_keys);
@@ -524,6 +1512,10 @@ function builder() {
       const declared = new Set(
         engineAndNmsKeys(this.engineFields(step), step.nms ? this.nmsFields : []),
       );
+      if (this.descriptorFor(step)?.methods) {
+        declared.add("algorithm");
+        declared.add("source");
+      }
       return Object.keys(step.options || {}).filter((key) => !declared.has(key));
     },
 
@@ -542,6 +1534,7 @@ function builder() {
       this.syncYaml();
     },
     setEngine(index, engine) {
+      delete this.methodDrafts[this.stepKeys[index]];
       this.cfg.steps[index].engine = engine;
       this.syncYaml();
     },
@@ -640,6 +1633,7 @@ function builder() {
       this.syncYaml();
     },
     removeStep(index) {
+      delete this.methodDrafts[this.stepKeys[index]];
       this.cfg.steps.splice(index, 1);
       this.stepKeys.splice(index, 1);
       this.renumber();
@@ -657,6 +1651,7 @@ function builder() {
       // template modal) stick to the *slot*: move a step and the collapse stays behind
       // on whatever lands there. These ids follow the step object instead.
       this.stepKeys = this.cfg.steps.map(() => ++this._uid);
+      this.methodDrafts = {};
     },
     renumber() {
       this.cfg.steps.forEach((step, i) => {
@@ -686,11 +1681,20 @@ function builder() {
     // ---------------- the two panes ----------------
     syncYaml() {
       if (this.rawEdit) return; // text is the source of truth right now
+      this.report = null;
       clearTimeout(this._timer);
-      this._timer = setTimeout(async () => {
-        const data = await this.api("POST", "/api/yaml", { config: this.cfg });
-        if (data) this.yamlText = data.yaml_text;
-      }, 150);
+      this._timer = setTimeout(() => this.emitYaml(), 150);
+    },
+    async emitYaml() {
+      const timer = this._timer;
+      clearTimeout(timer);
+      const data = await this.api("POST", "/api/yaml", { config: this.cfg });
+      if (!data || this.rawEdit) return false;
+      // A newer edit may be waiting, or another caller already flushed this edit.
+      if (timer !== this._timer) return this._timer === null && this.yamlText === data.yaml_text;
+      this.yamlText = data.yaml_text;
+      this._timer = null;
+      return true;
     },
     downloadYaml() {
       const blob = new Blob([this.yamlText], { type: "text/yaml" });
@@ -752,20 +1756,102 @@ function builder() {
     // ---------------- actions ----------------
     async validateNow() {
       if (this.playgroundRefuses("validation runs the real models, so it")) return;
+      if (!this.methodOptionsReady()) return;
+      // A control's change event can fire immediately before the Validate click.
+      if (!this.rawEdit && this._timer !== null && !(await this.emitYaml())) return;
       const base = this.savedPath ? parentDir(this.savedPath) : null;
-      this.report = await this.api("POST", "/api/validate", {
-        yaml_text: this.yamlText,
+      const text = this.yamlText;
+      const report = await this.api("POST", "/api/validate", {
+        yaml_text: text,
         base_dir: base,
       });
+      if (
+        text === this.yamlText &&
+        (this.rawEdit || this._timer === null) &&
+        this.methodOptionsReady()
+      ) {
+        this.report = report;
+      }
     },
     async scaffold() {
       const data = await this.api("POST", "/api/scaffold", { config_path: this.savedPath });
       if (data) {
+        this.clearFit();
         this.flash = `scaffold: ${data.written.length} written, ${data.kept.length} kept`;
       }
     },
 
     // ---------------- run dashboard ----------------
+    // History is a snapshot of the saved workflow. Status polling and opening
+    // the Run panel must never read it or trigger reconciliation.
+    clearExecutions() {
+      this.executions = {
+        generation: this.executions.generation + 1,
+        busy: false,
+        report: null,
+        detail: null,
+        message: "",
+      };
+    },
+    async refreshExecutions(runId = null) {
+      if (this.staticMode || this.page !== "builder" || !this.savedPath || this.executions.busy)
+        return;
+      if (runId) {
+        if (!this.executions.report?.runs.some((entry) => entry.run_id === runId)) return;
+        this.executions.detail = null;
+        this.executions.message = "";
+      } else this.clearExecutions();
+      const { generation } = this.executions;
+      const request = { config_path: this.savedPath };
+      if (runId) request.run_id = runId;
+      this.executions.busy = true;
+      let failure = "Could not read execution history. Check the server connection.";
+      try {
+        const report = await this.api("POST", "/api/executions", request, {
+          quiet: true,
+          onFailure: (error) => {
+            failure = error.error || failure;
+          },
+        });
+        if (
+          generation !== this.executions.generation ||
+          this.savedPath !== request.config_path ||
+          this.page !== "builder"
+        )
+          return;
+        if (!report) this.executions.message = failure;
+        else if (
+          report.schema !== "chemrefine.executions/1" ||
+          !Array.isArray(report.runs) ||
+          !Array.isArray(report.pending)
+        )
+          this.executions.message = "Unsupported execution history. Reload the GUI and try again.";
+        else if (runId) {
+          const [entry] = report.runs;
+          if (entry?.run_id !== runId || !Array.isArray(entry.attempts)) {
+            this.executions.message = "Could not verify this run. Refresh history and try again.";
+            return;
+          }
+          this.executions.detail = { runId, attempts: entry.attempts, truncated: report.truncated };
+        } else this.executions.report = report;
+      } finally {
+        if (generation === this.executions.generation) this.executions.busy = false;
+      }
+    },
+    executionTime(seconds) {
+      return seconds == null ? "" : new Date(seconds * 1000).toLocaleString();
+    },
+    executionLabel(entry) {
+      const target = entry.step_target == null ? "" : ` · step ${entry.step_target}`;
+      return `${this.actionSpec(entry.action).label}${target} · ${this.executionTime(entry.started_at)}`;
+    },
+    pendingLabel(attempt) {
+      const kind = attempt.local ? "Local process" : "Slurm job";
+      const id = attempt.job_id == null ? "ID unknown" : attempt.job_id;
+      const batch = attempt.batch ? ` · batch ${attempt.batch}` : "";
+      const tasks = attempt.task_count === 1 ? "1 task" : `${attempt.task_count} tasks`;
+      return `${kind} ${id}${batch} · ${tasks}`;
+    },
     async refreshStatus() {
       if (!this.savedPath) return;
       const status = await this.api("POST", "/api/status", { config_path: this.savedPath });
@@ -791,7 +1877,7 @@ function builder() {
     // page with no edit here. An action the document does not carry is described as
     // itself rather than as "undefined", and treated as targeted, which is the safe guess.
     actionSpec(name) {
-      const known = (this.schema && this.schema.actions) || [];
+      const known = this.schema?.actions || [];
       return (
         known.find((a) => a.name === name) || {
           name,
@@ -816,10 +1902,13 @@ function builder() {
       // Only the four that accept one, and only when a step is actually chosen.
       const target = this.takesTarget(action) && this.runTarget ? this.runTarget : null;
       const where = target ? ` step ${target} of ` : " on ";
+      const rebuild = action === "rebuild-cache" || action === "rebuild-nms";
+      const profile = rebuild ? null : this.compute.selected || null;
+      const dispatch = profile ? `compute profile ${profile}` : "workflow dispatch settings";
       if (
         !window.confirm(
           `${action}${where}${this.savedPath}?\nThis will ${this.actionSpec(action).blurb} — ` +
-            "real compute on this machine.",
+            (rebuild ? "no jobs will be submitted." : `${dispatch}.`),
         )
       ) {
         return;
@@ -828,8 +1917,10 @@ function builder() {
         config_path: this.savedPath,
         action,
         target,
+        compute_profile: profile,
       });
       if (started) {
+        this.clearExecutions();
         this.flash = `${action} started (pid ${started.pid}); log: ${started.log}`;
         this.refreshStatus();
       }
@@ -855,7 +1946,7 @@ function builder() {
     // A method, not a getter: the asset guards resolve a bare name in an expression only
     // when it is dotted or called, so `dirty` as a getter would be checked by nothing.
     dirty() {
-      return this.yamlText !== this.savedText;
+      return this.yamlText !== this.savedText || Object.keys(this.methodDrafts).length > 0;
     },
 
     // ---------------- panels ----------------
@@ -1486,6 +2577,8 @@ function builder() {
     // and then failed, and a notice that said only "loaded" would read as a success.
     async loadConfigFrom(path, { force = false, reason = "agent", failure = "" } = {}) {
       if (this.staticMode) return true; // the playground has no server to read a file from
+      this.clearFit();
+      this.clearExecutions();
       if (!force && (this.dirty() || this.rawEdit)) {
         // rawEdit counts as dirty even when the text matches: syncYaml() early-returns
         // while raw editing, so adopting underneath it would desync the two panes.
@@ -1517,6 +2610,8 @@ function builder() {
     // the Run panel is toggled — and point the viewer at a step number the new config may
     // not have.
     forgetPreviousWorkflow() {
+      this.clearFit();
+      this.clearExecutions();
       this.runStatus = null;
       this.runFailures = null;
       this.runResults = null;
@@ -1738,6 +2833,7 @@ function builder() {
       if (await this.loadConfigFrom(path, { reason: "open" })) this.browse.open = false;
     },
     async openSave() {
+      if (!this.methodOptionsReady()) return;
       await this.openBrowse({ mode: "save", title: "Save workflow as…" });
     },
     async navigate(path) {
@@ -1799,11 +2895,14 @@ function builder() {
     },
     async saveTo() {
       const path = joinPath(this.browse.path, this.browse.filename || "input.yaml");
-      const data = await this.api("POST", "/api/save", { path, yaml_text: this.yamlText });
+      const yamlText = this.yamlText;
+      const data = await this.api("POST", "/api/save", { path, yaml_text: yamlText });
       if (data) {
+        this.clearFit();
+        this.clearExecutions();
         this.savedPath = data.path;
         // Exactly the string that was written, so dirty() is a comparison and not a guess.
-        this.savedText = this.yamlText;
+        this.savedText = yamlText;
         this.browse.open = false;
         this.flash = `saved ${data.path}`;
       }
@@ -1833,6 +2932,7 @@ function builder() {
         text: this.tmpl.text,
       });
       if (data) {
+        this.clearFit();
         this.flash = `saved ${data.path}`;
         this.tmpl.open = false;
       }

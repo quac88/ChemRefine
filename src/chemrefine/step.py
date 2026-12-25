@@ -19,14 +19,31 @@ other run of a structure set goes through :func:`chemrefine.lifecycle.submit_and
 
 from __future__ import annotations
 
+import hashlib
 import logging
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from enum import StrEnum
 from pathlib import Path
 from typing import assert_never
 
-from chemrefine import attempts, cache, filtering, ids, io, job_log, lifecycle, nms, slurm
+import numpy as np
+
+from chemrefine import (
+    _decisions,
+    _handoff,
+    _integrity,
+    _resolution,
+    attempts,
+    cache,
+    filtering,
+    ids,
+    io,
+    job_log,
+    lifecycle,
+    nms,
+    slurm,
+)
 from chemrefine.config import (
     STEP_OPTION_PATHS,
     Config,
@@ -42,11 +59,14 @@ from chemrefine.engines.api import (
     JobExecutable,
     NmsCapableEngine,
     OptionsDeclaring,
+    OutputValidating,
     TemplateChecking,
     TemplateDriven,
     WhitespacePathIntolerant,
-    get_engine,
+    get_step_engine,
+    input_link,
     operation_notice,
+    require_hardware_access,
     require_whitespace_free,
     resolve_operation,
 )
@@ -55,13 +75,23 @@ from chemrefine.errors import (
     ChemRefineError,
     JobFailureError,
     NoUsableCacheError,
+    OutputParseError,
+)
+from chemrefine.input_files import (
+    declared_input_files,
+    normalized_input_options,
+    resolve_input_file_options,
+    validate_input_files,
 )
 from chemrefine.state import (
     JobTriple,
+    PathReader,
     PipelineState,
+    RowInput,
     StepContext,
     StepInputs,
     StepResults,
+    Structure,
 )
 
 logger = logging.getLogger(__name__)
@@ -115,6 +145,7 @@ def build_context(
     cannot be read infers nothing, so the context still builds; the template is refused by
     name where its text is needed.
     """
+    step_cfg = resolve_input_file_options(step_cfg, engine)
     template = _template_for(config, step_cfg, engine)
     return StepContext(
         step_cfg=step_cfg,
@@ -153,7 +184,9 @@ def check_step_dir(engine: CalculationEngine, ctx: StepContext) -> None:
         )
 
 
-def preflight_batches(config: Config, steps: Iterable[StepConfig], *, local: bool) -> None:
+def preflight_batches(
+    config: Config, steps: Iterable[StepConfig], *, local: bool, report_operations: bool = True
+) -> None:
     """Everything that would stop each step's jobs before they run, checked before any step.
 
     For every step in ``steps``, on the context the step will run with, less the structures
@@ -171,14 +204,17 @@ def preflight_batches(config: Config, steps: Iterable[StepConfig], *, local: boo
     """
     budget = slurm.resolve_gpu_budget(config.max_gpus, local=local)
     for step_cfg in steps:
-        engine = get_engine(step_cfg.engine)
+        engine = get_step_engine(step_cfg)
         ctx = build_context(config, step_cfg, PipelineState(), engine)
         check_step_dir(engine, ctx)
         if isinstance(engine, TemplateDriven):
             template = ids.require_template(ctx.template, label=engine.label)
             if isinstance(engine, TemplateChecking):
                 engine.check_template(ctx, template)
-            if (notice := operation_notice(engine, step_cfg, template)) is not None:
+            if (
+                report_operations
+                and (notice := operation_notice(engine, step_cfg, template)) is not None
+            ):
                 logger.warning("%s", notice)
         if step_cfg.nms and isinstance(engine, NmsCapableEngine):
             nms.read_options(step_cfg)
@@ -417,8 +453,9 @@ def derive_step_key(
     """
     engine_options: Mapping[str, object] = {}
     if isinstance(engine, OptionsDeclaring):
-        model = engine.options_cls.from_raw_lenient(step_cfg.options)
+        model = engine.options_cls.from_raw_lenient(ctx.step_cfg.options)
         dumped = model.model_dump(mode="json", exclude=model.unkeyed())
+        dumped = normalized_input_options(ctx.step_cfg, engine, dumped)
         engine_options = {
             key: (
                 Path(value).name if key in STEP_OPTION_PATHS and isinstance(value, str) else value
@@ -428,6 +465,13 @@ def derive_step_key(
     aux_files: Mapping[str, Path] = {}
     if isinstance(engine, AuxFileConsuming) and ctx.template is not None:
         aux_files = engine.template_aux_files(ctx.template)
+    aux_files = {
+        **aux_files,
+        **{
+            f"input:{name}": path
+            for name, path in declared_input_files(ctx.step_cfg, engine).items()
+        },
+    }
     resolution = None
     if step_cfg.nms and isinstance(engine, NmsCapableEngine):
         readable = ctx.template is None or io.file_there(ctx.template)
@@ -437,13 +481,66 @@ def derive_step_key(
         step_cfg,
         ctx.prev_state.structures,
         ctx.template,
-        operation=ctx.operation,
+        operation=ctx.operation if ctx.path_reader is None else f"verified-path/{ctx.operation}",
         charge=ctx.charge,
         multiplicity=ctx.multiplicity,
         engine_options=engine_options,
         resolution=resolution,
         aux_files=aux_files,
+        row_inputs=ctx.row_inputs,
     )
+
+
+def with_row_inputs(config: Config, ctx: StepContext) -> StepContext:
+    """Join survivors to the accepted source manifest before any cache lookup.
+
+    Ordering can change between steps. Neither a failed backfill nor a different
+    geometry sharing an ID may borrow a product from the source directory.
+    """
+    link = input_link(config, ctx.step_cfg)
+    if link is None:
+        return ctx
+    producer = link.producer
+    where = step_dir_for(config, producer)
+    stored = cache.load(where)
+    manifest, provenance = cache.load_manifest_snapshot(where)
+    label = f"step {ctx.step_cfg.step} source step {producer.step}"
+    if (
+        stored is None
+        or manifest is None
+        or stored.engine != producer.engine
+        or stored.step != producer.step
+        or stored.operation != producer.operation
+        or not provenance.fingerprint
+        or stored.fingerprint != provenance.fingerprint
+    ):
+        raise CacheError(f"{label}: no matching, verified result manifest")
+    outputs = {sid: path for _, path, sid in manifest.files}
+    failed = {r.structure_id for r in cache.load_failure_records(where)}
+    accepted = {s.id: s for s in stored.results.structures}
+    rows: dict[str, RowInput] = {}
+    for parent in ctx.prev_state.structures:
+        sid = parent.id
+        path = outputs.get(sid)
+        original = accepted.get(sid)
+        if (
+            sid in failed
+            or path is None
+            or original is None
+            or sid not in provenance.rows
+            or not provenance.rows[sid][0]
+            or not path.resolve().is_relative_to(where / sid)
+            or not lifecycle.succeeded(original)
+            or not lifecycle.succeeded(parent)
+            or parent.parent_id != original.parent_id
+            or cache.structure_digest(parent) != cache.structure_digest(original)
+        ):
+            raise CacheError(f"{label}: no successful matching source for structure {sid!r}")
+        try:
+            rows[sid] = link.bind(ctx.step_cfg, sid, path, provenance.rows[sid][0])
+        except (OSError, OutputParseError, ValueError) as exc:
+            raise CacheError(f"{label}, structure {sid!r}: {exc}") from exc
+    return replace(ctx, row_inputs=rows)
 
 
 def run_step(
@@ -453,6 +550,10 @@ def run_step(
     *,
     engine: CalculationEngine | None = None,
     mode: StepMode = StepMode.RESUME,
+    verify_retry: Callable[[Structure], Structure] | None = None,
+    path_reader: PathReader | None = None,
+    verify_displacements: Callable[[Structure, tuple[Structure, ...], Path], tuple[Structure, ...]]
+    | None = None,
 ) -> StepOutcome:
     """Execute one step end-to-end and return its surviving state.
 
@@ -473,8 +574,18 @@ def run_step(
     the failures; the pipeline then halts the run once via :func:`halt_if_pending`
     (this function never raises).
     """
-    engine = engine if engine is not None else get_engine(step_cfg.engine)
-    ctx = build_context(config, step_cfg, prev_state, engine)
+    may_submit = mode.may_submit()
+    if may_submit:
+        require_hardware_access([step_cfg])
+    engine = engine if engine is not None else get_step_engine(step_cfg)
+    ctx = with_row_inputs(config, build_context(config, step_cfg, prev_state, engine))
+    if verify_retry is not None or verify_displacements is not None or path_reader is not None:
+        ctx = replace(
+            ctx,
+            verify_retry=verify_retry,
+            verify_displacements=verify_displacements,
+            path_reader=path_reader,
+        )
     # Derived once, here, and passed down as a value: every route below needs the same
     # answer to "would this configuration have written the cache on disk". See
     # `cache.StepKey`.
@@ -497,7 +608,6 @@ def run_step(
     # Every recovery route below either serves what is already on disk or sends work to
     # the engine, and which of those a step is allowed to do is the whole of what the mode
     # decides here. Derived once and passed down, so no route re-asks it in its own words.
-    may_submit = mode.may_submit()
     if may_submit and nms_engine is not None:
         # Asked by the walk before the run started, and again here, before any route below
         # can submit — the cached re-attempt included: the template is read again at the
@@ -600,12 +710,56 @@ def _attempts_foreign(
     refusal, and :func:`run_step`'s advice on which command to run next, which must
     never name a rebuild that this refusal would then turn away.
     """
-    return (
-        step_cfg.nms
-        and isinstance(engine, NmsCapableEngine)
-        and bool(provenance.search_key)
-        and provenance.search_key != key.search_key
+    enabled = step_cfg.nms and isinstance(engine, NmsCapableEngine)
+    search = _decisions.Search(enabled, provenance.search_key, key.search_key)
+    return _decisions.choose(
+        search, enabled and bool(provenance.search_key) and provenance.search_key != key.search_key
     )
+
+
+def _label_revision(structure: Structure) -> str:
+    """Compare an artifact's pass-through labels without changing any persisted keys."""
+    # StepKey already covers geometry and energy. The force table is also
+    # training input, and two evaluations at the same coordinates can differ.
+    revision = cache.structure_digest(structure)
+    if structure.forces_ev_per_a is None:
+        return f"{revision}:no-forces"
+    forces = np.asarray(structure.forces_ev_per_a, dtype="<f8")
+    return f"{revision}:{forces.shape}:{hashlib.sha256(forces.tobytes()).hexdigest()}"
+
+
+def _check_handoff(ctx: StepContext, cached: cache.StepCache, *, artifact: bool) -> None:
+    """A matching cache may still contradict the ordered data a consumer received."""
+    selected = ctx.prev_state.structures
+    parents = _handoff.Parents(
+        tuple((s.id, None) for s in selected),
+        tuple((sid, None) for sid in cached.parent_ids),
+    )
+    if not all(isinstance(sid, str) for sid in cached.parent_ids) or parents.check() not in {
+        "match",
+        "unverified",
+    }:
+        raise CacheError(
+            f"step {ctx.step_cfg.step}: cached parents disagree with the selected input order; "
+            f"check the outputs before running `chemrefine rebuild-cache {ctx.step_cfg.step}`"
+        )
+    if artifact:
+        # ArtifactEngine passes the input ensemble through. A regular calculation
+        # produces different structures and therefore must never take this test.
+        saved = cached.results.structures
+        if (
+            tuple(s.id for s in saved) != cached.parent_ids
+            or _handoff.Parents(
+                tuple((s.id, _label_revision(s)) for s in selected),
+                tuple((s.id, _label_revision(s)) for s in saved),
+            ).check()
+            != "match"
+        ):
+            raise CacheError(
+                f"step {ctx.step_cfg.step}: selected labels differ from the inputs stored with "
+                f"the artifact; check the upstream results before running "
+                f"`chemrefine rerun {ctx.step_cfg.step}`"
+            )
 
 
 def _cached_outcome(
@@ -633,13 +787,39 @@ def _cached_outcome(
     rather than serving the wrong survivor set.
     """
     cached = cache.load_if_valid(key=key, step_dir=ctx.step_dir)
+    # A miss is decided without consulting the ledger. A failed ledger read on a
+    # hit must propagate, rather than becoming permission to run the step again.
     if cached is None:
+        observation = _decisions.Cache(may_submit, False, None, step_cfg.on_failure, False)
+        expected = "manifest" if may_submit else "refuse"
+    else:
+        _check_handoff(ctx, cached, artifact=isinstance(engine, ArtifactEngine))
+        records = cache.load_failure_records(ctx.step_dir)
+        failed = bool(records)
+        observation = _decisions.Cache(
+            may_submit, True, cached.on_failure, step_cfg.on_failure, failed
+        )
+        stale_policy = _policy_conflict(cached.on_failure, step_cfg)
+        if failed and stale_policy and not may_submit:
+            expected = "refuse"
+        elif failed and (step_cfg.leaves_failures_pending or stale_policy) and may_submit:
+            expected = "repair"
+        else:
+            expected = "serve"
+    route = _decisions.choose(observation, expected)
+    if cached is None or route == "refuse":
         return None
-    failed = cache.load_failure_records(ctx.step_dir)
-    stale_policy = _policy_conflict(cached.on_failure, step_cfg)
-    if failed and stale_policy and not may_submit:
+    try:
+        _validate_cached_outputs(engine, ctx, {record.structure_id for record in records})
+    except OutputParseError as e:
+        if not may_submit:
+            raise NoUsableCacheError(
+                f"step {step_cfg.step}: cached outputs are unusable: {e}. "
+                "This action cannot submit work; use `chemrefine resume` to repair the step."
+            ) from e
+        logger.warning("step %d: cached outputs are unusable: %s", step_cfg.step, e)
         return None
-    if failed and (step_cfg.leaves_failures_pending or stale_policy) and may_submit:
+    if route == "repair":
         results = (
             nms.reattempt_nms(nms_engine, ctx, step_cfg, cached, key)
             if nms_engine is not None
@@ -652,6 +832,31 @@ def _cached_outcome(
         len(cached.results.structures),
     )
     return _step_outcome(ctx, step_cfg, cached.results, cache_hit=True)
+
+
+def _validate_cached_outputs(
+    engine: CalculationEngine, ctx: StepContext, failed_ids: set[str]
+) -> None:
+    """Validate required native products before serving their cached structure records.
+
+    A known failed row has no promised product and follows the existing failure-policy
+    route instead. Additional payload validation is an opt-in engine capability,
+    never a cache-specific engine callback.
+    """
+    if isinstance(engine, OutputValidating):
+        inputs = cache.load_manifest(ctx.step_dir)
+        if inputs is None or not inputs.files:
+            raise OutputParseError("no job manifest identifies the required native products")
+        if not isinstance(engine, ArtifactEngine):
+            expected = {structure.id for structure in ctx.prev_state.structures} - failed_ids
+            missing = expected - {row[2] for row in inputs.files}
+            if missing:
+                raise OutputParseError(
+                    "job manifest is missing required native products for structures: "
+                    + ", ".join(sorted(missing))
+                )
+        selected = StepInputs(files=tuple(row for row in inputs.files if row[2] not in failed_ids))
+        engine.validate_outputs(selected, ctx)
 
 
 def _prepare_stamped(
@@ -696,6 +901,7 @@ def _prepare_stamped(
     current stamp unless a route must carry a stored half forward: the incremental resume
     keeps the stored search key until the attempts it describes exist.
     """
+    validate_input_files(ctx.step_cfg, engine)
     attempts.archive_previous(ctx.step_dir, archive)
     kept = {job[2]: job for job in adopted}
     parents = ctx.prev_state.structures
@@ -788,11 +994,18 @@ def _incremental_step_outcome(
     """
     if not may_submit:
         return None
-    manifest = cache.load_manifest(ctx.step_dir)
+    manifest, provenance = cache.load_manifest_snapshot(ctx.step_dir)
     if manifest is None or not manifest.files:
+        empty = _decisions.Manifest("resume", "absent" if manifest is None else "empty")
+        _decisions.choose(empty, "full-run")
         return None
-    provenance = cache.load_manifest_provenance(ctx.step_dir)
-    if not (provenance.fingerprint if artifact_engine is not None else provenance.rows):
+    if ctx.row_inputs and not provenance.rows and provenance.fingerprint:
+        # A stamped, single-product predecessor has no reusable per-structure jobs.
+        return None
+    stamped = bool(provenance.fingerprint if artifact_engine is not None else provenance.rows)
+    state = _decisions.Manifest("resume", "stamped" if stamped else "legacy")
+    route = _decisions.choose(state, "inspect" if stamped else "refuse-unstamped")
+    if route == "refuse-unstamped":
         raise CacheError(
             f"step {step_cfg.step}: its manifest carries no provenance — a tree from before "
             f"the current cache rules, whose outputs resume can neither prove right nor "
@@ -803,11 +1016,13 @@ def _incremental_step_outcome(
     if artifact_engine is not None:
         return _adopt_product(ctx, step_cfg, key, artifact_engine, manifest, provenance)
     current = key.manifest_rows()
+    _integrity.check_inputs(current, provenance.rows)
     changed = sorted(
         sid
         for sid in current
         if sid not in provenance.rows or provenance.rows[sid][0] != current[sid][0]
     )
+    changed = _decisions.choose(_decisions.Rows("resume", current, provenance.rows), changed)
     logger.info(
         "step %d: continuing from disk — %d row(s) adopted, %d to compute (changed or new)",
         step_cfg.step,
@@ -881,13 +1096,26 @@ def _adopt_product(
     upstream ensemble. A product its job never finished is a file a later step must not
     load. :func:`_run_artifact_step` moves both aside, into the next ``attemptK/``.
     """
-    if provenance.fingerprint != key.fingerprint:
+    stamp = _decisions.ArtifactStamp("resume", provenance.fingerprint, key.fingerprint)
+    expected = "run" if provenance.fingerprint != key.fingerprint else "inspect"
+    if _decisions.choose(stamp, expected) == "run":
         return None
-    if (unfinished := _unfinished(engine, ctx, manifest)) is not None:
+    unfinished = _unfinished(engine, ctx, manifest)
+    product = _decisions.Product("resume", _product_evidence(unfinished))
+    route = _decisions.choose(product, "run" if unfinished is not None else "adopt")
+    if unfinished is not None and route == "run":
         logger.warning("step %d: %s — running the job again", step_cfg.step, unfinished.why)
         return None
     logger.info("step %d: adopting the product its finished job left", step_cfg.step)
-    return _finish_artifact_step(ctx, step_cfg, key, engine, manifest)
+    try:
+        return _finish_artifact_step(ctx, step_cfg, key, engine, manifest)
+    except OutputParseError as e:
+        if not isinstance(engine, OutputValidating):
+            raise
+        logger.warning(
+            "step %d: native product is unusable: %s — running the job again", step_cfg.step, e
+        )
+        return None
 
 
 def _run_full_step(
@@ -1005,33 +1233,51 @@ def _unfinished(engine: ArtifactEngine, ctx: StepContext, inputs: StepInputs) ->
     """
     artifact = engine.artifact(ctx)
     if io.absent(artifact):
+        _decisions.choose(_resolution.Completion(False, ()), ("absent", None))
         return _Unfinished(f"the job finished without writing {artifact}", adoptable=False)
     silent = f"nothing says the job that wrote {artifact} finished"
-    unvouched: _Unfinished | None = None
     if not inputs.files:
-        unvouched = _Unfinished(f"{silent}: its manifest names no job", adoptable=True)
-    for config, output, _id in inputs.files:
+        _decisions.choose(_resolution.Completion(True, ()), ("no-job", None))
+        return _Unfinished(f"{silent}: its manifest names no job", adoptable=True)
+    receipts: list[tuple[bool, bool] | None] = []
+    verdict: tuple[str, int | None] = ("complete", None)
+    problem: _Unfinished | None = None
+    for i, (config, output, _id) in enumerate(inputs.files):
         runlog = job_log.runlog_path(output.parent, config.stem)
         footer = job_log.read_footer(runlog)
+        receipts.append(None if footer is None else (footer.exit_code == 0, footer.scratch_kept))
         if footer is None:
-            unvouched = unvouched or _Unfinished(
-                f"{silent}: {runlog} is missing or holds no footer of its last run",
-                adoptable=True,
-            )
+            if problem is None:
+                verdict = "unreported", i
+                problem = _Unfinished(
+                    f"{silent}: {runlog} is missing or holds no footer of its last run",
+                    adoptable=True,
+                )
         elif footer.exit_code != 0:
-            return _Unfinished(
+            verdict = "failed", i
+            problem = _Unfinished(
                 f"the job that wrote {artifact} did not finish: {runlog} ends with "
                 f"exit_code={footer.exit_code}",
                 adoptable=False,
             )
-        elif footer.scratch_kept:
-            unvouched = unvouched or _Unfinished(
+            break
+        elif footer.scratch_kept and problem is None:
+            verdict = "scratch", i
+            problem = _Unfinished(
                 f"the results of the job that wrote {artifact} did not all come home: "
                 f"{runlog} ends with scratch_kept=true, and the scratch directory its "
                 f"header names was left holding them",
                 adoptable=True,
             )
-    return unvouched
+    _decisions.choose(_resolution.Completion(True, tuple(receipts)), verdict)
+    return problem
+
+
+def _product_evidence(unfinished: _Unfinished | None) -> _decisions.Evidence:
+    """Describe the existing completion check without reading its files again."""
+    if unfinished is None:
+        return "complete"
+    return "unverified" if unfinished.adoptable else "failed"
 
 
 def _finish_artifact_step(
@@ -1064,7 +1310,14 @@ def _finish_artifact_step(
     product (:func:`_adopt_product`) and the job does not run again.
     """
     unfinished = _unfinished(engine, ctx, inputs)
-    if unfinished is not None and not (on_the_callers_word and unfinished.adoptable):
+    product = _decisions.Product(
+        "rebuild" if on_the_callers_word else "execute", _product_evidence(unfinished)
+    )
+    expected = "adopt"
+    if unfinished is not None:
+        expected = "warn" if on_the_callers_word and unfinished.adoptable else "refuse"
+    route = _decisions.choose(product, expected)
+    if unfinished is not None and route == "refuse":
         raise JobFailureError(
             f"step {step_cfg.step} ({step_cfg.engine}): {unfinished.why}. Nothing was "
             f"cached; its log is under {ctx.step_dir}. `chemrefine resume` runs the job "
@@ -1076,12 +1329,18 @@ def _finish_artifact_step(
                 else ", so fix the cause first."
             )
         )
-    if unfinished is not None:
+    if unfinished is not None and route == "warn":
         logger.warning(
             "step %d: %s — adopting the product on this command's word",
             step_cfg.step,
             unfinished.why,
         )
+    # An explicit rebuild can adopt an unverified product, but must not erase
+    # contradictory evidence left in a readable, matching training cache.
+    if on_the_callers_word:
+        cached = cache.load_if_valid(key=key, step_dir=ctx.step_dir)
+        if cached is not None:
+            _check_handoff(ctx, cached, artifact=True)
     artifact = engine.artifact(ctx)
     logger.info("step %d: produced %s", step_cfg.step, artifact)
     try:
@@ -1114,10 +1373,7 @@ def halt_if_pending(config: Config, step_cfg: StepConfig, mode: StepMode) -> Non
     if not mode.can_halt():
         return
     if cache.load_failure_records(step_dir_for(config, step_cfg)):
-        raise ChemRefineError(
-            f"step {step_cfg.step} halted (on_failure=stop); fix the failed "
-            f"job(s) and run `chemrefine resume` (or `rerun-errors {step_cfg.step}`)"
-        )
+        raise ChemRefineError(_decisions.pending_message(step_cfg.step))
 
 
 def rebuild_cache_step(
@@ -1165,30 +1421,45 @@ def rebuild_cache_step(
     (:func:`chemrefine.nms.require_frequencies`): its outputs carry no table to resolve
     from, and re-parsing them would ledger every structure unresolved.
     """
-    engine = get_engine(step_cfg.engine)
-    ctx = build_context(config, step_cfg, prev_state, engine)
+    engine = get_step_engine(step_cfg)
+    ctx = with_row_inputs(config, build_context(config, step_cfg, prev_state, engine))
     if isinstance(engine, TemplateDriven):
         ids.require_template(ctx.template, label=engine.label)
     if step_cfg.nms and isinstance(engine, NmsCapableEngine):
         nms.require_frequencies(engine, ctx)
     key = derive_step_key(ctx, step_cfg, engine)
-    manifest = cache.load_manifest(ctx.step_dir)
+    manifest, provenance = cache.load_manifest_snapshot(ctx.step_dir)
     if manifest is None:
+        _decisions.choose(_decisions.Manifest("rebuild", "absent"), "refuse-absent")
         # Named for what is missing rather than for the command that asked: `rebuild-cache`
         # and `rebuild-nms` both arrive here.
         raise CacheError(
             f"step {step_cfg.step}: nothing to rebuild from — no manifest on disk, so there "
             f"is no record of which output belongs to which structure"
         )
-    provenance = cache.load_manifest_provenance(ctx.step_dir)
+    stamped = bool(
+        provenance.fingerprint if isinstance(engine, ArtifactEngine) else provenance.rows
+    )
+    state = _decisions.Manifest(
+        "rebuild", "empty" if not manifest.files else ("stamped" if stamped else "legacy")
+    )
+    _decisions.choose(state, "inspect")
+    if ctx.row_inputs and not provenance.rows:
+        raise CacheError(f"step {step_cfg.step}: no per-structure provenance for linked outputs")
     if provenance.rows:
+        if len(provenance.rows) != len(manifest.files):
+            raise CacheError(f"step {step_cfg.step}: cannot rebuild a partially stamped manifest")
         current = key.manifest_rows()
+        _integrity.check_inputs(current, provenance.rows)
         foreign = sorted(
             sid
             for sid, (stored_row, _digest) in provenance.rows.items()
             if sid not in current or current[sid][0] != stored_row
         )
         unproven = sorted(sid for sid in current if sid not in provenance.rows)
+        foreign, unproven = _decisions.choose(
+            _decisions.Rows("rebuild", current, provenance.rows), (foreign, unproven)
+        )
         if foreign or unproven:
             raise CacheError(
                 f"step {step_cfg.step}: the outputs on disk were produced for a different "
@@ -1213,7 +1484,10 @@ def rebuild_cache_step(
         # step stamp is the right grain for its provenance — the row doctrine above can
         # never see it. A stamp that disagrees is proven wrong exactly as a foreign row
         # is; an absent one is unprovable and proceeds under the explicit command.
-        if provenance.fingerprint and provenance.fingerprint != key.fingerprint:
+        stamp = _decisions.ArtifactStamp("rebuild", provenance.fingerprint, key.fingerprint)
+        mismatch = bool(provenance.fingerprint) and provenance.fingerprint != key.fingerprint
+        route = _decisions.choose(stamp, "refuse-mismatch" if mismatch else "inspect")
+        if route == "refuse-mismatch":
             raise CacheError(
                 f"step {step_cfg.step}: the product on disk was produced for a different "
                 f"configuration, so re-caching it would describe a training that never "
@@ -1264,7 +1538,7 @@ def _resubmit_failed(
     use :func:`chemrefine.nms.reattempt_nms` instead (they reuse round-1 rather than
     resubmit it).
     """
-    manifest = cache.load_manifest(ctx.step_dir)
+    manifest = cache.load_repair_inputs(ctx.step_dir, key)
     if manifest is None:
         raise CacheError(f"step {step_cfg.step}: cannot rerun — no manifest to rehydrate inputs")
     successes, failures = lifecycle.resubmit_unusable(engine, ctx, manifest)

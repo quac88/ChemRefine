@@ -24,8 +24,11 @@ One command runs every gate your pull request will face:
 scripts/release-check.sh --pr
 ```
 
-It needs nothing but a `[dev]` install — no ORCA, no MLIP stack — and gates
-the checkout you are standing in, refusing to run against a `chemrefine`
+The lint, type and docs sections need `[dev]`. Coverage and mutation also need
+`[qiskit-toolkit]`. Full quantum coverage additionally needs a Python 3.12 resource
+worker with `[qiskit-resources]`,
+`pytest-cov>=7` and `coverage>=7.10`; set `RESOURCE_PY` to that interpreter. The gate
+checks the checkout you are standing in, refusing to run against a `chemrefine`
 installed anywhere else. If it passes, CI will too, apart from the jobs this
 machine cannot run (named at the end of the run, and explained under
 [Releases](#releases)).
@@ -49,7 +52,7 @@ For the inner loop, the individual gates are still the fastest way round:
 
 ```bash
 pre-commit run --all-files                    # lint + format + docstring coverage
-pytest --cov=chemrefine --cov-fail-under=100  # 100% coverage; live tier deselected
+pytest --cov=chemrefine --cov-fail-under=0    # collect local coverage
 mypy                                          # type check (config in pyproject.toml)
 mkdocs build --strict                         # docs build with no warnings
 python scripts/mutation_gate.py               # critical predicates are *checked*, not just run
@@ -57,7 +60,10 @@ python scripts/mutation_gate.py               # critical predicates are *checked
 
 The coverage gate is real: new code ships with tests that cover every
 line and branch, and every module/class/function carries a docstring
-(`interrogate --fail-under=100`). The suite takes under a minute — run it often.
+(`interrogate --fail-under=100`). Optional quantum providers are separate from
+`[test]` and `[dev]`. CI tests provider floors and current versions, then combines
+ordinary and provider-worker coverage before enforcing 100% lines and branches.
+A local collection alone does not satisfy that aggregate gate.
 The mutation gate is the slow one (~1.5 min) because it runs a suite per mutation;
 it only needs re-running when you touch one of the predicates it lists
 (`python scripts/mutation_gate.py --list`).

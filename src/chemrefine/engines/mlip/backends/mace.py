@@ -25,6 +25,7 @@ from typing import Any, ClassVar
 import numpy as np
 from ase import Atoms
 
+from chemrefine import _decisions
 from chemrefine.engines.mlip.registry import CalculatorSpec, MlipLibrary
 from chemrefine.engines.mlip.train.base import DatasetFiles, TrainerBase, TrainingPlan
 from chemrefine.io import absent, tree_write
@@ -115,7 +116,9 @@ def _to_atoms(struct: Structure, plan: TrainingPlan) -> Atoms:
     atoms: Atoms = struct.atoms.copy()
     assert struct.energy_hartree is not None  # noqa: S101 - split_structures rejected these
     assert struct.forces_ev_per_a is not None  # noqa: S101
-    atoms.info[ENERGY_KEY] = struct.energy_hartree * HARTREE_TO_EV
+    atoms.info[ENERGY_KEY] = struct.energy_hartree * _decisions.choose(
+        _decisions.UnitScale("hartree", "ev"), HARTREE_TO_EV
+    )
     atoms.arrays[FORCES_KEY] = np.asarray(struct.forces_ev_per_a, dtype=float)
     atoms.info[CHARGE_KEY] = float(plan.charge)
     atoms.info[SPIN_KEY] = float(plan.multiplicity)

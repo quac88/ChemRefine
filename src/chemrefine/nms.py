@@ -41,7 +41,17 @@ from ase import Atoms
 from numpy.typing import NDArray
 from pydantic import ValidationError
 
-from chemrefine import attempts, cache, filtering, io, lifecycle
+from chemrefine import (
+    _decisions,
+    _handoff,
+    _integrity,
+    _resolution,
+    attempts,
+    cache,
+    filtering,
+    io,
+    lifecycle,
+)
 from chemrefine.config import NmsKnobs, StepConfig
 from chemrefine.engines.api import NmsCapableEngine
 from chemrefine.errors import CacheError, ConfigError
@@ -218,19 +228,41 @@ def select_displacements(
     ``{parent}_{suffix}`` unique and traceable to its mode.
     """
     positions = struct.atoms.get_positions()
+    if modes.ndim != 3:
+        logger.warning(
+            "NMS %s: invalid normal-mode tensor shape %s; skipping", struct.id, modes.shape
+        )
+        return []
     n_modes = modes.shape[2]
     out: list[tuple[str, NDArray[np.float64]]] = []
     for idx in _selected_modes(imag_freqs, struct.frequencies or {}, opts, rng):
-        if idx >= n_modes:
+        vector_shape = modes.shape[:2]
+        column = _handoff.Column(idx, n_modes, positions.shape, vector_shape)
+        expected = "ready"
+        if isinstance(idx, (bool, np.bool_)) or not 0 <= idx < n_modes:
+            expected = "outside"
+        elif vector_shape != positions.shape:
+            expected = "shape"
+        route = _decisions.choose(column, expected)
+        if route == "outside":
             logger.warning(
                 "NMS %s: mode %d outside the %d-mode tensor; skipping", struct.id, idx, n_modes
             )
             continue
-        mode = modes[:, :, idx]
-        if mode.shape != positions.shape:
+        if route == "shape":
             logger.warning("NMS %s: mode %d shape mismatch; skipping", struct.id, idx)
             continue
-        pos, neg = displace_along_mode(positions, mode, displacement=opts.displacement_value)
+        mode = modes[:, :, idx]
+        # A partial frequency calculation can leave zero-filled columns for
+        # modes whose frequencies were reported without displacement rows.
+        if not np.any(mode):
+            logger.warning("NMS %s: mode %d has no displacement; skipping", struct.id, idx)
+            continue
+        with np.errstate(over="ignore", invalid="ignore"):
+            pos, neg = displace_along_mode(positions, mode, displacement=opts.displacement_value)
+        if not np.isfinite(pos).all() or not np.isfinite(neg).all():
+            logger.warning("NMS %s: mode %d gives non-finite positions; skipping", struct.id, idx)
+            continue
         out.append((f"m{idx}_pos", pos))
         out.append((f"m{idx}_neg", neg))
     return out
@@ -349,6 +381,13 @@ def _is_resolved(child: Structure, target: int | None) -> bool:
     frequencies were parsed onto the child in the same pass as its geometry, so this is a
     field read — no second parse of the ``.out``.
     """
+    count = None if child.imaginary_freqs is None else len(child.imaginary_freqs)
+    fact = _resolution.Stationary(True, child.terminated_normally is False, count, target)
+    return _decisions.choose(fact, _child_matches(child, target))
+
+
+def _child_matches(child: Structure, target: int | None) -> bool:
+    """The reference child rule, including the termination check for random sampling."""
     if child.terminated_normally is False:
         return False
     if target is None:
@@ -466,7 +505,10 @@ class NmsRound:
             return None
         attempt = next_attempt_dir(self._ctx.step_dir / structure.id)
         self._attempts[structure.id] = attempt
-        return lifecycle.ChildRun(attempt, tuple(children))
+        prepared = tuple(children)
+        if self._ctx.verify_displacements is not None:
+            prepared = self._ctx.verify_displacements(structure, prepared, attempt)
+        return lifecycle.ChildRun(attempt, prepared)
 
     def settled(self, origin_sid: str, successes: list[Structure], failures: list[Failure]) -> None:
         """Take one parent's drained round 2; its failures are the loop's to judge.
@@ -611,7 +653,7 @@ def _read_resolution(structure_dir: Path, criterion_key: str) -> tuple[Path, str
     if record is None:
         return None
     try:
-        named, resolved_under = str(record["resolved_from"]), record.get("criterion_key")
+        named, resolved_under = record["resolved_from"], record.get("criterion_key")
     except (KeyError, TypeError) as e:
         # `read_json` is typed `Any`, so it guarantees only that the file parsed — not that
         # it is the object `_write_resolution` writes. An object without the key raises
@@ -622,8 +664,15 @@ def _read_resolution(structure_dir: Path, criterion_key: str) -> tuple[Path, str
             f"corrupt NMS resolution at {path}: no 'resolved_from' — "
             f"delete the file to re-resolve this attempt"
         ) from e
+    claim = _resolution.NmsRecord(
+        resolved_under if isinstance(resolved_under, str) else None, criterion_key
+    )
     if resolved_under != criterion_key:
+        _decisions.choose(claim, False)
         return None
+    _decisions.choose(claim, True)
+    if not isinstance(named, str) or not _integrity.safe_component(named):
+        raise CacheError(f"corrupt NMS resolution at {path}: invalid child ID")
     return attempt, named
 
 
@@ -650,17 +699,24 @@ def _select_survivors(
     something a reader has to verify rather than read.
     """
     energy_attr = _energy_attr(step_cfg)
-    if target is None:  # random: the children are the (fan-out) results
-        if resolved:
-            return resolved, []
-        return [], [
-            Failure(parent.id, FailureKind.UNRESOLVED_NMS, _best(round2, parent, energy_attr))
-        ]
-    if not resolved:
-        return [], [
-            Failure(parent.id, FailureKind.UNRESOLVED_NMS, _best(round2, parent, energy_attr))
-        ]
-    winner = _best(resolved, parent, energy_attr)
+    candidates = resolved or round2
+    choice = _resolution.NmsChoice(
+        target is None, bool(resolved), tuple(getattr(s, energy_attr) for s in candidates)
+    )
+    expected: tuple[str, int | None]
+    if target is None and resolved:
+        expected = "fanout", None
+    else:
+        best = _best(candidates, parent, energy_attr)
+        # Occurrences have identity even when the same structure ID appears twice.
+        index = next((i for i, candidate in enumerate(candidates) if candidate is best), None)
+        expected = ("promote" if resolved else "unresolved"), index
+    route, index = _decisions.choose(choice, expected)
+    if route == "fanout":
+        return resolved, []
+    winner = parent if index is None else candidates[index]
+    if route == "unresolved":
+        return [], [Failure(parent.id, FailureKind.UNRESOLVED_NMS, winner)]
     survivor = replace(winner, id=parent.id, parent_id=parent.parent_id, resolved_from=winner.id)
     return [survivor], []
 
@@ -687,16 +743,23 @@ def _install_winner(
     overwrites another.
     """
     step = ctx.step_cfg.step
-    _write_resolution(attempt_dir, source_id, criterion_key)
-    attempts.seal(ctx.step_dir / parent_id, attempt_dir)
-    attempts.promote(attempt_dir, step=step, source_id=source_id, target_id=parent_id)
+    if not _integrity.safe_component(source_id) or not _integrity.safe_component(parent_id):
+        raise CacheError(f"step {step}: invalid NMS child or parent ID")
+    sequence = _resolution.PromotionSequence()
+    with sequence.effect("record"):
+        _write_resolution(attempt_dir, source_id, criterion_key)
+    with sequence.effect("seal"):
+        attempts.seal(ctx.step_dir / parent_id, attempt_dir)
+    with sequence.effect("promote"):
+        attempts.promote(attempt_dir, step=step, source_id=source_id, target_id=parent_id)
     # Re-stamp the geometry file with its provenance: the same coordinates the promoted
     # `.out` reports — `survivor.atoms` was parsed from it — now saying how it was reached.
-    io.write_single_xyz(
-        survivor.atoms,
-        structure_artifact_path(ctx.step_dir, step, parent_id, "xyz"),
-        comment=f"NMS-resolved {parent_id}",
-    )
+    with sequence.effect("geometry"):
+        io.write_single_xyz(
+            survivor.atoms,
+            structure_artifact_path(ctx.step_dir, step, parent_id, "xyz"),
+            comment=f"NMS-resolved {parent_id}",
+        )
 
 
 def _already_at_target(structure: Structure, target: int | None) -> bool:
@@ -705,11 +768,13 @@ def _already_at_target(structure: Structure, target: int | None) -> bool:
     ``target is None`` (``random``) never short-circuits — it is exploration, not cleanup —
     and a structure whose parse found no frequency table cannot claim to be anywhere.
     """
-    return (
+    expected = (
         target is not None
         and structure.imaginary_freqs is not None
         and len(structure.imaginary_freqs) == target
     )
+    count = None if structure.imaginary_freqs is None else len(structure.imaginary_freqs)
+    return _decisions.choose(_resolution.Stationary(False, False, count, target), expected)
 
 
 def _is_promoted(
@@ -775,10 +840,21 @@ def _children_for(structure: Structure, opts: NmsOptions) -> list[Structure]:
     normal-mode tensor, or no mode qualified for displacement under this target. Both
     coordinators ask this one question, so neither can decide it differently from the other.
     """
-    if structure.normal_modes is None:
+    evidence = _handoff.Modes(
+        opts.target == "random",
+        structure.normal_modes is not None,
+        structure.frequencies is not None,
+    )
+    expected = "ready"
+    if not evidence.tensor:
+        expected = "missing-tensor"
+    elif evidence.random and not evidence.frequencies:
+        expected = "missing-frequencies"
+    route = _decisions.choose(evidence, expected)
+    if route == "missing-tensor" or structure.normal_modes is None:
         logger.warning("NMS %s: no normal-mode tensor; cannot displace (unresolved)", structure.id)
         return []
-    if opts.target == "random" and structure.frequencies is None:
+    if route == "missing-frequencies":
         logger.warning(
             "NMS %s: no frequency table to draw a random mode from; cannot displace (unresolved)",
             structure.id,
@@ -794,6 +870,32 @@ def _children_for(structure: Structure, opts: NmsOptions) -> list[Structure]:
             rng_for(structure.id, opts.seed),
         ),
     )
+
+
+def planned_children(parent: Structure, opts: NmsOptions) -> tuple[Structure, ...]:
+    """Recreate the actual displacement plan without preparing any files."""
+    if _already_at_target(parent, target_imaginary_count(opts)):
+        return ()
+    return tuple(_children_for(parent, opts))
+
+
+def verified_survivors(
+    parent: Structure, children: list[Structure], ctx: StepContext, opts: NmsOptions
+) -> list[Structure]:
+    """Apply the coordinator's own acceptance and ranking rules to verified jobs."""
+    target = target_imaginary_count(opts)
+    if _already_at_target(parent, target):
+        return [replace(parent, converged=True)]
+    resolved = [c for c in children if _is_resolved(c, target)]
+    survivors, failures = _select_survivors(resolved, children, parent, ctx.step_cfg, target)
+    if failures:
+        raise ValueError(f"No verified displacement resolved {parent.id}")
+    return survivors
+
+
+def recorded_winner(structure_dir: Path, opts: NmsOptions) -> tuple[Path, str] | None:
+    """Read the same criterion-bound promotion record used by the coordinator."""
+    return _read_resolution(structure_dir, opts.criterion_key())
 
 
 def _resolve_all(
@@ -960,20 +1062,33 @@ def reattempt_nms(
     resolution's doing, not this function's, and it happens only once there is a winner to put
     at the canonical path.
     """
-    manifest = cache.load_manifest(ctx.step_dir)
+    manifest = cache.load_repair_inputs(ctx.step_dir, key)
     if manifest is None:
         raise CacheError(f"step {step_cfg.step}: cannot re-attempt NMS — no manifest on disk")
     failed_ids = {f.structure_id for f in cache.load_failure_records(ctx.step_dir)}
-    failed_manifest = StepInputs(files=tuple(f for f in manifest.files if f[2] in failed_ids))
+    rows = cached.results.structures
+    reattempt_plan = _resolution.Reattempt(
+        tuple(sorted(failed_ids)),
+        tuple(f[2] for f in manifest.files),
+        tuple((s.id, s.parent_id) for s in rows),
+    )
+    jobs, retain = _decisions.choose(
+        reattempt_plan,
+        (
+            [i for i, f in enumerate(manifest.files) if f[2] in failed_ids],
+            [
+                i
+                for i, s in enumerate(rows)
+                if s.id not in failed_ids and s.parent_id not in failed_ids
+            ],
+        ),
+    )
+    failed_manifest = StepInputs(files=tuple(manifest.files[i] for i in jobs))
 
     r1_succ, r1_fail = lifecycle.resubmit_unusable(engine, ctx, failed_manifest)
     r1_succ, r1_fail = lifecycle.retry_unconverged(engine, ctx, r1_succ, r1_fail)
     reattempt = run_nms(engine, StepResults(structures=tuple(r1_succ)), r1_fail, ctx)
-    kept = tuple(
-        s
-        for s in cached.results.structures
-        if s.id not in failed_ids and s.parent_id not in failed_ids
-    )
+    kept = tuple(rows[i] for i in retain)
     return lifecycle.finalize(
         ctx,
         step_cfg,

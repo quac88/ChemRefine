@@ -1,0 +1,283 @@
+"""Submit a reviewed workflow batch once and collect it over authenticated OpenSSH."""
+
+from __future__ import annotations
+
+import fcntl
+import hashlib
+import json
+import math
+import os
+import re
+import secrets
+import shutil
+import subprocess
+import tempfile
+import time
+from pathlib import Path
+from typing import Any, BinaryIO, Literal
+
+from chemrefine import cloud_plan, compute, io
+from chemrefine import remote_wire as wire
+from chemrefine.errors import ChemRefineError, ConfigError
+from chemrefine.resources import ComputeResource, ResourceName
+
+_OPTIONS = (
+    "BatchMode=yes",
+    "StrictHostKeyChecking=yes",
+    "VerifyHostKeyDNS=no",
+    "UpdateHostKeys=no",
+    "NoHostAuthenticationForLocalhost=no",
+    "ControlPath=none",
+    "ClearAllForwardings=yes",
+    "ForwardAgent=no",
+    "PermitLocalCommand=no",
+    "ConnectTimeout=15",
+    "ServerAliveInterval=30",
+    "ServerAliveCountMax=3",
+)
+_State = Literal["pending", "running", "complete", "failed", "unknown", "transfer_failed"]
+
+
+class _Run(wire.Record):
+    """Private receipt. No alias, credential, or remote shell command is persisted."""
+
+    profile: ResourceName
+    binding: wire.Digest
+    ticket: wire.Ticket
+    sources: list[str]
+    created: int
+    state: _State = "pending"
+    checksum: wire.Digest | None = None
+
+
+def _target(name: str) -> tuple[compute.Target, ComputeResource]:
+    """Require a saved SSH alias for a workstation or existing VM."""
+    target = compute.get_target(name)
+    resource = compute.get_resource(name)
+    if not target.host or resource.route != "remote" or resource.kind != target.kind:
+        raise ConfigError("Select a saved SSH workstation or existing cloud VM.")
+    return target, resource
+
+
+def _binding(target: compute.Target) -> str:
+    """Pin the alias, kind, name and limits without publishing connection details."""
+    return hashlib.sha256(target.model_dump_json().encode()).hexdigest()
+
+
+def _approval(nonce: str, binding: str, directory: Path, digest: str) -> str:
+    """Bind the review to the source, target and exact staged content."""
+    data = json.dumps([nonce, binding, str(directory), digest], sort_keys=True)
+    return nonce + hashlib.sha256(data.encode()).hexdigest()[:44]
+
+
+def preview(name: str, directory: str) -> dict[str, Any]:
+    """Inspect the exact input set offline. No SSH or credential probe is performed."""
+    target, resource = _target(name)
+    source = io.expand_user_path(directory)
+    plan = cloud_plan.transport_plan(resource, source)
+    code = _approval(secrets.token_hex(10), _binding(target), source, plan["digest"])
+    return {**plan, "profile": name, "approval": code, "run_id": code[:20]}
+
+
+def _read(path: Path) -> _Run:
+    """Refuse to associate the wrong record with a run directory."""
+    run = wire.load(path / "run.json", _Run)
+    if run.ticket.run_id != path.name or run.ticket.workflows != len(run.sources):
+        raise ConfigError("Inconsistent SSH run record.")
+    return run
+
+
+def status(run_id: str) -> dict[str, Any]:
+    """Return local evidence only. Use recover to poll the original worker."""
+    path = wire.directory("client", run_id)
+    run = _read(path)
+    return {
+        "run_id": run_id,
+        "state": run.state,
+        "profile": run.profile,
+        "created": run.created,
+        "digest": run.ticket.digest,
+        "workflows": run.ticket.workflows,
+        "sources": run.sources,
+        "results": str(path / "results"),
+        "result_sha256": run.checksum,
+    }
+
+
+def recent() -> list[dict[str, Any]]:
+    """Show up to twenty recent local run receipts without contacting any worker."""
+    if io.absent(wire.home("client")):
+        return []
+    entries = io.tree_entries(wire.directory("client"))
+    runs = [
+        status(path.name)
+        for path, folder in entries
+        if folder and re.fullmatch("[0-9a-f]{20}", path.name) and io.file_there(path / "run.json")
+    ]
+    return sorted(runs, key=lambda run: run["created"], reverse=True)[:20]
+
+
+def _ssh(host: str, request: BinaryIO, response: BinaryIO) -> None:
+    """Use a fixed remote command. All workflow material travels through standard input."""
+    executable = shutil.which("ssh")
+    if executable is None or not Path(executable).is_absolute():
+        raise ConfigError("Install OpenSSH and make ssh available on PATH.")
+    command = [
+        executable,
+        "-T",
+        "-x",
+        *[f"-o{item}" for item in _OPTIONS],
+        "--",
+        host,
+        "python3 -I -m chemrefine.remote_worker",
+    ]
+    result = subprocess.run(  # noqa: S603 - validated SSH alias, constant remote command
+        command,
+        stdin=request,
+        stdout=response,
+        stderr=subprocess.DEVNULL,
+        timeout=1800,
+        check=False,
+        env={
+            k: os.environ[k] for k in ("HOME", "USER", "PATH", "SSH_AUTH_SOCK") if k in os.environ
+        },
+    )
+    if result.returncode:
+        raise ConfigError("SSH connection or remote command failed.")
+
+
+def _publish(path: Path, response: BinaryIO, receipt: wire.Receipt) -> None:
+    """Verify the entire snapshot and all job outcomes before making results visible."""
+    if not receipt.checksum:
+        raise ValueError("Missing results digest.")
+    with io.user_write(path), tempfile.TemporaryDirectory(dir=path) as tmp:
+        new = Path(tmp) / "verified"
+        wire.unpack(response, new, receipt.checksum)
+        failed = False
+        for i in range(receipt.ticket.workflows):
+            job = new / f"{i:06d}"
+            code = int((job / "status").read_text(encoding="utf-8"))
+            original = path / "inputs" / job.name / "input.yaml"
+            config = job / "input.yaml"
+            if (
+                config.stat().st_size != original.stat().st_size
+                or config.read_bytes() != original.read_bytes()
+                or io.file_there(job / "success") != (code == 0)
+            ):
+                raise ValueError("Inconsistent job result.")
+            failed |= code != 0
+        if failed != (receipt.state == "failed"):
+            raise ValueError("Inconsistent batch result.")
+        results = path / "results"
+        if io.absent(results):
+            new.rename(results)
+        elif wire.pack(results) != receipt.checksum:
+            raise ValueError("Existing results were modified.")
+
+
+def _exchange(path: Path, run: _Run, host: str, upload: Path | None = None) -> _Run:
+    """Never resend a launch after an ambiguous response. Recovery only requests a receipt."""
+    key = run.ticket.run_id
+    state: _State = "unknown"
+    try:
+        with (
+            tempfile.TemporaryFile(dir=path) as outgoing,
+            tempfile.TemporaryFile(dir=path) as incoming,
+        ):
+            outgoing.write(wire.line(wire.request(key, run.ticket if upload else None)))
+            if upload and wire.pack(upload, outgoing) != run.ticket.payload:
+                raise ValueError("Staging changed.")
+            outgoing.seek(0)
+            _ssh(host, outgoing, incoming)
+            incoming.seek(0)
+            receipt = wire.read(incoming, wire.Receipt)
+            if receipt.ticket != run.ticket or (run.checksum and receipt.checksum != run.checksum):
+                raise ValueError("Unexpected worker identity.")
+            if receipt.state in ("complete", "failed"):
+                state = "transfer_failed"
+                _publish(path, incoming, receipt)
+            elif incoming.read(1) or receipt.checksum is not None:
+                raise ValueError("Unexpected data on unfinished job.")
+            return run.model_copy(update={"state": receipt.state, "checksum": receipt.checksum})
+    except (ChemRefineError, OSError, ValueError, subprocess.TimeoutExpired, RecursionError):
+        return run.model_copy(update={"state": state})
+
+
+def launch(name: str, directory: str, approve: str) -> dict[str, Any]:
+    """Recheck approval, commit a one-time local intent and submit one detached worker."""
+    target, resource = _target(name)
+    binding = _binding(target)
+    source = io.expand_user_path(directory)
+    plan = cloud_plan.transport_plan(resource, source)
+    key = approve[:20]
+    if not re.fullmatch("[0-9a-f]{64}", approve) or not secrets.compare_digest(
+        approve, _approval(key, binding, source, plan["digest"])
+    ):
+        raise ConfigError("Review a fresh remote plan. The approval does not match.")
+    path = wire.directory("client", key, create=True)
+    with io.user_write(path), (path / "update").open("xb") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        staged = path / "inputs"
+        staged.mkdir(mode=0o700)
+        cloud_plan.transport_stage(resource, source, staged, plan["digest"])
+        ticket = wire.Ticket(
+            run_id=key,
+            digest=plan["digest"],
+            payload=wire.pack(staged),
+            nonce=secrets.token_hex(32),
+            workflows=plan["workflows"],
+        )
+        run = _Run(
+            profile=name,
+            binding=binding,
+            sources=plan["sources"],
+            ticket=ticket,
+            created=int(time.time()),
+        )
+        wire.save(path / "run.json", run)
+        wire.save(path / "run.json", _exchange(path, run, str(target.host), staged))
+    return status(key)
+
+
+def recover(run_id: str) -> dict[str, Any]:
+    """Poll a saved ID and collect a finished snapshot without starting another worker."""
+    path = wire.directory("client", run_id)
+    with io.user_write(path), (path / "update").open("r+b") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        run = _read(path)
+        local = path / "results"
+        if run.state in ("complete", "failed") and not io.absent(local):
+            try:
+                if wire.pack(local) != run.checksum:
+                    raise ValueError
+            except (ChemRefineError, ValueError):
+                raise ConfigError(
+                    "Collected files changed. Move the results directory aside before recovering."
+                ) from None
+        else:
+            target, _ = _target(run.profile)
+            if _binding(target) != run.binding:
+                raise ConfigError("Restore the original SSH profile before reconnecting.")
+            wire.save(path / "run.json", _exchange(path, run, str(target.host)))
+    return status(run_id)
+
+
+def wait(run_id: str, *, timeout: float | None = None, poll_interval: float = 5) -> dict[str, Any]:
+    """Poll and collect synchronously. A timeout stops waiting without cancelling remote work."""
+    if (
+        not math.isfinite(poll_interval)
+        or poll_interval <= 0
+        or (timeout is not None and (timeout < 0 or not math.isfinite(timeout)))
+    ):
+        raise ConfigError("Use a positive poll interval and a finite, nonnegative timeout.")
+    deadline = None if timeout is None else time.monotonic() + timeout
+    while True:
+        result = recover(run_id)
+        if result["state"] not in ("running", "pending"):
+            return result
+        delay = (
+            poll_interval if deadline is None else min(poll_interval, deadline - time.monotonic())
+        )
+        if delay <= 0:
+            return result
+        time.sleep(delay)

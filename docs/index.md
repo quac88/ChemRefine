@@ -25,6 +25,10 @@ cached so unchanged steps skip automatically.
   [engine table](engines/index.md) is generated from the
   registry, so it is never out of date; new engines drop in via a registry
   decorator (see [Adding an Engine](developer/adding-an-engine.md)).
+- **[Qiskit workflows](engines/qiskit.md)** for molecular energies, properties,
+  dynamics, circuit analysis and resource estimates. [Link reports to each
+  surviving geometry](tutorials/qiskit.md#follow-each-surviving-structure)
+  or supply independent inputs.
 - **Filtering** by Boltzmann cumulative weight, or the lowest / highest
   structures by count or energy window (`min` / `max`, the latter PES-style),
   with optional per-parent grouping.
@@ -56,6 +60,8 @@ pip install chemrefine
 | I want to… | Go to |
 |---|---|
 | install it, and run something | **[Get started](get-started/install.md)** |
+| find and copy a working example | **[Workflow library](tutorials/library.md)** |
+| select a machine or link an IBM account | **[Compute profiles](running/compute.md)** |
 | see a complete study, start to finish | **[Tutorials](tutorials/index.md)** |
 | know what can go in the YAML | **[Writing a workflow](workflow/configuration.md)** |
 | know which engines and backends there are | **[Engines & backends](engines/index.md)** |

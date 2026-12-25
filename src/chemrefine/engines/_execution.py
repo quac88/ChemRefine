@@ -14,13 +14,14 @@ from __future__ import annotations
 
 import logging
 from collections import deque
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import NamedTuple
 
-from chemrefine import io, slurm, throttle
+from chemrefine import _decisions, execution, io, slurm, throttle
 from chemrefine.engines.api import NULL_SINK, CompletionSink, JobExecutable, sweep
-from chemrefine.errors import ChemRefineError, ConfigError
+from chemrefine.errors import ChemRefineError, ConfigError, JobSubmissionError
 from chemrefine.state import JobBatch, JobTriple, StepContext, StepInputs
 
 logger = logging.getLogger(__name__)
@@ -84,13 +85,25 @@ def check_batch(
             f"{cpus_per_task} cpu(s); both must be at least 1"
         )
     shape = BatchShape(ntasks, cpus_per_task, engine.gpus(ctx))
+    if shape.gpus < 0:
+        # Registering a negative charge would fail after starting a process.
+        raise ValueError(f"gpus must be >= 0; got {shape.gpus}")
+    expected = "accept"
     if shape.cores > ctx.max_cores:
+        expected = "cores"
+    elif local and shape.gpus > 1:
+        expected = "local-gpus"
+    elif gpu_budget is not None and shape.gpus > gpu_budget:
+        expected = "gpus"
+    layout = _decisions.Layout(*shape, ctx.max_cores, gpu_budget, local)
+    verdict = _decisions.choose(layout, expected)
+    if verdict == "cores":
         raise ConfigError(
             f"step {ctx.step_cfg.step} lays out {ntasks} task(s) x {cpus_per_task} "
             f"cpu(s) = {shape.cores} cores, more than max_cores={ctx.max_cores}; lower the "
             f"step's cores/nprocs or raise max_cores"
         )
-    if local and shape.gpus > 1:
+    if verdict == "local-gpus":
         # `Throttler.assign_device` hands out a single device index per job and
         # `_submit_one` exports it as one `CUDA_VISIBLE_DEVICES` value, so a job asking
         # for several local GPUs would be charged for all of them but pinned to one —
@@ -99,7 +112,7 @@ def check_batch(
             f"step {ctx.step_cfg.step} requests {shape.gpus} GPUs, but local dispatch pins "
             f"one device per job; run this step under SLURM or set `options.device: cpu`"
         )
-    if gpu_budget is not None and shape.gpus > gpu_budget:
+    if verdict == "gpus":
         # A config mistake (e.g. `max_gpus: 0` with a CUDA step) is a ConfigError with
         # its documented exit code, not the throttler's traceback.
         raise ConfigError(
@@ -221,6 +234,37 @@ def run_batch(
     return JobBatch(jobs=jobs)
 
 
+def _intent(
+    ctx: StepContext,
+    plan: BatchPlan,
+    jobs: Sequence[JobTriple],
+    script_path: Path,
+    *,
+    batch: str | None,
+    array: bool,
+) -> str | None:
+    """Identify this submission separately from later retries of the same inputs."""
+    return execution.intent(
+        ctx,
+        jobs,
+        script_path,
+        local=plan.local,
+        batch=batch,
+        array=array,
+        ntasks=plan.shape.ntasks,
+        cpus_per_task=plan.shape.cpus_per_task,
+        gpus=plan.shape.gpus,
+        memory_mb=plan.memory_mb,
+    )
+
+
+def _check_receipt(job_id: str, active: Collection[str]) -> None:
+    """Stop before two submissions share a charge or a poll result."""
+    if job_id in active:
+        # Keep the batch tag on disk so recovery can find both jobs by name.
+        raise JobSubmissionError(f"scheduler returned duplicate active job ID {job_id}")
+
+
 def _submit_one(
     engine: JobExecutable,
     plan: BatchPlan,
@@ -263,12 +307,14 @@ def _submit_one(
         output_dirs=engine.output_dirs(ctx),
         extra_header_fields=engine.extra_header_fields(ctx),
     )
-    # A batch the plan runs locally asks for exactly that, so the scheduler is reached only
-    # from a batch that holds a tag.
+    # Pin the dispatch selected when accounting for GPUs and leasing this batch.
+    attempt = _intent(ctx, plan, [job], script_path, batch=batch, array=False)
     job_id = slurm.submit(
-        script_path, batch=batch, env=env, dispatch="local" if plan.local else ctx.dispatch
+        script_path, batch=batch, env=env, dispatch="local" if plan.local else "slurm"
     )
+    _check_receipt(job_id, throttler.active_jobs)
     throttler.register(job_id, plan.shape.cores, gpus=plan.shape.gpus, device=device)
+    execution.accepted(attempt, job_id, pid=slurm.local_pid(job_id) if plan.local else None)
     # Leased before anyone waits on it, so the record survives a driver that dies without
     # unwinding — the case the resume fence exists for. Registered first, so a local job
     # whose ledger write fails is in the set the unwind terminates; a SLURM one is on
@@ -343,11 +389,28 @@ def _run_queue(
                 plan.shape.gpus,
                 throttler.max_gpus,
             )
-        for job_id in throttler.wait_for_completion(
+        done = throttler.wait_for_completion(
             finished=slurm.finished_jobs, max_wait_seconds=ctx.job_timeout_seconds
-        ):
-            pending.extend(sink.on_complete(index[job_id]))
+        )
+        # The sink can replace an input for a retry or fail while parsing another
+        # result. Record every completed dispatch before any of those effects.
+        execution.drained(done)
+        for job_id in done:
+            pending.extend(sink.on_complete(index.pop(job_id)))
     return jobs
+
+
+def _array_wave(plan: BatchPlan, ctx: StepContext, remaining: int) -> tuple[int, int]:
+    """Return the number of concurrent arrays and each array's positive task cap."""
+    cores, gpus = plan.shape.cores, plan.shape.gpus
+    slots = ctx.max_cores // cores
+    if gpus and ctx.max_gpus is not None:
+        slots = min(slots, ctx.max_gpus // gpus)
+    # Preflight established that a whole job fits. Never round a zero share
+    # up to one across all chunks, since each array can start independently.
+    width = min(remaining, slots)
+    wave = _decisions.ArrayWave((cores, gpus), ctx.max_cores, ctx.max_gpus, remaining)
+    return _decisions.choose(wave, (width, slots // width))
 
 
 def _run_array(
@@ -355,21 +418,10 @@ def _run_array(
 ) -> JobBatch:
     """Submit the whole batch as SLURM job array(s); block until they drain.
 
-    One script + one manifest per chunk; the scheduler enforces the core budget natively
-    via each array's ``%limit``, so no Python-side throttling runs. That limit is
-    ``max_cores // pal`` **divided again by the number of chunks**, because a step past the
-    per-array task cap is several arrays and all of them are queued at once — one share
-    each is what makes them add up to the budget rather than to a multiple of it.
-
-    The cost of the division, since it is a real one: a chunk's share is not handed back
-    when a sibling drains early, so the tail of an N-chunk step runs at 1/N of the budget.
-    Chaining the chunks with ``--dependency`` would keep full utilisation inside each, and
-    is not used, because the slowest task of one chunk would hold up every task of the
-    next, a cancelled parent leaves its dependents queued forever, and it would have to be
-    ``afterany`` or one failed task would cancel the rest of a batch this pipeline ledgers
-    per structure. ``max(1, …)`` is a floor rather than a guarantee — more chunks than
-    ``max_cores // pal`` still exceeds the budget, because ``%0`` is not submittable, which
-    needs both a >1000-structure step and a budget under one job per chunk.
+    SLURM enforces a separate ``%limit`` for every array. Share the CPU and explicit
+    GPU budgets across concurrent arrays. If there are more chunks than slots, wait
+    for the current group to drain before submitting another. One batch tag covers
+    every group, including a job whose ID never reached the driver.
 
     The run block is rendered **once** against sentinel paths whose *names* are the bash
     variables the script resolves per task — every engine's ``run_block`` uses only
@@ -406,42 +458,46 @@ def _run_array(
     )
 
     manifests = slurm.write_array_manifests(inputs.files, output_dir, step_label=step_label)
-    # Divided by the chunk count as well as by a job's cores, because every chunk is
-    # submitted at once and each carries its own `%limit`: by the cores alone, each of a
-    # 2500-structure step's three arrays would get the *whole* budget — 3 x 64 tasks x 8
-    # cores = 1536 against a `max_cores: 512`.
-    max_concurrent = max(1, ctx.max_cores // (plan.shape.cores * len(manifests)))
     jobs: dict[Path, str] = {}
-    submitted: list[str] = []
-    # On record before the scheduler is asked for the first chunk, as on the per-job path.
-    batch = slurm.lease_batch(output_dir)
-    for manifest, chunk in manifests:
-        parent_id = slurm.submit_array(
-            script_path,
-            n_tasks=len(chunk),
-            max_concurrent=max_concurrent,
-            manifest=manifest,
-            batch=batch,
-        )
-        submitted.append(parent_id)
-        slurm.record_leases(output_dir, submitted, batch=batch)
-        for inp, _out, _sid in chunk:
-            jobs[inp] = parent_id
-        logger.info(
-            "submitted %s as array %s (%d tasks, cores=%d, max %d concurrent)",
-            step_label,
-            parent_id,
-            len(chunk),
-            plan.shape.cores,
-            max_concurrent,
-        )
+    batch = None
+    start = 0
+    while start < len(manifests):
+        width, limit = _array_wave(plan, ctx, len(manifests) - start)
+        if batch is None:
+            batch = slurm.lease_batch(output_dir)
+        submitted: list[str] = []
+        for manifest, chunk in manifests[start : start + width]:
+            attempt = _intent(ctx, plan, chunk, script_path, batch=batch, array=True)
+            parent_id = slurm.submit_array(
+                script_path,
+                n_tasks=len(chunk),
+                max_concurrent=limit,
+                manifest=manifest,
+                batch=batch,
+            )
+            _check_receipt(parent_id, submitted)
+            submitted.append(parent_id)
+            execution.accepted(attempt, parent_id, pid=None)
+            slurm.record_leases(output_dir, submitted, batch=batch)
+            for inp, _out, _sid in chunk:
+                jobs[inp] = parent_id
+            logger.info(
+                "submitted %s as array %s (%d tasks, cores=%d, max %d concurrent)",
+                step_label,
+                parent_id,
+                len(chunk),
+                plan.shape.cores,
+                limit,
+            )
 
-    slurm.wait_for_jobs(
-        set(jobs.values()),
-        poll_interval=_SLURM_POLL_SECONDS,
-        poll=slurm.poll_jobs,
-        max_wait_seconds=ctx.job_timeout_seconds,
-    )
+        slurm.wait_for_jobs(
+            set(submitted),
+            poll_interval=_SLURM_POLL_SECONDS,
+            poll=slurm.poll_jobs,
+            max_wait_seconds=ctx.job_timeout_seconds,
+        )
+        execution.drained(submitted)
+        start += width
     # A drained array's leases are spent; an *interrupted* wait skips this on purpose —
     # array jobs are all SLURM's, and their leases are the resume fence's evidence.
     slurm.release_leases(output_dir)

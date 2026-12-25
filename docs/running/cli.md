@@ -1,8 +1,11 @@
 # CLI Reference
 
-ChemRefine is invoked as `chemrefine <command> CONFIG [TARGET] [flags]`. Every
-command takes the YAML config path; the recovery commands optionally take a step
+For pipeline execution, use `chemrefine <command> CONFIG [TARGET] [flags]`.
+Pass the YAML config path. Recovery commands optionally take a step
 **target** (a step number or its `name:`, defaulting to the latest step).
+For actions that can submit jobs, `--compute NAME` selects a local machine or
+scheduler. A compute profile cannot authorize QPU use. Real submissions also
+require `--allow-hardware BACKEND` for the exact device.
 
 ```bash
 chemrefine run input.yaml                    # full pipeline from step 1
@@ -26,6 +29,42 @@ chemrefine run input.yaml --dry-run          # validate + describe; submit nothi
 | `rebuild-cache` | `CONFIG [TARGET]` | Rebuild one step's cache from outputs already on disk (parse only, no submission). The steps after it are then re-reported from their caches, stopping quietly at the first one that no longer matches the configuration. |
 | `rebuild-nms` | `CONFIG [TARGET]` | Re-resolve the NMS step from outputs already on disk (parse only, no submission). With no TARGET it finds the step setting `nms: true` rather than the last one. Round 1 is re-parsed and its displaced children re-read from their `attemptK/`, so re-resolving costs a read rather than a re-run of the frequencies. The steps after it are re-reported from their caches, like `rebuild-cache`. |
 
+## Execution history and recovery
+
+| Command | Argument(s) | What it does |
+| --- | --- | --- |
+| `history` | `CONFIG [--run-id ID] [--limit N] [--json]` | Read recent runs and every unresolved submission. The default limit is 20 runs, with a range of 1–100. A run ID includes attempt and task details. |
+| `reconcile` | `CONFIG [--confirm-inactive ATTEMPT_ID] [--json]` | Recheck pending submissions under the run lock. Only confirm an exact attempt after independently verifying it has stopped. |
+
+Neither command submits calculations. Check the [recovery guide](executions.md)
+before confirming an attempt. For temporary cloud workers, see
+[cloud recovery](cloud.md#recover-existing-workers).
+
+## Workflow library and compute profiles
+
+| Command | Purpose |
+| --- | --- |
+| `workflows list [--query TEXT] [--json]` | Search the [workflow library](../tutorials/library.md) that ships with this installation. |
+| `workflows copy ID DESTINATION` | Copy a workflow into a new directory. No jobs are launched. |
+| `compute list` | Show local capabilities and saved [profiles](compute.md) without contacting providers. |
+| `compute add NAME --kind KIND --cpus N [--gpus N] [--host ALIAS]` | Save a local or Slurm profile, SSH workstation or existing VM. Use `compute remove NAME` to forget it. |
+| `compute resources [--config PATH] [--json]` | List worker and service capabilities or [compare a workflow with worker limits](compute.md#check-workflow-fit). |
+| `compute setup-ibm --account NAME --instance INSTANCE` | Save a new named IBM SDK account at a private terminal. [Read the storage warning first](compute.md#link-ibm-quantum). |
+| `compute test NAME` | Contact IBM using the named service profile and list available devices. |
+
+## Remote and pooled execution
+
+Use the same arguments for planning and launching. Review the exact files,
+destinations and any potential charges before supplying an approval.
+
+| Command group | Guide |
+| --- | --- |
+| `remote plan DIRECTORY --profile NAME` | [SSH launch, status, wait and recovery](remote.md) |
+| `pool plan NAME DIRECTORY [--workers N]` | [Create pools, compare schedules, launch, stop and recover](pools.md) |
+| `cloud plan DIRECTORY --profile NAME --workers N` | [Temporary workers and automatic teardown](cloud.md) |
+| `tofu plan NAME DIRECTORY --workers N` | [Operator provisioning, import and destruction](opentofu.md). Planning can contact providers. |
+| `share plan POOL WORKFLOW --socket PATH` | [Member requests and operator grants](sharing.md) |
+
 ## Config tooling (`validate`, `scaffold`, `schema`, `engines`)
 
 | Command | Argument(s) | What it does |
@@ -42,6 +81,18 @@ Three more entry points build on the same tooling: [`chemrefine gui`](../workflo
 click-through workflow builder — [from a cluster](../workflow/builder.md#from-a-cluster) it prints
 its own SSH forwarding recipe), [`chemrefine mcp`](../workflow/agents.md) (the tool server for AI
 agents) and [`chemrefine agent`](../workflow/agents.md) (a terminal chat over the same tools).
+
+## Qiskit inspection (`chemrefine qiskit`)
+
+All three commands are read-only. See the [H₂ benchmark and IBM hardware
+guide](../engines/qiskit-hardware.md) for a local example and the meaning
+of each estimate.
+
+| Command | Argument(s) | What it does |
+| --- | --- | --- |
+| `qiskit devices` | `--fake-backend NAME` or `--account-name NAME [--instance INSTANCE]`, optional `--json` | Read an offline device snapshot or explicitly query IBM for operational QPUs, queues and active-instance usage. |
+| `qiskit estimate` | `CONFIG [--account-name NAME [--instance INSTANCE]] [--json]` | Estimate circuits, jobs and shots for a fresh pass. For a resolved `pauli_estimation` step this includes calibration and noise scaling. Only an explicit account lookup contacts IBM. |
+| `qiskit report` | `CONFIG [--json]` | Compare validated H₂ results on disk, including available sampling errors, mitigation settings, energies before and after Z verification and any completed hardware measurement. |
 
 ## Backend environments (`chemrefine backends`)
 
@@ -61,7 +112,9 @@ resolved **by name** at run time (see
 |------|-----------|--------|
 | `--maxcores INT` | all run commands | Override `max_cores` from the YAML (≥ 1). Flag beats YAML. |
 | `--maxgpus INT` | all run commands | Override `max_gpus` from the YAML (≥ 0). Flag beats YAML; omit to keep the YAML value (`None` ⇒ auto-resolve). |
+| `--compute NAME` | `run`, `resume`, `rerun`, `rerun-errors` | Pin [local or Slurm dispatch](compute.md) and cap the resulting CPU and GPU budgets. |
 | `--dry-run` | all run commands | Load and validate the config and describe the would-be actions; submit nothing. |
+| `--allow-hardware BACKEND` | `run`, `resume`, `rerun`, `rerun-errors` | Authorize real submissions to this exact device for this invocation. Review the [workload and limits](../engines/qiskit-hardware.md#authorize-a-specific-qpu) first. Charges may apply. |
 | `-v`, `--verbose` | global | Debug-level logging. |
 | `--version` | global | Print the ChemRefine version and exit. |
 

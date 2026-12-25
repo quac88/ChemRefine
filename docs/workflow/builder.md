@@ -1,14 +1,13 @@
 # GUI (workflow builder)
 
-`chemrefine gui` opens a click-through builder for the workflow YAML in your browser.
-Two columns, each with its own tabs: on the left **Builder** (workflow settings and steps
-as forms) or **Agent** (the chat); on the right **input.yaml** (the file being built,
-live) or **Structure** (a 3D view). The layout follows the IQmol submission window —
-select on the left, read the resulting input on the right — and the tabs mean the editor
-stays visible while the agent works in the other column.
+`chemrefine gui` opens the local application in your browser. Start in the
+[Workflow library](../tutorials/library.md) to copy an example, use **Builder** to
+edit steps and inspect the YAML and structures, then choose where to run in
+[Compute](../running/compute.md).
 
-The Run panel and the validation report sit below the right column's panels, so they
-stay visible whichever tab that column is showing.
+In **Builder**, the left column switches between step forms and **Agent** chat.
+The right column shows **input.yaml** or **Structure**, with the Run panel and
+validation report below.
 
 !!! tip "Try it online"
     The builder also runs on this site, no install needed: **[open the
@@ -134,6 +133,16 @@ Once a config is saved (local GUI only — the playground stays build-and-copy),
   and stops when the lock is released.
 - The **results table** pages through `steps.csv` for a chosen step — energies,
   ΔE, and Boltzmann weights exactly as the pipeline reported them.
+
+## Execution history
+
+Open **Execution history** below **Run** and click **Refresh history** for
+the saved workflow. Expand a run for its step summaries, then choose
+**Show attempts** to inspect recorded jobs. An older tree can have no records.
+
+This panel is read-only. [Inspect unresolved submissions](../running/executions.md)
+on the original host before retrying. For temporary workers use
+[Recover in Cloud](../running/cloud.md#recover-existing-workers).
 
 ## The Structure pane
 

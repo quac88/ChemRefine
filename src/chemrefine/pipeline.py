@@ -22,6 +22,7 @@ import errno
 import json
 import logging
 import os
+import secrets
 import signal
 import socket
 import threading
@@ -30,17 +31,28 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from types import FrameType
-from typing import NamedTuple, NoReturn
+from typing import NamedTuple, NoReturn, Protocol
 
 import numpy as np
 from ase import Atoms
 
-from chemrefine import filtering, ids, io, slurm
+from chemrefine import (
+    _decisions,
+    _ownership,
+    _workflow,
+    execution,
+    execution_history,
+    filtering,
+    ids,
+    io,
+    slurm,
+)
 from chemrefine.config import Config, StepConfig
 from chemrefine.engines import preflight_backends, preflight_steps
+from chemrefine.engines.api import plan_inputs, require_hardware_access
 from chemrefine.errors import ConfigError, NoUsableCacheError, OutputTreeError, RunLockError
 from chemrefine.quantities import DEFAULT_TEMPERATURE_K
-from chemrefine.state import PipelineState, Structure
+from chemrefine.state import PathReader, PipelineState, Structure
 
 # Importing :mod:`chemrefine.step` pulls in :mod:`chemrefine.engines.api`,
 # which runs :mod:`chemrefine.engines`'s ``__init__`` and self-registers every
@@ -335,7 +347,7 @@ def _reclaim_stale(lock: Path, holder: _Holder) -> bool:
     Reclaiming by ``unlink()`` would be a race: two drivers that both probed the same dead
     pid could interleave — A unlinks, A creates, B unlinks *A's fresh lock*, B creates — and
     both acquire, which is the one state the lock exists to prevent. ``os.replace`` moves
-    the inode to a per-pid claim name instead: exactly one process wins the rename (atomic
+    the inode to a unique claim name instead: exactly one process wins the rename (atomic
     on POSIX, and on NFS where this tree lives), and the loser sees
     :class:`FileNotFoundError` and re-reads whatever now holds the path. Any other refusal
     of the rename — a sticky directory guarding another account's lock, a read-only
@@ -355,7 +367,7 @@ def _reclaim_stale(lock: Path, holder: _Holder) -> bool:
     to do about it, where a next pass would link this driver's own lock into the path it
     emptied, beside the driver it swept up.
     """
-    claim = lock.with_name(f"{RUN_LOCK_NAME}.reclaim.{os.getpid()}")
+    claim = _claim_path(lock, "reclaim")
     with io.tree_write(lock):
         try:
             lock.replace(claim)
@@ -472,12 +484,16 @@ def _link_claim(claim: Path, lock: Path, output_dir: Path) -> None:
         # Decided past the handler, so the refusal below carries no FileExistsError in its
         # traceback.
         holder = _lock_holder(lock)
-        if (
-            holder is not None
-            and holder.host == socket.gethostname()
-            and not reclaimed
-            and _pid_alive(holder.pid, holder.namespace) is False
-        ):
+        local = holder is not None and holder.host == socket.gethostname()
+        alive = (
+            _pid_alive(holder.pid, holder.namespace)
+            if holder is not None and local and not reclaimed
+            else None
+        )
+        may_reclaim = _decisions.choose(
+            _ownership.Lock(local, reclaimed, alive), local and not reclaimed and alive is False
+        )
+        if holder is not None and may_reclaim:
             reclaimed = True
             if _reclaim_stale(lock, holder):
                 logger.warning(
@@ -501,6 +517,17 @@ _HELD: dict[Path, _Holder] = {}
 """The run locks this process has taken and not yet released: lock path → the record it
 wrote. What :func:`run_lock` asks to tell its own lock, taken further out, from another
 driver's."""
+
+
+_THREADS: dict[Path, threading.Thread] = {}
+"""The owning thread of each locally held lock. A PID can run independent drivers."""
+
+
+def _claim_path(lock: Path, operation: str) -> Path:
+    """Give each attempt its own file, including across hosts sharing a PID."""
+    # Between link and cleanup the claim is a second name for the live lock.
+    # Reusing it would overwrite that lock before the next link was even tried.
+    return lock.with_name(f"{RUN_LOCK_NAME}.{operation}.{os.getpid()}.{secrets.token_hex(12)}")
 
 
 @contextlib.contextmanager
@@ -529,7 +556,7 @@ def run_lock(output_dir: Path) -> Generator[None]:
     a container, whose pid is another process's number outside it, or no process's. Either
     lock is treated as live, and the error says to delete it once its run is known dead.
 
-    **The record and the lock are one operation.** The record is written to a per-pid
+    **The record and the lock are one operation.** The record is written to a unique
     claim beside the lock and *linked* into place, so the lock never exists without a
     complete record from this program. Created empty and written afterwards, it could:
     a full disk at that instant would leave a 0-byte lock the ownership-checked release
@@ -540,7 +567,7 @@ def run_lock(output_dir: Path) -> Generator[None]:
     **Reclaim is an atomic rename, and release is ownership-checked.** Deleting a stale lock
     with ``unlink()`` would let two drivers that both probed the same dead pid interleave —
     one deleting the other's freshly created lock — and both acquire; :func:`_reclaim_stale`
-    renames the stale lock to a per-pid claim instead, so exactly one process wins, and
+    renames the stale lock to a unique claim instead, so exactly one process wins, and
     verifies the claim against the record that justified it in case a fresh lock was swept
     up in the window. The release mirrors it: unlinking whatever sits at the lock path would
     let a driver whose lock was deleted out from under it (the error message's own advice,
@@ -551,7 +578,7 @@ def run_lock(output_dir: Path) -> Generator[None]:
     is on its way out it is logged beside it instead (:func:`chemrefine.io.cleanup`), so a
     SIGTERM's ``143`` stays ``143``.
 
-    **Reentrant within the process that holds it**: :func:`chemrefine.recovery.execute`
+    **Reentrant on the thread that holds it**: :func:`chemrefine.recovery.execute`
     takes the lock around a whole action — ``run``'s cache invalidation mutates the tree
     *before* :func:`run` starts — and :func:`run` takes it again for callers that drive the
     pipeline directly. The inner acquisition finds the lock among the ones this process
@@ -570,12 +597,16 @@ def run_lock(output_dir: Path) -> Generator[None]:
     with _sigterm_unwinds():
         lock = output_dir / RUN_LOCK_NAME
         mine = _HELD.get(lock)
-        if mine is not None and mine.pid == os.getpid() and _lock_holder(lock) == mine:
-            # Ours, taken further out — see "reentrant within the process" above. The pid
-            # is asked as well as the table: a forked child inherits its parent's table
-            # and holds nothing.
-            yield
-            return
+        if mine is not None:
+            # A forked child inherits the tables. Another thread shares them.
+            # Neither is the driver that acquired this claim.
+            same_process = mine.pid == os.getpid()
+            same_thread = _THREADS.get(lock) is threading.current_thread()
+            same_record = same_process and same_thread and _lock_holder(lock) == mine
+            evidence = _ownership.LockMatch(same_process, same_thread, same_record)
+            if _decisions.choose(evidence, same_process and same_thread and same_record):
+                yield
+                return
         with io.tree_write(output_dir):
             output_dir.mkdir(parents=True, exist_ok=True)
         me = _Holder(
@@ -587,7 +618,7 @@ def run_lock(output_dir: Path) -> Generator[None]:
         # Complete on disk before the lock exists — see "the record and the lock are one
         # operation" above. `os.link` is the fail-if-exists primitive `_reclaim_stale`
         # already relies on; exactly one claimant's link lands.
-        claim = lock.with_name(f"{RUN_LOCK_NAME}.claim.{me.pid}")
+        claim = _claim_path(lock, "claim")
         try:
             io.write_tree_file(claim, json.dumps(me.record()))
             _link_claim(claim, lock, output_dir)
@@ -596,6 +627,7 @@ def run_lock(output_dir: Path) -> Generator[None]:
                 io.remove_tree_file(claim)
             raise
         _HELD[lock] = me
+        _THREADS[lock] = threading.current_thread()
         try:
             # Linked, the claim is a second name for the lock's record. Removed inside the
             # release's guard, so a refusal here still lets go of the lock just taken.
@@ -606,10 +638,14 @@ def run_lock(output_dir: Path) -> Generator[None]:
             # back-to-back runs in one process (tests, notebooks) must each acquire cleanly.
             # Only while the file is still ours — see "release is ownership-checked".
             if _HELD.get(lock) is me:
+                del _THREADS[lock]
                 del _HELD[lock]
-            with io.cleanup():
-                if _lock_holder(lock) == me:
-                    io.remove_tree_file(lock)
+                # A replacement driver in the same process could write the same
+                # PID and timestamp after an operator removed the original lock.
+                with io.cleanup():
+                    # A child can unwind the context it inherited at fork.
+                    if me.pid == os.getpid() and _lock_holder(lock) == me:
+                        io.remove_tree_file(lock)
 
 
 def require_no_live_jobs(config: Config) -> None:
@@ -647,6 +683,7 @@ def require_no_live_jobs(config: Config) -> None:
     a long-lived tree from re-probing long-drained ids on every resume — and, once the
     kernel recycles a dead pid, from refusing a run over a process that was never ours.
     """
+    execution_history.guard(config)
     hostname = socket.gethostname()
     visited: list[Path] = []
     scheduled: dict[str, Path] = {}
@@ -656,38 +693,49 @@ def require_no_live_jobs(config: Config) -> None:
         if not leases:
             continue
         ledger = slurm.lease_path(step_dir)
-        for lease in leases:
-            if not lease.local:
+        local = _decisions.choose(
+            _ownership.LeaseUpdate(tuple(lease.id for lease in leases)),
+            [i for i, lease in enumerate(leases) if lease.local],
+        )
+        local_indices = set(local)
+        for i, lease in enumerate(leases):
+            if i not in local_indices:
                 scheduled[lease.id] = ledger
-            elif lease.host != hostname:
+                continue
+            here = lease.host == hostname
+            alive = (
+                _pid_alive(lease.pid, lease.namespace) if here and lease.pid is not None else None
+            )
+            expected = "foreign" if not here else "drained" if alive is False else "hold"
+            route = _decisions.choose(_ownership.LocalLease(here, alive), expected)
+            if route == "foreign":
                 raise RunLockError(
                     f"a previous run left local job {lease.id} recorded on {lease.host} "
                     f"({ledger}), and its liveness cannot be probed from {hostname}. Two "
                     f"drivers on one tree archive and resubmit each other's work, so this "
                     f"run stops here. If that run is known dead, delete the record and retry."
                 )
-            else:
-                alive = None if lease.pid is None else _pid_alive(lease.pid, lease.namespace)
-                if alive is not False:
-                    if alive:
-                        state = f"(pid {lease.pid}) is still running"
-                    elif _elsewhere(lease.namespace):
-                        state = (
-                            "was started in another PID namespace (a container), where its "
-                            "pid cannot be probed from here, and is not provably dead"
-                        )
-                    else:
-                        state = "is not provably dead"
-                    raise RunLockError(
-                        f"a previous run's local job {lease.id} {state} on this host "
-                        f"({ledger} records it), and its exit trap will still write into "
-                        f"this tree, so this run stops here. Wait for it to finish — or "
-                        f"kill it, delete the record, and retry."
+            if route == "hold":
+                if alive:
+                    state = f"(pid {lease.pid}) is still running"
+                elif _elsewhere(lease.namespace):
+                    state = (
+                        "was started in another PID namespace (a container), where its "
+                        "pid cannot be probed from here, and is not provably dead"
                     )
+                else:
+                    state = "is not provably dead"
+                raise RunLockError(
+                    f"a previous run's local job {lease.id} {state} on this host "
+                    f"({ledger} records it), and its exit trap will still write into "
+                    f"this tree, so this run stops here. Wait for it to finish — or "
+                    f"kill it, delete the record, and retry."
+                )
         visited.append(step_dir)
     if scheduled:
         ledgers = {str(ledger) for ledger in scheduled.values()}
         if not slurm.scheduler_reachable():
+            _decisions.choose(_ownership.QueueFence(False, False, False), "preserve")
             logger.warning(
                 "cannot verify the SLURM jobs recorded in %d ledger(s) from this host (no "
                 "squeue); proceeding — if the run that submitted them is still live on the "
@@ -703,6 +751,10 @@ def require_no_live_jobs(config: Config) -> None:
                 slurm.release_leases(step_dir, keep_slurm=True)
             return
         queue = slurm.poll_jobs(tuple(scheduled), every_account=True)
+        fence = _ownership.QueueFence(True, queue.rows is not None, bool(queue.rows))
+        _decisions.choose(
+            fence, "unknown" if queue.rows is None else "busy" if queue.rows else "drained"
+        )
         if queue.rows is None:
             raise RunLockError(
                 f"squeue could not say whether a previous run's SLURM jobs are still "
@@ -758,6 +810,15 @@ def _write_step_csv(config: Config, step_cfg: StepConfig, state: PipelineState) 
     )
 
 
+@contextlib.contextmanager
+def _driver(config: Config) -> Generator[None]:
+    """Fence previous work before opening a journal for a direct pipeline invocation."""
+    with run_lock(config.output_dir):
+        require_no_live_jobs(config)
+        with execution.recording(config, "pipeline"):
+            yield
+
+
 def run(config: Config, plan: RunPlan | None = None) -> list[StepOutcome]:
     """Run every step in order; return the per-step outcomes.
 
@@ -773,11 +834,50 @@ def run(config: Config, plan: RunPlan | None = None) -> list[StepOutcome]:
     the same ``output_dir`` raises :class:`~chemrefine.errors.RunLockError` instead of
     archiving and resubmitting this one's in-flight work.
     """
+    return run_from_frames(config, None, plan)
+
+
+class StepObserver(Protocol):
+    """Optional evidence checks at the boundaries of the locked step loop."""
+
+    def before_step(self, cfg: StepConfig, state: PipelineState) -> PathReader | None:
+        """Bind inputs before preparation and optionally supply a complete path reader."""
+        ...
+
+    def verify_retry(self, best: Structure) -> Structure:
+        """Check and label a moved seed before another attempt can be submitted."""
+        ...
+
+    def verify_displacements(
+        self, parent: Structure, children: tuple[Structure, ...], attempt: Path
+    ) -> tuple[Structure, ...]:
+        """Match the parent's normal modes to its atoms before preparing children."""
+        ...
+
+    def after_step(self, cfg: StepConfig, outcome: StepOutcome) -> PipelineState:
+        """Verify and annotate the surviving state before a downstream step can use it."""
+        ...
+
+
+def run_from_frames(
+    config: Config,
+    frames: Iterable[Atoms] | None,
+    plan: RunPlan | None = None,
+    *,
+    observer: StepObserver | None = None,
+) -> list[StepOutcome]:
+    """Use the ordinary locked executor with prevalidated seeds or the configured import.
+
+    A scientific import can bind its frame and atom identities before the first job
+    writes an XYZ. Do not read a second, potentially different copy of the source.
+    """
+    initial = _state_from_frames(frames) if frames is not None else None
+    if initial is not None and not initial:
+        raise ConfigError("no seed frames supplied")
     plan = plan if plan is not None else RunPlan()
-    with run_lock(config.output_dir):
-        # Lock first, fence second: the lock answers for live *drivers*, the fence for a
-        # dead driver's live *jobs* — and it must run before anything mutates the tree.
-        require_no_live_jobs(config)
+    planner = _workflow.for_plan(plan)
+    decisions = planner.recovery if planner is not None else None
+    with _decisions.using(decisions), _driver(config):
         logger.info(
             "config: max_cores=%d, max_gpus=%s, output_dir=%s",
             config.max_cores,
@@ -804,7 +904,17 @@ def run(config: Config, plan: RunPlan | None = None) -> list[StepOutcome]:
         # exemption: a step that cannot submit reaches `ChemRefineError` from `run_step` if
         # its cache is unusable, never the engine, so it never reaches the `prepare` this
         # walk stands before.
-        submittable = [cfg for cfg in config.steps if plan.for_step(cfg.step).may_submit()]
+        config = plan_inputs(config)
+        submittable = [
+            cfg
+            for cfg in config.steps
+            if (
+                planner.may_submit(plan.for_step(cfg.step))
+                if planner is not None
+                else plan.for_step(cfg.step).may_submit()
+            )
+        ]
+        require_hardware_access(submittable)
         preflight_backends(submittable)
         preflight_steps(submittable, charge=config.charge, multiplicity=config.multiplicity)
         # A key no reader declares changes nothing, and the walk says so as `chemrefine
@@ -815,8 +925,15 @@ def run(config: Config, plan: RunPlan | None = None) -> list[StepOutcome]:
         for step_cfg in submittable:
             if (silent := undeclared_options(step_cfg)) is not None:
                 logger.warning("step %d: %s", step_cfg.step, silent)
-        preflight_batches(config, submittable, local=slurm.dispatch_locally(config.dispatch))
-        state = bootstrap(config)
+        # An observer has already checked the precise reader for each template.
+        # The ordinary fallback notice would misdescribe a complete path reader.
+        preflight_batches(
+            config,
+            submittable,
+            local=slurm.dispatch_locally(config.dispatch),
+            report_operations=observer is None,
+        )
+        state = bootstrap(config) if initial is None else initial
         logger.info("bootstrapped pipeline with %d seed structure(s)", len(state.structures))
 
         outcomes: list[StepOutcome] = []
@@ -828,7 +945,13 @@ def run(config: Config, plan: RunPlan | None = None) -> list[StepOutcome]:
                 step_cfg.engine,
             )
             mode = plan.for_step(step_cfg.step)
-            if plan.best_effort(step_cfg.step):
+            reader = observer.before_step(step_cfg, state) if observer is not None else None
+            best_effort = (
+                planner.best_effort(step_cfg.step, plan.stop_after)
+                if planner is not None
+                else plan.best_effort(step_cfg.step)
+            )
+            if best_effort:
                 # Past a scoped rebuild's target the walk is reporting, not computing:
                 # serve what the current configuration can vouch for — a cache *load*,
                 # never a re-parse and never a submission — and let the first cache it
@@ -841,22 +964,44 @@ def run(config: Config, plan: RunPlan | None = None) -> list[StepOutcome]:
                     logger.info("stopping the report at step %d: %s", step_cfg.step, e)
                     break
             else:
-                outcome = (
-                    run_step(config, step_cfg, state, mode=mode)
-                    if mode.runs_through_run_step()
-                    else rebuild_cache_step(config, step_cfg, state)
+                ordinary = (
+                    planner.ordinary(mode) if planner is not None else mode.runs_through_run_step()
                 )
+                if not ordinary:
+                    outcome = rebuild_cache_step(config, step_cfg, state)
+                elif observer is None:
+                    outcome = run_step(config, step_cfg, state, mode=mode)
+                else:
+                    outcome = run_step(
+                        config,
+                        step_cfg,
+                        state,
+                        mode=mode,
+                        path_reader=reader,
+                        verify_retry=observer.verify_retry,
+                        verify_displacements=observer.verify_displacements
+                        if step_cfg.nms
+                        else None,
+                    )
             outcomes.append(outcome)
             # Summarise before halting, so a run that stops still reports the work it
             # actually completed — otherwise the halted step's cached successes are
             # missing from steps.csv.
             _write_step_csv(config, step_cfg, outcome.state)
+            execution.step_finished(step_cfg, mode, outcome)
             state = outcome.state
             # Single halt point, reached by every mode: an on_failure=stop step with
             # pending failures stops the run here, after its successes are cached and
             # summarised. Which modes may halt is `StepMode.can_halt`.
-            halt_if_pending(config, step_cfg, mode)
-            if not state:
+            if planner is None:
+                halt_if_pending(config, step_cfg, mode)
+                stop = not state
+            else:
+                stop = planner.stop_after_summary(config, step_cfg, mode, bool(state))
+            if observer is not None:
+                state = observer.after_step(step_cfg, outcome)
+                stop = stop or not state
+            if stop:
                 logger.warning(
                     "step %d produced no survivors; stopping pipeline early",
                     step_cfg.step,

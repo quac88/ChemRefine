@@ -607,7 +607,7 @@ def _run_in_node(script: str) -> str:
     node = _node_or_skip("execute the GUI's pure form logic")
     source = (STATIC / "forms.js").read_text(encoding="utf-8") + "\n" + script
     result = subprocess.run(  # argv list, no shell
-        [node, "-e", source], capture_output=True, text=True, check=False, timeout=120
+        [node, "-"], input=source, capture_output=True, text=True, check=False, timeout=120
     )
     assert result.returncode == 0, result.stderr
     return result.stdout.strip()
@@ -647,8 +647,9 @@ def _run_component_in_node(script: str) -> str:
     # files are top-level function declarations, which hoist — which is also why the
     # page's own load order is not something this has to reproduce.
     source = preamble + _component_source() + "\n" + script
+    # Registered engine schemas can exceed the operating system's argument limit.
     result = subprocess.run(  # argv list, no shell
-        [node, "-e", source], capture_output=True, text=True, check=False, timeout=120
+        [node, "-"], input=source, capture_output=True, text=True, check=False, timeout=120
     )
     assert result.returncode == 0, result.stderr
     return result.stdout.strip()
@@ -778,6 +779,185 @@ def test_an_engines_operation_dropdown_offers_its_own_vocabulary():
       ]));
     """)
     assert json.loads(out) == [[], ["x", *schema["engines"]["orca"]["operations"]], []]
+
+
+def test_operation_profiles_drive_methods_fields_and_template_visibility():
+    """Switching calculation type updates one step without changing the shared engine."""
+    from chemrefine.introspect import schema_document
+
+    schema = schema_document()
+    descriptor = schema["engines"]["qiskit"]
+    profiles = descriptor["operation_profiles"]
+    out = _run_component_in_node(f"""
+      const b = builder();
+      // Alpine evaluates these getters while the schema request is still pending.
+      if (b.topFields.length || b.executableKeys.length) throw Error("data before bootstrap");
+      b.schema = {json.dumps(schema)};
+      const step = {{ step: 2, engine: "QISKIT" }};
+      const describe = (operation) => {{
+        step.operation = operation;
+        const d = b.descriptorFor(step);
+        return {{
+          methods: d.methods,
+          fields: b.engineFields(step).map(f => f.key),
+          template: b.isTemplateDriven(step),
+          placeholder: b.templatePlaceholder(step),
+          operations: d.operations,
+        }};
+      }};
+      const before = JSON.stringify(b.schema.engines.qiskit);
+      const rows = [undefined, ...b.operationsFor(step), "PROPERTIES", undefined].map(describe);
+      console.log(JSON.stringify([rows, before === JSON.stringify(b.schema.engines.qiskit)]));
+    """)
+    rows, unchanged = json.loads(out)
+    assert unchanged
+    operations = ["sp", *descriptor["operations"], "properties", "sp"]
+    for row, operation in zip(rows, operations, strict=True):
+        profile = profiles[operation]
+        assert row["operations"] == list(descriptor["operations"])
+        assert row["methods"] == list(profile["methods"])
+        assert row["template"] == profile["template_driven"]
+        assert row["placeholder"] == ("step2.py (default)" if row["template"] else "(no template)")
+        assert ("basis" in row["fields"]) == (operation == "sp")
+        assert ("max_output_bytes" in row["fields"]) == (operation != "sp")
+
+
+def test_method_editor_round_trips_nested_options_and_previous_step_sources():
+    """The method editor writes a valid step while keeping independent options intact."""
+    from chemrefine.config import StepConfig
+    from chemrefine.engines.api import preflight_steps
+    from chemrefine.introspect import schema_document
+
+    out = _run_component_in_node(f"""
+      const b = builder();
+      b.schema = {json.dumps(schema_document())};
+      b.syncYaml = () => {{}};
+      const step = {{ step: 3, engine: "QISKIT", operation: "properties", options: {{cores: 2}} }};
+      b.cfg.steps = [
+        {{step: 1, engine: "orca"}},
+        {{step: 2, engine: "qiskit", options: {{algorithm: "vqe"}}}},
+        step,
+        {{step: 4, engine: "qiskit"}},
+      ];
+      b.setMethod(2, "pauli_measurement");
+      const short = b.methodName(step);
+      b.setMethodOptions(2, '{{"observable":{{"IIZZ":1}}}}');
+      const full = b.methodName(step);
+      const choices = b.sourceChoices(step, 2).map(s => s.step);
+      b.setMethodSource(2, "2");
+      const numeric = step.options.source;
+      b.setMethodSource(2, "previous");
+      const linked = JSON.parse(JSON.stringify(step));
+      const extra = b.passthroughKeys(step);
+      const errors = ["[1]", "null", "{{"].map(raw => {{
+        b.flash = "";
+        b.setMethodOptions(2, raw);
+        return Boolean(b.flash) && JSON.stringify(linked) === JSON.stringify(step);
+      }});
+      b.setMethodSource(2, "");
+      b.setMethodOptions(2, "");
+      const cleared = {{...step.options}};
+      b.setMethod(2, "");
+      console.log(JSON.stringify({{
+        short, full, choices, numeric, linked, extra, errors, cleared, remaining: step.options
+      }}));
+    """)
+    result = json.loads(out)
+    assert result["short"] == result["full"] == "pauli_measurement"
+    assert result["choices"] == [2]
+    assert result["numeric"] == {"step": 2}
+    assert result["extra"] == []
+    assert result["errors"] == [True, True, True]
+    assert result["cleared"] == {"algorithm": "pauli_measurement", "cores": 2}
+    assert result["remaining"] == {"cores": 2}
+    step = StepConfig.model_validate(result["linked"])
+    assert step.options == {
+        "cores": 2,
+        "algorithm": {"name": "pauli_measurement", "options": {"observable": {"IIZZ": 1}}},
+        "source": "previous",
+    }
+    preflight_steps([step], charge=0, multiplicity=1)
+
+
+def test_named_method_source_preserves_explicit_root_zero_and_can_clear_it():
+    """A root of zero must survive editing even when the producer selected an excited state."""
+    out = _run_component_in_node("""
+      const b = builder();
+      b.syncYaml = () => {};
+      const step = {step: 3, engine: "qiskit", operation: "properties",
+                    options: {algorithm: "pauli_measurement"}};
+      b.cfg.steps = [{step: 1, engine: "qiskit", name: "solve"}, {step: 2, engine: "qiskit"}, step];
+      b.setMethodSource(2, "solve");
+      const selected = b.sourceChoices(step, 2).map(prior => b.sourceSelected(step, prior));
+      const selections = ["0", "1", ""].map(raw => {
+        b.setMethodRoot(2, raw);
+        return {...step.options.source};
+      });
+      console.log(JSON.stringify([selected, selections]));
+    """)
+    selected, selections = json.loads(out)
+    assert selected == [True, False]  # An undefined binding can select an unnamed step too.
+    assert selections == [
+        {"step": "solve", "root": 0},
+        {"step": "solve", "root": 1},
+        {"step": "solve"},
+    ]
+
+
+def test_malformed_method_options_do_not_validate_or_save_the_previous_yaml():
+    """Keep the draft with its card after reordering and release the guard after a fix."""
+    out = _run_component_in_node("""
+      (async () => {
+        const b = builder();
+        b.syncYaml = () => {};
+        b.api = async () => {throw Error("submitted the stale YAML")};
+        b.cfg.steps = [{step: 1, options: {algorithm: "vqe"}}, {step: 2}];
+        b.rekeySteps();
+        b.report = {ok: true};
+        b.setMethodOptions(0, "{");
+        const dirty = b.dirty();
+        b.moveStep(0, 1);
+        await b.openSave();
+        await b.validateNow();
+        const issue = b.report.issues[0];
+        const draft = b.methodDrafts[b.stepKeys[1]].raw;
+        b.setMethodOptions(1, "{}");
+        console.log(JSON.stringify([dirty, issue.loc, draft, b.methodOptionsReady(), b.report]));
+      })();
+    """)
+    assert json.loads(out) == [
+        True,
+        ["steps", 1, "options", "algorithm", "options"],
+        "{",
+        True,
+        None,
+    ]
+
+
+def test_validation_flushes_a_just_edited_method_root():
+    """The root input changes on blur, before the normal form debounce expires."""
+    out = _run_component_in_node("""
+      (async () => {
+        const b = builder();
+        b.cfg.steps = [{step: 2, options: {source: {step: "solve"}}}];
+        b.yamlText = "previous config";
+        b.api = async (_method, url, body) => {
+          if (url === "/api/yaml") return {yaml_text: JSON.stringify(body.config)};
+          if (url === "/api/validate") return {checked: body.yaml_text};
+        };
+        b.setMethodRoot(0, "1");
+        await b.validateNow();
+        const emitted = JSON.parse(b.report.checked);
+        b.setMethodRoot(0, "0");
+        b.rawEdit = true;
+        b.yamlText = "edited YAML";
+        await b.validateNow();
+        console.log(JSON.stringify([emitted, b.report.checked]));
+      })();
+    """)
+    emitted, raw = json.loads(out)
+    assert emitted["steps"][0]["options"]["source"] == {"step": "solve", "root": 1}
+    assert raw == "edited YAML"
 
 
 def test_the_api_key_never_reaches_localstorage_but_does_reach_the_request():
@@ -3533,3 +3713,592 @@ def test_the_run_summary_survives_an_unreadable_lock():
       ]));
     """)
     assert json.loads(out) == ["running (pid 42)", "running (unreadable lock)", "idle", ""]
+
+
+def test_profile_selection_is_explicit_and_rebuilds_are_independent():
+    """Only actions that can submit jobs should send a profile to the launcher."""
+    result = json.loads(
+        _run_component_in_node(
+            _RUN_HARNESS
+            + """
+      const disk = JSON.stringify(b.cfg);
+      b.selectCompute({name:"laptop"});
+      await b.launch("resume");
+      await b.launch("rebuild-cache");
+      b.selectCompute({name:"laptop"});
+      await b.launch("run");
+      console.log(JSON.stringify({posted,asked,unchanged:disk===JSON.stringify(b.cfg)}));
+    """
+        )
+    )
+    assert [p["compute_profile"] for p in result["posted"]] == ["laptop", None, None]
+    assert "compute profile laptop" in result["asked"][0]
+    assert "no jobs" in result["asked"][1]
+    assert result["unchanged"]
+
+
+def test_compute_editor_emits_only_fields_for_the_selected_kind():
+    """A stale SSH alias or account reference never transfers to a different form."""
+    result = json.loads(
+        _run_component_in_node("""
+      (async()=>{
+        const b = builder();
+        const calls=[];
+        b.api=async(m,u,payload)=>{
+          calls.push([m,u,payload]);
+          if(u.endsWith("/check")) return {backends:["example"]};
+          return {targets:[],services:[],machine:{slurm:false}};
+        };
+        Object.assign(b.connection,{name:"ibm-lab",account:"me",instance:"lab",host:"secret-host"});
+        await b.saveConnection();
+        await b.checkService({name:"ibm-lab"});
+        Object.assign(b.connection,{kind:"local",name:"cpu",cores:"2",gpus:"0",instance:"private"});
+        await b.saveConnection();
+        console.log(JSON.stringify({calls,canRun:b.canSelect({kind:"ssh",host:"remote"})}));
+      })()
+    """)
+    )
+    assert result["calls"] == [
+        [
+            "POST",
+            "/api/compute",
+            {"name": "ibm-lab", "kind": "ibm", "account": "me", "instance": "lab"},
+        ],
+        ["POST", "/api/compute/check", {"name": "ibm-lab"}],
+        ["POST", "/api/compute", {"name": "cpu", "kind": "local", "max_cores": 2, "max_gpus": 0}],
+    ]
+    assert result["canRun"] is False
+
+
+def test_workflow_search_does_not_match_coordinates_or_discard_edits():
+    """Narrow the list by source, text and engine. Declining a copy makes no call."""
+    result = json.loads(
+        _run_component_in_node("""
+      (async()=>{
+        const b = builder();
+        b.library.rows = [
+          {id:"a",engines:["one"],title:"Sample",doi:"example",gpu:true,xyz:"water"},
+          {id:"b",engines:["two"],title:"Water",gpu:false},
+        ];
+        b.library.query="water";
+        const first=b.chosenWorkflow().id;
+        b.library.query="";
+        b.library.scope="Paper examples";
+        const paper=b.chosenWorkflow().id;
+        b.library.engine="two";
+        const none=b.workflowMatches().length;
+        b.library.scope="CPU only";
+        b.library.destination="~/demo";
+        b.rawEdit=true;
+        let asked=false;
+        window.confirm=()=>{ asked=true; return false; };
+        b.api=()=>{throw Error("unexpected request")};
+        await b.copyExample();
+        console.log(JSON.stringify({first,paper,none,asked}));
+      })()
+    """)
+    )
+    assert result == {"first": "b", "paper": "a", "none": 0, "asked": True}
+
+
+def test_cloud_launch_requires_review_and_explicit_consent():
+    """Only the reviewed plan is submitted. A second click cannot repeat a launch."""
+    out = _run_component_in_node("""
+    (async()=>{
+      const b=builder();
+      const calls=[];
+      const plan={profile:{provider:"aws",region:"region",name:"group"},
+                     directory:"/approved", workers:2, approval:"reviewed"};
+      b.cloud.name="group"; b.cloud.directory="/approved"; b.cloud.workers="2";
+      b.api=async(method,url,body)=>{
+        calls.push([method,url,body]);
+        if(url.endsWith("/plan")) return {...plan};
+        if(url.endsWith("/launch")) return {run_id:"first"};
+        return {runs:[]};
+      };
+      global.window.confirm=()=>true;
+      await b.launchCloud();
+      await b.reviewCloud();
+      await b.launchCloud();
+      b.cloud.confirmed=true;
+      b.cloud.plan.image_required=true;
+      await b.launchCloud();
+      b.cloud.plan.image_required=false;
+      global.window.confirm=()=>false;
+      await b.launchCloud();
+      const before=calls.length;
+      global.window.confirm=()=>true;
+      await b.launchCloud();
+      await b.launchCloud();
+      console.log(JSON.stringify([before,calls,b.cloud.plan,b.cloud.confirmed]));
+    })()
+    """)
+    before, calls, plan, consent = json.loads(out)
+    assert before == 1
+    assert calls == [
+        ["POST", "/api/compute/plan", {"name": "group", "directory": "/approved", "workers": 2}],
+        [
+            "POST",
+            "/api/compute/launch",
+            {"name": "group", "directory": "/approved", "workers": 2, "approve": "reviewed"},
+        ],
+        ["GET", "/api/compute/runs", None],
+    ]
+    assert plan is None and not consent
+
+
+def test_cloud_settings_changes_and_teardown_are_scoped():
+    """A late estimate cannot replace new settings. Cleanup targets a single confirmed run."""
+    out = _run_component_in_node("""
+    (async()=>{
+      const b=builder();
+      const batch={run_id:"sample",count:2,workers:[{state:"cleanup_required"}]};
+      const calls=[];
+      b.api=async(method,url,body)=>{
+        if(url.endsWith("/plan")){b.cloud.workers="4";return {approval:"old"};}
+        if(url.endsWith("/down")) calls.push(body);
+        return {runs:[]};
+      };
+      await b.reviewCloud();
+      global.window.confirm=()=>false;
+      await b.stopCloud(batch);
+      global.window.confirm=()=>true;
+      await b.stopCloud(batch);
+      console.log(JSON.stringify([b.cloud.plan,calls,b.resultName(batch,3,"input"),b.cloudProgress(batch)]));
+    })()
+    """)
+    plan, calls, result, progress = json.loads(out)
+    assert plan is None and calls == [{"run_id": "sample", "confirm": True}]
+    assert result == "001/000003 · input"
+    assert "Check SkyPilot" in progress
+
+
+def test_workflow_fit_is_explicit_read_only_and_uses_the_saved_path():
+    """No startup, playground or unsaved check. Draft contents and services stay separate."""
+    out = _run_component_in_node("""
+    (async()=>{
+      const b=builder(), calls=[];
+      b.api=async(method,url,body)=>{
+        calls.push([method,url,body]);
+        if(url.endsWith("/resources")) return {
+          schema:"chemrefine.resources/1",resources:[{name:"here",status:"unknown"}],
+          services:[{name:"lab",kind:"ibm",route:"check"}]
+        };
+        return {targets:[{name:"desk"}],services:[]};
+      };
+      await b.showPage("compute");
+      await b.checkWorkflowFit();
+      b.savedPath="/work/input.yaml";
+      b.savedText="original"; b.yamlText="unsaved edits";
+      b.compute.selected="desk";
+      b.staticMode=true;
+      await b.checkWorkflowFit();
+      b.staticMode=false;
+      await b.checkWorkflowFit();
+      console.log(JSON.stringify([calls,b.fit.resources,b.compute.selected,b.dirty()]));
+    })()
+    """)
+    calls, resources, selected, dirty = json.loads(out)
+    assert calls == [
+        ["GET", "/api/compute", None],
+        ["POST", "/api/compute/resources", {"config_path": "/work/input.yaml"}],
+    ]
+    assert resources == [{"name": "here", "status": "unknown"}]
+    assert selected == "desk" and dirty
+    assert "Unsaved edits are excluded." in INDEX.read_text(encoding="utf-8")
+
+
+def test_fit_messages_distinguish_unknowns_from_zero_and_remote_routes():
+    """The report cannot infer availability from missing data or resource names."""
+    output = _run_component_in_node("""
+      const b=builder();
+      const resource={name:"group",kind:"elastic",route:"cloud",cpus:8,gpus:1,
+                      accelerator:"A100",memory_gb:32,provider:"aws",region:"north"};
+      console.log(JSON.stringify([
+        ["fits","blocked","unknown","unassessed"].map(s=>b.fitStatus(s)),
+        b.fitName(resource), b.fitName({name:"desk",route:"remote"}),
+        b.fitLimits(resource), b.fitLimits({cpus:8,gpus:null,memory_gb:null}),
+        b.fitStep({step:2,engine:"demo",ntasks:3,cpus_per_task:4,gpus:0,memory_mb:null})
+      ]));
+    """)
+    statuses, cloud, bookmark, limits, unknown, job = json.loads(output)
+    assert statuses == ["Fits declared limits", "Blocked", "Unknown", "Not assessed"]
+    assert "north" in cloud and "SSH transfer" in bookmark
+    assert "1 \u00d7 A100" in limits and "32 GB per worker" in limits
+    assert "GPU unknown" in unknown and "Memory unknown" in unknown
+    assert "3 tasks \u00d7 4 CPUs" in job and "GPU 0" in job and "Memory unspecified" in job
+
+
+def test_late_fit_cannot_replace_a_newer_check_or_survive_changes():
+    """Refreshing, leaving the page and saving the same path retire in-flight checks."""
+    out = _run_component_in_node("""
+    (async()=>{
+      const b=builder(), resolvers=[], states=[];
+      b.savedPath="/work/input.yaml"; b.page="compute";
+      b.api=async(method,url,body)=>{
+        if(url.endsWith("/resources")) return new Promise(resolve=>resolvers.push(resolve));
+        if(url.endsWith("/save")) return {path:b.savedPath};
+        return {targets:[],services:[]};
+      };
+      const report=name=>({schema:"chemrefine.resources/1",resources:[{name}]});
+      const old=b.checkWorkflowFit();
+      await b.checkWorkflowFit(); // double click
+      await b.refreshCompute();
+      const current=b.checkWorkflowFit();
+      resolvers[0](report("old")); await old;
+      states.push([b.fit.busy,b.fit.resources.length]);
+      resolvers[1](report("current")); await current;
+      states.push(b.fit.resources[0].name);
+      b.browse.path="/work"; await b.saveTo();
+      states.push(b.fit.resources.length);
+      const late=b.checkWorkflowFit();
+      await b.showPage("builder"); await b.showPage("compute");
+      resolvers[2](report("late")); await late;
+      states.push([b.fit.busy,b.fit.resources.length]);
+      const moved=b.checkWorkflowFit(); b.savedPath="/other/input.yaml";
+      resolvers[3](report("moved")); await moved;
+      states.push([b.fit.busy,b.fit.resources.length]);
+      b.api=async(method,url,body,opts)=>{opts.onFailure({error:"Missing template"});return null;};
+      await b.checkWorkflowFit();
+      states.push(b.fit.message);
+      console.log(JSON.stringify(states));
+    })()
+    """)
+    assert json.loads(out) == [[True, 0], "current", 0, [False, 0], [False, 0], "Missing template"]
+
+
+def test_execution_history_is_read_only_and_only_looks_up_listed_runs():
+    """The saved workflow is the only argument until the user opens one known attempt list."""
+    out = _run_component_in_node("""
+    (async()=>{
+      const b=builder(), calls=[];
+      const attempt={attempt_id:"one",state:"submitting",local:false,
+        job_id:null,batch:"array",task_count:4};
+      const entry={run_id:"recent",step_target:2,action:"rerun",started_at:2,attempt_count:1};
+      b.api=async(method,url,body)=>{
+        calls.push([method,url,body]);
+        const row=body.run_id ? {...entry,attempts:[attempt]} : entry;
+        return {schema:"chemrefine.executions/1",runs:[row],pending:[attempt],truncated:false};
+      };
+      await b.refreshExecutions();
+      b.staticMode=true; b.savedPath="/work/input.yaml";
+      await b.refreshExecutions();
+      b.staticMode=false;
+      await b.refreshExecutions();
+      await b.refreshExecutions("not-listed");
+      await b.refreshExecutions("recent");
+      const {report,detail}=b.executions;
+      console.log(JSON.stringify([calls,report.pending,detail,b.pendingLabel(attempt),
+        b.executionLabel(entry),b.executionTime(null)]));
+    })()
+    """)
+    calls, pending, detail, label, summary, ended = json.loads(out)
+    assert calls == [
+        ["POST", "/api/executions", {"config_path": "/work/input.yaml"}],
+        ["POST", "/api/executions", {"config_path": "/work/input.yaml", "run_id": "recent"}],
+    ]
+    assert detail["attempts"] == pending and detail["runId"] == "recent"
+    assert "Slurm job ID unknown" in label and "batch array" in label and "4 tasks" in label
+    assert "rerun" in summary and "step 2" in summary and ended == ""
+
+
+def test_history_drops_replies_after_a_save_and_rejects_wrong_run_ids():
+    """A delayed response must not touch the current report or dismiss its busy indicator."""
+    out = _run_component_in_node("""
+    (async()=>{
+      const b=builder(), pending=[];
+      const path="/p/input.yaml";
+      const report={schema:"chemrefine.executions/1",runs:[],pending:[],truncated:false};
+      b.savedPath=path; b.browse.path="/p";
+      b.api=async(method,url)=>url==="/api/save" ? {path} : new Promise(r=>pending.push(r));
+      const old=b.refreshExecutions();
+      await b.refreshExecutions(); // ignore rapid repeat clicks
+      await b.saveTo();
+      const current=b.refreshExecutions();
+      pending[0]({...report,runs:[{run_id:"old"}]}); await old;
+      const before=[b.executions.busy,b.executions.report];
+      pending[1](report); await current;
+      const empty=b.executions.report.runs.length;
+      b.executions.report.runs=[{run_id:"current"}];
+      b.api=async()=>({...report,runs:[{run_id:"different",attempts:[]}]});
+      await b.refreshExecutions("current");
+      const wrong=[b.executions.detail,b.executions.message];
+      b.api=async(m,u,p,options)=>{options.onFailure({error:"History inaccessible"});return null;};
+      await b.refreshExecutions();
+      console.log(JSON.stringify([before,empty,wrong,b.executions.report,b.executions.message]));
+    })()
+    """)
+    before, empty, wrong, report, error = json.loads(out)
+    assert before == [True, None] and empty == 0
+    assert wrong[0] is None and "verify this run" in wrong[1]
+    assert report is None and error == "History inaccessible"
+
+
+def test_cloud_recovery_only_reattaches_and_respects_verified_result_directories():
+    """Recover and destructive teardown are separate commands, even after transfer failure."""
+    out = _run_component_in_node("""
+    (async()=>{
+      const b=builder(), calls=[];
+      const worker={state:"transfer_failed",cluster:"existing",result_dir:"000-0123456789abcdef"};
+      const batch={run_id:"requested",count:1,workers:[worker]};
+      const withState=state=>({...batch,workers:[{...worker,state}]});
+      b.api=async(method,url,body)=>{
+        calls.push([method,url,body]);
+        return url.endsWith("/runs") ? {runs:[]} : batch;
+      };
+      global.window.confirm=()=>false;
+      await b.stopCloud(batch);
+      await b.recoverCloud(withState("complete"));
+      await b.recoverCloud({...batch,stopping:true});
+      await Promise.all([b.recoverCloud(batch), b.recoverCloud(batch)]);
+      const notes=["transfer_failed","recovery_required","cleanup_required"].map(
+        state=>b.cloudRecoveryNote(withState(state)));
+      console.log(JSON.stringify([calls,notes,b.resultName(batch,4,"study"),b.canStopCloud(batch),
+          b.canRecoverCloud(withState("running")),b.cloud.busy]));
+    })()
+    """)
+    calls, notes, result, can_stop, can_recover, busy = json.loads(out)
+    assert calls == [
+        ["POST", "/api/compute/recover", {"run_id": "requested"}],
+        ["GET", "/api/compute/runs", None],
+    ]
+    assert all("10 minutes" in note for note in notes[:2])
+    assert "cleanup" in notes[2]
+    assert result == "000-0123456789abcdef/000004 · study"
+    assert can_stop and can_recover and not busy
+
+
+def test_pool_form_posts_only_member_rates_and_explicit_cloud_policy():
+    """No profile body or stale price can enter the policy as part of a selection."""
+    out = _run_component_in_node("""
+    (async()=>{
+      const b=builder(), calls=[];
+      b.compute.targets=[{name:"here",kind:"local"}];
+      b.compute.clouds=[{name:"away",kind:"elastic",provider:"aws",region:"north",hourly_usd:4}];
+      b.compute.services=[{name:"service",account:"private"}];
+      b.poolDraft.name="lab";
+      b.addPoolMember(); b.addPoolMember();
+      b.poolDraft.members[1].hourly_usd="8";
+      b.api=async(method,url,body)=>{
+        calls.push([method,url,body]);
+        return {pools:[body],runs:[]};
+      };
+      await b.updatePools("save");
+      const refused=b.pools.formMessage;
+      b.poolDraft.allow_cloud=true;
+      b.poolDraft.max_workers="3";
+      await b.updatePools("save");
+      console.log(JSON.stringify([refused,calls,b.pools.name]));
+    })()
+    """)
+    refused, calls, name = json.loads(out)
+    assert "Enable cloud" in refused and name == "lab"
+    [(method, endpoint, payload)] = calls
+    assert method == "POST" and endpoint == "/api/pools"
+    assert payload["members"] == [
+        {"profile": p, "minutes": 15, "startup_minutes": 0, "hourly_usd": 0}
+        for p in ("here", "away")
+    ]
+    assert payload["policy"] == {
+        "strategy": "cost",
+        "allow_cloud": True,
+        "max_workers": 3,
+        "max_cpus": 4,
+        "max_gpus": 0,
+        "deadline_minutes": 60,
+        "budget_usd": 0,
+    }
+
+
+def test_pool_plan_requires_current_saved_inputs_review_and_consent():
+    """Returning from another page or changing folders retires a previous review."""
+    out = _run_component_in_node("""
+    (async()=>{
+      const b=builder(), calls=[];
+      b.savedPath="/work/input.yaml"; b.pools.rows=[{name:"lab"}]; b.pools.name="lab";
+      b.poolFromBuilder();
+      b.api=async(method,url,body)=>{
+        calls.push([method,url,body]);
+        if(url.endsWith("/plan")) return {...body,approval:"ticket",workers:1,workflows:2};
+        return {run_id:"new",state:"pending"};
+      };
+      global.window.confirm=()=>true;
+      await b.poolAction("launch");
+      await b.reviewPool();
+      await b.poolAction("launch");
+      b.pools.confirmed=true;
+      b.pools.directory="/changed";
+      await b.poolAction("launch");
+      await b.showPage("builder");
+      const stale=[b.pools.plan,b.pools.confirmed];
+      b.poolFromBuilder();
+      await b.reviewPool();
+      b.pools.confirmed=true;
+      global.window.confirm=()=>false;
+      await b.poolAction("launch");
+      global.window.confirm=()=>true;
+      await Promise.all([b.poolAction("launch"),b.poolAction("launch")]);
+      console.log(JSON.stringify([calls,stale,b.pools.plan,b.pools.confirmed,b.pools.runs]));
+    })()
+    """)
+    calls, stale, plan, consent, runs = json.loads(out)
+    request = {"name": "lab", "directory": "/work"}
+    assert calls == [
+        ["POST", "/api/pools/plan", request],
+        ["POST", "/api/pools/plan", request],
+        ["POST", "/api/pools/launch", {**request, "approve": "ticket"}],
+    ]
+    assert stale == [None, False] and plan is None and not consent
+    assert runs == [{"run_id": "new", "state": "pending"}]
+
+
+def test_pool_recovery_and_graceful_stop_never_submit_or_repeat_a_plan():
+    """Existing runs use only their server-issued ID, independent of pool editor fields."""
+    out = _run_component_in_node("""
+    (async()=>{
+      const b=builder(), calls=[], run={run_id:"existing",state:"recovery_required"};
+      b.api=async(method,url,body)=>{
+        calls.push([method,url,body]);
+        if (url.endsWith("/plan")) { b.clearPoolReview(); return {approval:"stale"}; }
+        return run;
+      };
+      b.pools.name="lab"; b.pools.rows=[{name:"lab"}]; b.pools.directory="/p";
+      await b.reviewPool();
+      const stale=b.pools.plan;
+      global.window.confirm=()=>false;
+      await b.poolAction("stop",run);
+      await b.poolAction("recover",{...run,state:"complete"});
+      await b.poolAction("recover",run);
+      global.window.confirm=()=>true;
+      await b.poolAction("stop",run);
+      console.log(JSON.stringify([calls,stale,b.pools.runs]));
+    })()
+    """)
+    calls, stale, runs = json.loads(out)
+    assert calls == [
+        ["POST", "/api/pools/plan", {"name": "lab", "directory": "/p"}],
+        ["POST", "/api/pools/recover", {"run_id": "existing"}],
+        ["POST", "/api/pools/stop", {"run_id": "existing"}],
+    ]
+    assert stale is None and len(runs) == 1
+
+
+def test_pool_comparison_is_optional_and_only_shows_a_different_forecast():
+    """The other policy is illustrative and never replaces the approved choice."""
+    out = _run_component_in_node("""
+      const b=builder();
+      const plan={workers:1,forecast_minutes:40,estimated_usd:1};
+      const same={...plan,strategy:"time"};
+      const speed={...same,workers:2,forecast_minutes:20,estimated_usd:2};
+      const cost={...same,strategy:"cost",estimated_usd:0.75};
+      console.log(JSON.stringify([undefined,same,speed,cost].map(
+        comparison=>b.poolComparison({...plan,comparison}))));
+    """)
+    absent, same, speed, cost = json.loads(out)
+    assert absent == same == ""
+    assert speed == "Favor speed · 2 workers · 20 min · $2.00"
+    assert cost == "Favor lower cost · 1 worker · 40 min · $0.75"
+
+
+def test_ssh_transfer_needs_a_review_and_explicit_confirmation_once():
+    """Only a confirmed matching folder and profile may send the server-issued approval."""
+    out = _run_component_in_node("""
+    (async()=>{
+      const b=builder(), calls=[], prompts=[];
+      b.compute.targets=[{name:"here"},{name:"desk",host:"private-alias"}];
+      b.savedPath="/saved/study/input.yaml"; b.yamlText="unsaved text";
+      b.ssh.name="desk"; b.sshFromBuilder();
+      b.api=async(method,url,body)=>{
+        calls.push([method,url,body]);
+        if(url.endsWith("/plan")) return {
+          profile:"desk", files:["input.yaml","sample.xyz"], workflows:1, approval:"reviewed"
+        };
+        return {run_id:"existing",profile:"desk",state:"running",result_sha256:null};
+      };
+      let confirm=false;
+      global.window.confirm=message=>{prompts.push(message);return confirm;};
+      await b.sshRequest("plan"); // outside Compute
+      b.page="compute"; b.staticMode=true;
+      await b.sshRequest("plan");
+      b.staticMode=false;
+      await b.sshRequest("launch");
+      await b.sshRequest("plan");
+      await b.sshRequest("launch"); // decline
+      confirm=true;
+      await Promise.all([b.sshRequest("launch"),b.sshRequest("launch")]);
+      await b.sshRequest("launch");
+      console.log(JSON.stringify([b.sshTargets().map(t=>t.name),calls,prompts,
+                                   b.ssh.plan,b.ssh.runs,b.ssh.message]));
+    })()
+    """)
+    targets, calls, prompts, plan, runs, message = json.loads(out)
+    assert targets == ["desk"]
+    request = {"name": "desk", "directory": "/saved/study"}
+    assert calls == [
+        ["POST", "/api/remote/plan", request],
+        ["POST", "/api/remote/launch", {**request, "approve": "reviewed"}],
+    ]
+    assert len(prompts) == 2 and all("2 files" in p and "desk" in p for p in prompts)
+    assert plan is None and runs[0]["run_id"] == "existing" and "Check and collect" in message
+
+
+def test_ssh_changed_inputs_and_late_review_cannot_authorize_a_transfer():
+    """Guard both edited selectors and reviews that arrive after switching pages."""
+    out = _run_component_in_node("""
+    (async()=>{
+      const b=builder(), calls=[];
+      b.page="compute"; b.ssh.name="desk"; b.ssh.directory="/first";
+      const review={profile:"desk",files:["input.yaml"],workflows:1,approval:"old"};
+      let finish;
+      b.api=async(method,url)=>{
+        calls.push(url);
+        if(url==="/api/compute") return {targets:[]};
+        if(calls.length===3) return new Promise(done=>{finish=done;});
+        return review;
+      };
+      global.window.confirm=()=>{throw Error("asked to transfer a stale plan");};
+      await b.sshRequest("plan");
+      b.ssh.directory="/second"; await b.sshRequest("launch");
+      b.ssh.directory="/first"; b.ssh.name="other"; await b.sshRequest("launch");
+      b.ssh.name="desk"; await b.refreshCompute();
+      const cleared=b.ssh.plan;
+      const late=b.sshRequest("plan");
+      await b.showPage("builder");
+      finish(review); await late;
+      console.log(JSON.stringify([calls,cleared,b.ssh.plan,b.ssh.busy]));
+    })()
+    """)
+    calls, cleared, late, busy = json.loads(out)
+    assert calls == ["/api/remote/plan", "/api/compute", "/api/remote/plan"]
+    assert cleared is None and late is None and not busy
+
+
+def test_ssh_collect_uses_the_original_run_id_and_preserves_other_receipts():
+    """Reconnection retries collection without sending a fresh folder, profile or approval."""
+    out = _run_component_in_node("""
+    (async()=>{
+      const b=builder(), calls=[];
+      b.page="compute"; b.ssh.name="unrelated"; b.ssh.directory="/different";
+      const receipt={run_id:"existing",state:"running",result_sha256:null};
+      b.api=async(method,url,body)=>{
+        calls.push([method,url,body]);
+        if(url==="/api/remote") return {runs:[receipt,{run_id:"older"}]};
+        if(calls.length===2){ b.flash="Worker unavailable"; return null; }
+        return {...receipt,state:"complete",result_sha256:"verified",results:"/saved/results"};
+      };
+      await b.sshRequest("list");
+      await b.sshRequest("recover","existing");
+      const failed=[b.ssh.message,b.ssh.runs[0].state,b.ssh.busy];
+      await b.sshRequest("recover","existing");
+      console.log(JSON.stringify([calls,failed,b.ssh.runs,b.ssh.message]));
+    })()
+    """)
+    calls, failed, runs, message = json.loads(out)
+    assert calls == [
+        ["GET", "/api/remote", None],
+        ["POST", "/api/remote/recover", {"run_id": "existing"}],
+        ["POST", "/api/remote/recover", {"run_id": "existing"}],
+    ]
+    assert failed == ["Worker unavailable", "running", False]
+    assert [row["run_id"] for row in runs] == ["existing", "older"]
+    assert runs[0]["result_sha256"] == "verified" and not message

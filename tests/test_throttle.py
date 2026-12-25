@@ -194,6 +194,17 @@ def test_a_wait_sleeps_until_something_actually_finishes():
     assert t.active_jobs == ("b",)
 
 
+@pytest.mark.parametrize("receipts", [("a", "unknown"), ("a", "a")])
+def test_a_bad_poll_releases_no_partial_charges(receipts):
+    t = Throttler(max_cores=8, gpus=GpuBudget(1, ("GPU-a",)))
+    t.register("a", 4, gpus=1, device="GPU-a")
+    t.register("b", 4)
+    with pytest.raises(ValueError, match="unknown or duplicate job receipt"):
+        t.wait_for_completion(finished=lambda _: receipts)
+    assert t.active_jobs == ("a", "b")
+    assert t.cores_in_use == 8 and t.gpus_in_use == 1
+
+
 def test_reap_logs_freed_cores(caplog):
     """The reap log line announcing freed cores must fire when a job completes."""
     import logging as _logging
@@ -304,6 +315,40 @@ def test_has_room_polls_nothing():
     assert t.has_room(4) is False
     assert t.active_jobs == ("a",), "has_room reaped; it is supposed to be a pure predicate"
     assert t.has_room(0) is True
+
+
+def test_planner_sees_one_snapshot_per_admission_and_one_release_per_nonempty_poll():
+    from chemrefine import _decisions as d
+
+    t = Throttler(max_cores=8, gpus=GpuBudget(1, ("MIG-3",)), poll_interval=0)
+    t.register("a", 3, gpus=1, device="MIG-3")
+    t.register("b", 2)
+    seen = []
+
+    def decide(fact):
+        seen.append(fact)
+        return [(3, 1)] if isinstance(fact, d.Release) else True
+
+    with d.using(decide):
+        assert t.has_room(3)
+        assert not t._reap(_never_finished)
+        assert t.wait_for_completion(finished=_finishes("a")) == ("a",)
+    assert seen == [
+        d.Admission((8, 1), ((3, 1), (2, 0)), (3, 0)),
+        d.Release((("a", (3, 1)), ("b", (2, 0))), ("a",)),
+    ]
+    assert t.cores_in_use == 2 and t.gpus_in_use == 0
+    assert t.assign_device() == "MIG-3"
+
+
+def test_admission_and_release_preserve_arbitrary_precision_counts():
+    t = Throttler(max_cores=2**80)
+    t.register("big", 2**80)
+    assert not t.has_room(1)
+    assert t.has_room(0)
+    assert t.wait_for_completion(finished=_finishes("big")) == ("big",)
+    assert t.has_room(2**80)
+    assert not t.has_room(2**80 + 1)
 
 
 def test_wait_for_completion_returns_the_first_completion():

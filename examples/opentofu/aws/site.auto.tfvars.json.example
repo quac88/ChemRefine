@@ -1,0 +1,13 @@
+{
+  "site": {
+    "account_id": "REPLACE_ACCOUNT_ID",
+    "region": "us-east-1",
+    "subnet_id": "REPLACE_PRIVATE_SUBNET_ID",
+    "security_group_id": "REPLACE_RESTRICTED_SECURITY_GROUP_ID",
+    "key_name": "REPLACE_EXISTING_KEY_PAIR_NAME",
+    "ami": "REPLACE_TRUSTED_AMI_ID",
+    "instance_type": "m6i.large",
+    "prefix": "lab",
+    "private_ips": ["10.24.8.41", "10.24.8.42"]
+  }
+}

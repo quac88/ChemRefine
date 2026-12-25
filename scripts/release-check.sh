@@ -6,9 +6,10 @@
 #   scripts/release-check.sh          the above, plus the tier-3 live suite (release)
 #
 # `--pr` is the one a contributor runs before opening a pull request: if it passes, CI
-# will too, bar the things no workstation can do (below). It needs nothing but a `[dev]`
-# install — no ORCA, no MLIP stack, no second interpreter (though it uses every supported
-# one it can find).
+# will too, bar the things no workstation can do (below). Most sections need `[dev]`.
+# Coverage and mutation also need `[qiskit-toolkit]`. Coverage additionally needs
+# a Python 3.12 resource worker.
+# No ORCA or MLIP stack is needed for `--pr`.
 #
 # The default mode adds the half CI *cannot* run at all. GitHub-hosted runners have no
 # ORCA and no MLIP stack, so the tier-3 suite — the only tests that drive real binaries
@@ -60,6 +61,7 @@
 #   PY        the Python to gate with          (default: active venv/conda, else python3)
 #   LIVE_PY   the Python for the tier-3 suite  (default: $PY — set it when the MLIP and
 #             PySCF stacks live in an environment of their own)
+#   RESOURCE_PY Python 3.12 qiskit-resources worker for the coverage suite
 #   ORCA      the ORCA binary                  (default: whatever is on PATH)
 #   MATRIX_PYTHONS  interpreters for the other supported versions, space-separated, when
 #             they are not on PATH as `python3.X` (e.g. one living in a conda env)
@@ -286,6 +288,15 @@ if selected suite || selected mutation; then need_tool pytest; fi
 if selected docs || selected sdist; then need_tool mkdocs; fi
 if selected package || selected sdist || selected matrix; then need_tool pyproject-build; fi
 
+# Preflight the optional provider environments used by combined coverage.
+if selected suite; then
+    "$PY" -c 'import qiskit, qiskit_aer, ffsim, qiskit_fermions, qiskit_addon_sqd, qiskit_ibm_runtime, qiskit_addon_cutting, qiskit_mitigation, samplomatic, cvxpy, scs' || fail "the coverage suite needs this checkout installed with [dev,qiskit-toolkit]"
+    RESOURCE_PY="${RESOURCE_PY:-$PY}"
+    [ -x "$RESOURCE_PY" ] || fail "RESOURCE_PY must name the Python 3.12 resource-worker interpreter"
+    imports_this_checkout "$RESOURCE_PY"
+    "$RESOURCE_PY" -c 'import sys, openfermion, qualtran, pytest_cov, coverage; assert sys.version_info[:2] == (3, 12)' || fail "set RESOURCE_PY to a qiskit-resources worker with pytest-cov and coverage>=7.10"
+fi
+
 status="$(git status --porcelain)" ||
     fail "$repo_root is not a git checkout git can read — the gate certifies a commit"
 if [ -n "$status" ]; then
@@ -408,7 +419,19 @@ section_types() {
 }
 
 section_suite() {
-    "$bin/pytest" --cov=chemrefine --cov-fail-under=100 -q
+    mkdir "$work/coverage"
+    COVERAGE_FILE="$work/coverage/.coverage.main" "$bin/pytest" --cov --cov-report= --cov-fail-under=0 -q
+    COVERAGE_FILE="$work/coverage/.coverage.resources" "$RESOURCE_PY" -m pytest \
+        tests/test_engines_qiskit_resource_estimates.py \
+        tests/test_engines_qiskit_resource_experiment.py \
+        tests/test_engines_qiskit_resource_providers.py \
+        --cov --cov-report= --cov-fail-under=0 --junitxml="$work/resources.xml" -q
+    "$PY" tests/provider_reports.py "$work/resources.xml" \
+        tests/test_engines_qiskit_resource_estimates.py \
+        tests/test_engines_qiskit_resource_experiment.py \
+        tests/test_engines_qiskit_resource_providers.py
+    COVERAGE_FILE="$work/.coverage" "$PY" -m coverage combine "$work/coverage"
+    COVERAGE_FILE="$work/.coverage" "$PY" -m coverage report --fail-under=100
 }
 
 section_extras() {
@@ -435,6 +458,7 @@ build_package() {
     printf '  building dist/\n'
     rm -rf dist
     "$PY" -m build --sdist --wheel >/dev/null
+    if selected package; then "$PY" -I scripts/check_release_artifacts.py dist; fi
     tar -xzf dist/*.tar.gz -C "$work"
     built=1
 }
@@ -453,7 +477,7 @@ section_package() {
     # imports; `validate` on the shipped quickstart (its ORCA path is a placeholder, so it
     # warns and exits 0), `schema` and `engines --json` prove the installed package works.
     "$PY" -m venv "$work/smoke"
-    "$work/smoke/bin/pip" install --disable-pip-version-check --quiet dist/*.whl
+    "$work/smoke/bin/pip" install --disable-pip-version-check --quiet dist/*-py3-none-any.whl
     "$work/smoke/bin/chemrefine" --version
     "$work/smoke/bin/chemrefine" --help > /dev/null
     "$work/smoke/bin/chemrefine" validate examples/first_run/input.yaml
@@ -470,7 +494,7 @@ PY
     # asked whether it lists exactly that. Run here so that a tool whose command has moved is
     # met before a tag and not at one. Like twine, the tool is no project dependency.
     "$PY" -m venv --without-pip "$work/installed"
-    "$bin/pip" --python "$work/installed/bin/python" install --disable-pip-version-check --quiet dist/*.whl
+    "$bin/pip" --python "$work/installed/bin/python" install --disable-pip-version-check --quiet dist/*-py3-none-any.whl
     "$PY" -m venv "$work/sbom-tool"
     "$work/sbom-tool/bin/pip" install --disable-pip-version-check --quiet cyclonedx-bom
     "$work/sbom-tool/bin/cyclonedx-py" environment --pyproject pyproject.toml \
@@ -569,6 +593,7 @@ section_mutation() {
     # 100% branch coverage proves every line ran; it does not prove an assertion looked at the
     # result. This breaks each predicate whose inversion would be a wrong scientific answer and
     # requires a red test. It copies the tree to a scratch dir and never touches this one.
+    # Install [dev,qiskit-toolkit] so provider-based scientific predicates run.
     "$PY" scripts/mutation_gate.py
 }
 

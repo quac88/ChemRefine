@@ -1,6 +1,7 @@
 # Tutorials Overview
 
-This section contains full examples of ChemRefine workflows:
+Use the [workflow library](library.md) to search and copy bundled examples into a new
+project. The tutorials below walk through the corresponding calculations.
 
 - [Conformer sampling](conformer_sampling.md) — a GOAT search funnelled through a
   Boltzmann filter into DFT.
@@ -10,10 +11,11 @@ This section contains full examples of ChemRefine workflows:
   DFT, then explicitly solvated.
 - [Training a potential](mlip_training.md) — generate reference data, fine-tune a model,
   and use it in a later step.
+- [Qiskit energies and measurements](qiskit.md) — compare H₂ solvers, measure a
+  Bell circuit and follow each surviving geometry through linked calculations.
 - [Redox properties](redox.md) — oxidised and reduced states through one pipeline.
 - [Spin states](spin.md) — multiple multiplicities of the same system.
 
 Each opens with the shipped config, included verbatim from `examples/tutorials/` — the
 same files CI validates on every run. To have a workflow written *for* you instead, see
 the [workflow builder](../workflow/builder.md) and the [AI agents](../workflow/agents.md).
-

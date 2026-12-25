@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, codex/integrated-python]
   pull_request:
     branches: [main]
   # Weekly, on what `main` holds. Every job below installs today's releases of what it
@@ -92,8 +92,26 @@ jobs:
       - name: Install dependencies
         run: pip install -e ".[test]"
 
+      - name: Verify the release artifact guard
+        run: python -m pytest -q scripts/test_release_artifacts.py
+
       - name: Run tests with coverage
-        run: pytest --cov=chemrefine --cov-report=term-missing --cov-report=xml --cov-fail-under=100 -q
+        env:
+          COVERAGE_FILE: ${{ github.workspace }}/.coverage.full-${{ matrix.python-version }}
+          OMP_NUM_THREADS: "1"
+        # Preserve main's coverage gate for the shared package on every Python.
+        # Optional Qiskit branches are enforced by the combined provider report.
+        run: |
+          pytest --cov --cov-report=term-missing --cov-report=xml --cov-fail-under=0 -q
+          coverage report --omit='*/engines/qiskit/*' --fail-under=100
+
+      - name: Preserve coverage data for the complete provider graph
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coverage-data-full-${{ matrix.python-version }}
+          path: .coverage.full-*
+          include-hidden-files: true
+          if-no-files-found: error
 
       # 100% -> 100% over a different set of lines is invisible in the gate alone;
       # keeping the report makes a drop reviewable after the fact.
@@ -387,10 +405,10 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
-          python-version: "3.13"
+          python-version: "3.12"
           cache: pip
       - name: Install package
-        run: pip install -e ".[test]"
+        run: pip install -e ".[test,qiskit-toolkit]"
       - name: Break each critical predicate and require a red test
         run: python scripts/mutation_gate.py
 
@@ -461,7 +479,8 @@ jobs:
       # prints the packaged introspection document, `engines --json` the registry.
       - name: Install the wheel and exercise the entry point
         run: |
-          pip install dist/*.whl
+          python -I scripts/check_release_artifacts.py dist
+          pip install dist/*-py3-none-any.whl
           chemrefine --version
           chemrefine --help > /dev/null
           chemrefine validate examples/first_run/input.yaml
@@ -479,7 +498,7 @@ jobs:
       - name: Describe what the wheel brings with it
         run: |
           python -m venv --without-pip "$RUNNER_TEMP/installed"
-          pip --python "$RUNNER_TEMP/installed/bin/python" install --quiet dist/*.whl
+          pip --python "$RUNNER_TEMP/installed/bin/python" install --quiet dist/*-py3-none-any.whl
           python -m venv "$RUNNER_TEMP/sbom-tool"
           "$RUNNER_TEMP/sbom-tool/bin/pip" install --quiet cyclonedx-bom
           "$RUNNER_TEMP/sbom-tool/bin/cyclonedx-py" environment \
@@ -561,11 +580,43 @@ jobs:
           pip install ".[test]"
           python -m pytest -q -p no:cacheprovider
 
+  quantum-providers:
+    uses: ./.github/workflows/quantum-providers.yml
+
+  coverage:
+    needs: [test, quantum-providers]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.13"
+      - run: pip install 'coverage>=7.10'
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: coverage-data-*
+          merge-multiple: true
+          path: coverage-data
+      - name: Enforce complete line and branch coverage across provider workers
+        run: |
+          coverage combine coverage-data
+          coverage report --fail-under=100
+          coverage xml
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coverage-complete
+          path: coverage.xml
+          if-no-files-found: error
+
   required-checks-pass:
     if: always()
     needs:
       - pre-commit
       - test
+      - quantum-providers
+      - coverage
       - extras-resolve
       - floors
       - type-check

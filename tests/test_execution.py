@@ -122,6 +122,29 @@ def test_run_batch_submits_one_job_per_structure(submit_mock, _finished_jobs, tm
         )
 
 
+@pytest.mark.parametrize("array", [False, True])
+def test_repeated_live_scheduler_id_stops_submissions_and_preserves_leases(tmp_path, array):
+    """A bad wrapper must never let two submissions share one charge and completion."""
+    engine = _FakeJobEngine()
+    ctx = _ctx(tmp_path, ids=tuple("01234"), dispatch="slurm", slurm_array=array)
+    inputs = engine.prepare(ctx)
+    submit = "submit_array" if array else "submit"
+    with (
+        patch.object(dispatch, "sbatch_available", return_value=True),
+        patch("chemrefine.slurm.script._MAX_ARRAY_SIZE", 1),
+        patch.object(slurm, submit, return_value="902") as launch,
+        patch.object(slurm, "wait_for_jobs") as wait,
+        patch.object(slurm, "finished_jobs", side_effect=set) as poll,
+        pytest.raises(JobSubmissionError, match="duplicate active job ID 902"),
+    ):
+        _execution.run_batch(engine, inputs, ctx)
+    assert launch.call_count == 2
+    wait.assert_not_called()
+    poll.assert_not_called()
+    tag = launch.call_args.kwargs["batch"]
+    assert [lease.id for lease in slurm.load_leases(ctx.step_dir)] == [tag, "902"]
+
+
 class _ThreadedJobEngine(_FakeJobEngine):
     """A job engine that spells its cores as one threaded task, Q-Chem-style."""
 
@@ -205,6 +228,14 @@ def test_a_degenerate_layout_is_an_engine_bug(tmp_path: Path):
         pytest.raises(ChemRefineError, match="both must be at least 1"),
     ):
         _execution.check_batch(engine, ctx, local=True, gpu_budget=None)
+
+
+def test_negative_gpu_demand_is_refused_before_launch(tmp_path: Path):
+    engine = _FakeJobEngine()
+    engine.gpu_count = -1
+    with patch.object(slurm, "submit") as submit, pytest.raises(ValueError, match="gpus must be"):
+        _execution.run_batch(engine, StepInputs(()), _ctx(tmp_path, dispatch="local"))
+    submit.assert_not_called()
 
 
 @patch.object(slurm, "finished_jobs", side_effect=lambda ids, **_: set(ids))
@@ -705,6 +736,22 @@ def test_a_batch_the_plan_runs_locally_holds_no_tag_and_stays_local(tmp_path: Pa
     assert ledgers == [[], ["local-1"]]
 
 
+def test_an_auto_batch_planned_for_slurm_cannot_switch_to_local_gpus(tmp_path):
+    """A lost sbatch client must not move an unpinned multi-GPU job onto a login node."""
+    engine = _FakeJobEngine()
+    engine.gpu_count = 2
+    ctx = _ctx(tmp_path)
+    inputs = engine.prepare(ctx)
+    with (
+        patch.object(dispatch, "sbatch_available", side_effect=[True, False]),
+        patch.object(dispatch, "_submit_local", return_value="local-1") as local,
+        patch.object(slurm, "finished_jobs", side_effect=set),
+        pytest.raises(ConfigError, match=r"sbatch.*not on PATH"),
+    ):
+        _execution.run_batch(engine, inputs, ctx)
+    local.assert_not_called()
+
+
 def test_a_scheduler_batch_with_nothing_to_submit_records_nothing(tmp_path: Path):
     """A tag is the name of jobs about to be asked for; with none, the tree is not touched."""
     engine = _FakeJobEngine()
@@ -981,6 +1028,63 @@ def test_multi_chunk_arrays_share_one_core_budget(_submit, _finished, tmp_path: 
     # inequality while a 2500-structure step silently runs at a fraction of max_cores.
     assert limits == [4, 4, 4]
     assert sum(limits) * engine.pal(ctx) <= ctx.max_cores  # and the shares fit the budget
+
+
+@pytest.mark.parametrize(
+    ("count", "cores", "gpus", "limit", "waves"),
+    [
+        (0, 16, 0, None, []),
+        (2000, 16, 0, None, [[1, 1]]),
+        (2001, 16, 0, None, [[1, 1], [2]]),
+        (5000, 16, 0, None, [[1, 1], [1, 1], [2]]),
+        (2001, 64, 2, 4, [[1, 1], [2]]),
+        (2001, 64, 1, None, [[2, 2, 2]]),
+        (1000, 64, 1, 2, [[2]]),
+    ],
+)
+def test_arrays_never_multiply_the_resource_budget(tmp_path, count, cores, gpus, limit, waves):
+    """Each array can fill its own limit until that specific group has drained."""
+    engine = _FakeJobEngine()
+    engine.gpu_count = gpus
+    ctx = replace(
+        _ctx(tmp_path, slurm_array=True, dispatch="slurm", max_gpus=limit), max_cores=cores
+    )
+    ctx.step_dir.mkdir(parents=True)
+    inputs = StepInputs(
+        tuple((ctx.step_dir / f"{i}.inp", ctx.step_dir / f"{i}.out", str(i)) for i in range(count))
+    )
+    active: dict[str, int] = {}
+    observed: list[list[int]] = []
+    receipts: list[str] = []
+
+    def submit(*args, max_concurrent, **kwargs):
+        job = str(100 + len(receipts))
+        receipts.append(job)
+        active[job] = max_concurrent
+        assert max_concurrent >= 1
+        assert sum(active.values()) * 8 <= cores
+        if limit is not None:
+            assert sum(active.values()) * gpus <= limit
+        return job
+
+    def wait(ids, **kwargs):
+        assert ids == set(active)
+        observed.append(list(active.values()))
+        active.clear()
+
+    with (
+        patch.object(engine, "slurm_layout", return_value=(2, 4)),
+        patch.object(dispatch, "sbatch_available", return_value=True),
+        patch.object(slurm, "submit_array", side_effect=submit),
+        patch.object(slurm, "wait_for_jobs", side_effect=wait),
+    ):
+        batch = _execution.run_batch(engine, inputs, ctx)
+
+    assert observed == waves
+    assert not active
+    assert len(batch.jobs) == count
+    assert set(batch.jobs.values()) == set(receipts)
+    assert not slurm.lease_path(ctx.step_dir).exists()
 
 
 def test_an_array_batch_is_leased_before_the_wait_and_released_after(tmp_path: Path):

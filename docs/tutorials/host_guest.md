@@ -2,6 +2,8 @@
 
 --8<-- "docs/_includes/schema-note.md"
 
+For a smaller Python example that tracks individual host, guest and solvent
+atoms, see [Dock a guest and add explicit solvent](../api/scientific.md#dock-a-guest-and-add-explicit-solvent).
 
 This tutorial demonstrates how to use **ChemRefine** for a host–guest docking workflow, followed by machine-learning refinement, DFT validation, and explicit solvation.  
 
