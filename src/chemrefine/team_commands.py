@@ -14,7 +14,7 @@ from typing import Annotated, Any
 import numpy as np
 import typer
 
-from chemrefine import io, team_objects, team_prepare
+from chemrefine import io, portable_files, team_objects, team_prepare
 from chemrefine.catalog import Catalog, default_root
 from chemrefine.compute import decode_object
 from chemrefine.compute_commands import report
@@ -267,8 +267,8 @@ def frames(
         with io.user_write(destination), tempfile.TemporaryDirectory(dir=destination.parent) as tmp:
             file = Path(tmp) / "slice.npy"
             with file.open("xb") as stream:
+                portable_files.set_private(stream.fileno())
                 np.save(stream, data, allow_pickle=False)
-            file.chmod(0o600)
             os.link(file, destination)
         _show({"shape": data.shape, "unit": payload.unit, "start": start, "stop": stop})
 

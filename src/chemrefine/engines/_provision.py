@@ -14,7 +14,7 @@ names, tasks, or tables.
   the current env (the single-env case). Otherwise it raises
   :class:`~chemrefine.errors.ConfigError` naming the ``chemrefine backends install`` fix.
 * :func:`resolve_launcher` / :func:`launcher_for` — the interpreter that runs a step's
-  backend (server or direct script): override → managed-env python → ``sys.executable``.
+  backend (server or direct script): override → managed-env Python → runtime Python.
 * :func:`build_backend_env` — create a managed env under :func:`chemrefine_home`, using the
   **same tool that created the current env** (:func:`detect_env_tool`: conda / uv / venv), and
   install ``chemrefine[<extra>]`` into it matched to the orchestrator's own install (same
@@ -27,7 +27,7 @@ names, tasks, or tables.
   install on the orchestrator's Python, the env is built on the newest one it does declare
   rather than handed to pip to discover by compiling.
 
-A managed env is a plain venv/conda env; *running* it needs only ``<env>/bin/python`` — the
+A managed environment needs only its own interpreter to run. The
 provisioning tool is needed only at build time (e.g. once on a login node; offline compute
 nodes just run the resolved interpreter).
 """
@@ -51,7 +51,7 @@ from typing import TYPE_CHECKING, Any, Literal
 from urllib.parse import urlsplit
 from urllib.request import url2pathname
 
-from chemrefine import __version__
+from chemrefine import __version__, paths, runtime
 from chemrefine.config import StepConfig
 from chemrefine.engines._backend_server.base import ExtOptServed
 from chemrefine.engines._options import EngineOptions
@@ -98,9 +98,9 @@ def known_backend_extras() -> frozenset[str]:
 def chemrefine_home() -> Path:
     """Root for ChemRefine-managed state (managed envs live under ``<home>/backends``).
 
-    ``$CHEMREFINE_HOME`` if set; else alongside the install —
-    ``<sys.prefix>/share/chemrefine`` — when that prefix is writable (removed with the env);
-    else ``~/.chemrefine/<interpreter tag>`` (read-only / shared / system installs).
+    Use ``$CHEMREFINE_HOME`` if set. On Linux a writable, unpackaged
+    installation keeps its historical ``<sys.prefix>/share/chemrefine`` location.
+    Private runtimes and read-only installs use per-user storage.
 
     The home-directory fallback is namespaced by interpreter tag (``cpython-312``) because
     ``$HOME`` is routinely shared across machines on HPC. Two clusters with different
@@ -111,9 +111,13 @@ def chemrefine_home() -> Path:
     env = os.environ.get("CHEMREFINE_HOME")
     if env:
         return Path(env)
-    if os.access(Path(sys.prefix), os.W_OK):
+    if (
+        sys.platform.startswith("linux")
+        and not runtime.bundled()
+        and os.access(Path(sys.prefix), os.W_OK)
+    ):
         return Path(sys.prefix) / "share" / "chemrefine"
-    return Path.home() / ".chemrefine" / sys.implementation.cache_tag
+    return paths.backend_home() / sys.implementation.cache_tag
 
 
 def backend_env_path(extra: str) -> Path:
@@ -135,15 +139,15 @@ def backend_env_path(extra: str) -> Path:
 
 
 def backend_env_python(extra: str) -> Path:
-    """``<managed env>/bin/python`` for ``extra`` (whether or not it exists yet)."""
-    return backend_env_path(extra) / "bin" / "python"
+    """Return the managed interpreter path for this platform and environment layout."""
+    return runtime.env_python(backend_env_path(extra))
 
 
 def resolve_launcher(requirement: BackendRequirement, override: str | None = None) -> str:
     """The interpreter that runs this backend: override → managed env → this interpreter.
 
     Availability is guaranteed earlier by :func:`preflight_backends`, so this never errors —
-    the ``sys.executable`` fallback is the single-env case, where the backend is importable
+    the runtime fallback is the single-env case, where the backend is importable
     alongside the orchestrator and the orchestrator's own interpreter is the right launcher
     (a bare ``python`` may not exist on a compute node's PATH).
     """
@@ -152,7 +156,7 @@ def resolve_launcher(requirement: BackendRequirement, override: str | None = Non
     env_python = backend_env_python(requirement.extra)
     if env_python.is_file():
         return str(env_python)
-    return sys.executable
+    return runtime.python()
 
 
 def launcher_for(engine: CalculationEngine, options: dict[str, Any] | None) -> str:
@@ -165,7 +169,7 @@ def launcher_for(engine: CalculationEngine, options: dict[str, Any] | None) -> s
     if isinstance(engine, ProvisionableEngine):
         raw = options or {}
         return resolve_launcher(engine.backend_requirement(raw), _backend_python(engine, raw))
-    return sys.executable
+    return runtime.python()
 
 
 def _backend_python(engine: CalculationEngine, options: dict[str, Any]) -> str | None:
@@ -213,6 +217,14 @@ def _importable_by(python: Path, import_name: str) -> bool:
         return False
 
 
+def _runtime_importable(name: str) -> bool:
+    """Ask the chosen worker when the desktop interpreter differs from the GUI process."""
+    launcher = runtime.python()
+    if launcher != sys.executable:
+        return _importable_by(Path(launcher), name)
+    return importlib.util.find_spec(name) is not None
+
+
 def require_backend(requirement: BackendRequirement, override: str | None = None) -> None:
     """Raise :class:`ConfigError` unless this backend is runnable here.
 
@@ -252,7 +264,7 @@ def require_backend(requirement: BackendRequirement, override: str | None = None
                 f"the env that is already there rather than building a second one."
             )
         return
-    if importlib.util.find_spec(requirement.import_name) is not None:
+    if _runtime_importable(requirement.import_name):
         return
     raise ConfigError(
         f"backend '{requirement.extra}' is not available: '{requirement.import_name}' is not "
@@ -329,7 +341,7 @@ def _require_server_deps(requirement: BackendRequirement) -> None:
     after every upstream step has been paid for. The error names both fixes,
     like the backend one does.
     """
-    missing = [name for name in ("flask", "waitress") if importlib.util.find_spec(name) is None]
+    missing = [name for name in ("flask", "waitress") if not _runtime_importable(name)]
     if missing:
         raise ConfigError(
             f"backend '{requirement.extra}' serves gradients over HTTP, which needs "
@@ -362,7 +374,7 @@ def preflight_backends(steps: Sequence[StepConfig]) -> None:
             require_backend(requirement, override)
             if (
                 isinstance(engine, ExtOptServed)
-                and resolve_launcher(requirement, override) == sys.executable
+                and resolve_launcher(requirement, override) == runtime.python()
             ):
                 _require_server_deps(requirement)
 
@@ -510,10 +522,11 @@ def resolve_base_python(
     tool = tool or detect_env_tool()
     if override is not None:
         return _named_base(override, tool)
-    here = this_python()
+    interpreter = runtime.python()
+    here = this_python() if interpreter == sys.executable else _version_of(interpreter)
     supported = _supported_pythons(extra)
     if not supported or here in supported:
-        return BasePython(here, tool, sys.executable)
+        return BasePython(here, tool, interpreter)
     return _obtain(supported, tool, extra, here)
 
 
@@ -602,12 +615,23 @@ def _env_lib(env_path: Path) -> Path | None:
     or two *distinct* ones: unknown is not evidence of *wrong*, and the callers must not
     refuse an env they simply cannot read.
     """
+    if runtime.windows():
+        lib = env_path / "Lib"
+        return lib if lib.is_dir() else None
     real = {lib.resolve() for lib in (env_path / "lib").glob("python3.*")}
     return real.pop() if len(real) == 1 else None
 
 
 def _env_python_version(env_path: Path) -> str | None:
     """The ``X.Y`` a managed env was built on, read off its own layout (:func:`_env_lib`)."""
+    if runtime.windows():
+        # CPython writes version, uv writes version_info. Conda has no pyvenv.cfg.
+        try:
+            settings = (env_path / "pyvenv.cfg").read_text(encoding="utf-8")
+        except (OSError, UnicodeError):
+            return None
+        version = re.search(r"(?m)^version(?:_info)?\s*=\s*(\d+\.\d+)\b", settings)
+        return version[1] if version else None
     lib = _env_lib(env_path)
     return None if lib is None else lib.name.removeprefix("python")
 
@@ -753,7 +777,7 @@ def _build_commands(base: BasePython, path: Path, extra: str) -> tuple[list[str]
     asked for a version and produce it, a venv is created by an interpreter that exists.
     """
     target = _install_target(extra)
-    env_python = str(path / "bin" / "python")
+    env_python = str(runtime.env_python(path, conda=base.tool == "conda"))
     if base.tool == "uv":
         return (
             # uv takes a version or a path here, so an explicit `--python` is passed through
@@ -767,7 +791,7 @@ def _build_commands(base: BasePython, path: Path, extra: str) -> tuple[list[str]
             [env_python, "-m", "pip", "install", *target],
         )
     return (
-        [base.interpreter or sys.executable, "-m", "venv", str(path)],
+        [base.interpreter or runtime.python(), "-m", "venv", str(path)],
         [env_python, "-m", "pip", "install", *target],
     )
 
@@ -847,6 +871,7 @@ def build_backend_env(
         _require_supported_env(extra, env_path)
         base = BasePython(this_python(), _existing_env_tool(env_path, detected))
     create, install = _build_commands(base, env_path, extra)
+    env_python = runtime.env_python(env_path, conda=base.tool == "conda")
     # The sweep is a `finally` with a success flag, not part of the except-clause: Ctrl-C
     # during a multi-GB torch install is the *common* interruption, and
     # KeyboardInterrupt/SystemExit slip past any (OSError, CalledProcessError) net — leaving

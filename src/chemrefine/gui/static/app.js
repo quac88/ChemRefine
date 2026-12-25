@@ -3,9 +3,8 @@
  * State model: `cfg` mirrors the raw YAML mapping (never a parallel representation —
  * what the form edits is what the file says). Every mutation triggers a debounced
  * POST /api/yaml so the right pane always shows the server-emitted YAML; "edit as
- * text" flips the direction (textarea -> /api/parse -> cfg). The token arrives once in
- * the launch URL's query string, moves into the tab's sessionStorage before the first
- * request (sessionToken()), and is sent as X-ChemRefine-Token on every API call.
+ * text" flips the direction (textarea -> /api/parse -> cfg). The launch fragment is cleared on load. Authentication
+ * uses a per-tab token, obtained from the bootstrap or a manual connection link.
  */
 "use strict";
 
@@ -150,20 +149,34 @@ const LABEL_TEXELS_HI = 1.3;
 const LABEL_FONT_MIN = 16;
 const LABEL_FONT_MAX = 192;
 
-// The token arrives once, in the URL `chemrefine gui` printed, and leaves that URL before
-// the first request: the address bar and the history entry are not where a session secret
-// belongs. sessionStorage is per tab and per browser session, so a reload keeps the
-// session while a copied or bookmarked URL carries nothing. A tab with a token in neither
-// place — the published playground, or a pasted tokenless URL — holds "".
+// Some private WebViews omit Web Storage entirely. Keep the active session
+// in the component and skip persistence if access is denied or the store is full.
+function storage(area, method, ...args) {
+  try {
+    return globalThis[area]?.[method](...args);
+  } catch {
+    return null;
+  }
+}
+
+// Fragments never reach server logs. Keep legacy token links working, too.
 function sessionToken() {
   const params = new URLSearchParams(window.location.search);
-  const fromUrl = params.get("token");
-  if (!fromUrl) return sessionStorage.getItem("cr-token") || "";
-  sessionStorage.setItem("cr-token", fromUrl);
+  const fragment = new URLSearchParams((window.location.hash || "").slice(1));
+  const fromUrl = fragment.get("token") || params.get("token");
+  if (!fromUrl) return storage("sessionStorage", "getItem", "cr-token") || "";
+  storage("sessionStorage", "setItem", "cr-token", fromUrl);
   params.delete("token");
   const query = params.toString();
   history.replaceState(null, "", window.location.pathname + (query ? `?${query}` : ""));
   return fromUrl;
+}
+
+function desktopLink(event) {
+  const link = event.target.closest?.("a[href]");
+  if (!link || (link.protocol === "https:" && link.target === "_blank")) return;
+  if (link.download && link.protocol === "blob:") return;
+  event.preventDefault();
 }
 
 // index.html calls this from x-data. Biome reads one file at a time and cannot see
@@ -174,6 +187,12 @@ function builder() {
     token: sessionToken(),
     staticMode: false,
     serverHost: "",
+    capabilities: null,
+    desktopMode: false,
+    hostDetails: false,
+    supports(feature) {
+      return this.capabilities?.[feature] !== false;
+    },
     ready: false,
     fatal: "",
     schema: {}, // Alpine evaluates topFields and executableKeys before bootstrap returns.
@@ -223,9 +242,9 @@ function builder() {
       decisions: {},
       draft: "",
       busy: false,
-      provider: localStorage.getItem(CHAT_KEYS.provider) || CHAT_DEFAULTS.provider,
-      model: localStorage.getItem(CHAT_KEYS.model) || CHAT_DEFAULTS.model,
-      baseUrl: localStorage.getItem(CHAT_KEYS.baseUrl) || CHAT_DEFAULTS.baseUrl,
+      provider: storage("localStorage", "getItem", CHAT_KEYS.provider) || CHAT_DEFAULTS.provider,
+      model: storage("localStorage", "getItem", CHAT_KEYS.model) || CHAT_DEFAULTS.model,
+      baseUrl: storage("localStorage", "getItem", CHAT_KEYS.baseUrl) || CHAT_DEFAULTS.baseUrl,
       // Deliberately NOT from localStorage, and deliberately not written there either:
       // this is a live credential, and the browser profile outlives the session it was
       // typed for. It lives here for as long as the tab does, and goes out per request.
@@ -320,6 +339,7 @@ function builder() {
       this.ssh.message = "Review checks files saved to disk. Unsaved edits are excluded.";
     },
     async sshRequest(action, runId) {
+      if (!this.supports("remote") && ["launch", "recover"].includes(action)) return;
       const s = this.ssh;
       if (this.staticMode || s.busy || this.page !== "compute") return;
       const name = s.name,
@@ -525,6 +545,7 @@ function builder() {
       this.pools.message = "Review uses the folder on disk. Unsaved edits are excluded.";
     },
     async reviewPool() {
+      if (!this.supports("pools")) return;
       const state = this.pools;
       if (state.busy || this.staticMode || !this.selectedPool() || !state.directory.trim()) return;
       this.clearPoolReview();
@@ -548,6 +569,7 @@ function builder() {
       return ["pending", "running", "recovery_required"].includes(run.state);
     },
     async poolAction(action, run = null) {
+      if (!this.supports("pools")) return;
       const state = this.pools;
       if (state.busy || this.staticMode) return;
       let body;
@@ -682,6 +704,7 @@ function builder() {
       await this.refreshCloudRuns();
     },
     async cloudFromBuilder() {
+      if (!this.supports("cloud")) return;
       if (!this.savedPath) return;
       this.cloud.directory = parentDir(this.savedPath);
       this.clearReview();
@@ -729,6 +752,7 @@ function builder() {
       this.cloud.message = this.compute.message;
     },
     async testCloud() {
+      if (!this.supports("cloud")) return;
       if (!this.cloud.name || this.cloud.busy) return;
       this.cloud.busy = true;
       const name = this.cloud.name;
@@ -748,6 +772,7 @@ function builder() {
       return { name, directory: directory.trim(), workers: Number(workers) };
     },
     async reviewCloud() {
+      if (!this.supports("cloud")) return;
       if (this.cloud.busy) return;
       const request = this.cloudRequest();
       this.clearReview();
@@ -763,6 +788,7 @@ function builder() {
       }
     },
     async launchCloud() {
+      if (!this.supports("cloud")) return;
       const plan = this.cloud.plan;
       if (!plan || plan.image_required || !this.cloud.confirmed || this.cloud.busy) return;
       const { profile, directory, workers, approval } = plan;
@@ -837,6 +863,7 @@ function builder() {
       }
     },
     async recoverCloud(batch) {
+      if (!this.supports("cloud")) return;
       if (this.staticMode || this.cloud.busy || !this.canRecoverCloud(batch)) return;
       this.cloud.busy = true;
       this.cloud.message = "Requesting recovery for existing workers…";
@@ -851,6 +878,7 @@ function builder() {
       }
     },
     async stopCloud(batch) {
+      if (!this.supports("cloud")) return;
       if (
         this.staticMode ||
         !this.canStopCloud(batch) ||
@@ -1808,7 +1836,11 @@ function builder() {
       return `${machine.host || this.compute.machine.hostname} · ${machine.max_cores} CPUs · ${gpu}`;
     },
     canSelect(machine) {
-      return !machine.host && (machine.kind !== "slurm" || this.compute.machine.slurm);
+      return (
+        this.supports("run") &&
+        !machine.host &&
+        (machine.kind !== "slurm" || (this.supports("slurm") && this.compute.machine.slurm))
+      );
     },
     selectCompute(machine) {
       this.compute.selected = this.compute.selected === machine.name ? "" : machine.name;
@@ -1868,8 +1900,11 @@ function builder() {
       let status = null; // stays null when nothing answered on this origin at all
       let adopted = false; // whether a launched config already went through adopt()
       try {
+        const code = new URLSearchParams((window.location.hash || "").slice(1)).get("launch");
+        if (code) history.replaceState(null, "", window.location.pathname);
         const probe = await fetch("/api/bootstrap", {
-          headers: { "X-ChemRefine-Token": this.token },
+          headers: code ? { "X-ChemRefine-Launch": code } : { "X-ChemRefine-Token": this.token },
+          cache: "no-store",
         });
         status = probe.status;
         if (probe.ok) data = await probe.json();
@@ -1893,6 +1928,19 @@ function builder() {
         return;
       }
       if (data) {
+        if (data.session_token) {
+          this.token = data.session_token;
+          storage("sessionStorage", "setItem", "cr-token", this.token);
+        }
+        this.capabilities = data.capabilities || null;
+        this.desktopMode = !!data.desktop;
+        if (this.desktopMode) {
+          document.addEventListener("click", desktopLink, true);
+          document.addEventListener("auxclick", desktopLink, true);
+          document.addEventListener("drop", (event) => event.preventDefault(), true);
+        }
+        if (data.heartbeat)
+          setInterval(() => this.api("POST", "/api/desktop/ping", {}, { quiet: true }), 30000);
         this.schema = data.schema;
         this.serverHost = data.host || "";
         if (data.initial) {
@@ -2584,6 +2632,7 @@ function builder() {
       return this.actionSpec(action).takes_target;
     },
     async launch(action) {
+      if (!this.supports("run")) return;
       // Only the four that accept one, and only when a step is actually chosen.
       const target = this.takesTarget(action) && this.runTarget ? this.runTarget : null;
       const where = target ? ` step ${target} of ` : " on ";
@@ -3193,7 +3242,7 @@ function builder() {
       // Three keys, not four: `chat.apiKey` is a live credential and is never persisted.
       // Adding it here would be the natural-looking edit and the wrong one.
       for (const [field, key] of Object.entries(CHAT_KEYS)) {
-        localStorage.setItem(key, this.chat[field]);
+        storage("localStorage", "setItem", key, this.chat[field]);
       }
     },
     async chatAvailability() {
@@ -3474,7 +3523,7 @@ function builder() {
       this.chat.baseUrl = "";
       this.chat.apiKey = "";
       this.armCheck(); // the verdict belonged to settings that no longer exist
-      for (const key of Object.values(CHAT_KEYS)) localStorage.removeItem(key);
+      for (const key of Object.values(CHAT_KEYS)) storage("localStorage", "removeItem", key);
       this.flash = "agent chat reset — conversation cleared, provider settings back to defaults";
       try {
         await this.api("POST", "/api/agent/chat", { reset: true });

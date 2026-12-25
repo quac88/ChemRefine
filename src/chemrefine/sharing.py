@@ -20,7 +20,7 @@ from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 
-from chemrefine import io
+from chemrefine import io, platforms, portable_files
 from chemrefine.errors import ConfigError, WriteRefusedError
 from chemrefine.resources import ResourceName
 
@@ -128,13 +128,7 @@ class _Quote(_Strict):
 
 def _owned(path: Path, *, directory: bool, private: bool = False) -> None:
     """Protect the policy, ledger and every catalog entry against client modification."""
-    info = path.lstat()
-    valid = (
-        stat.S_ISDIR(info.st_mode)
-        if directory
-        else (stat.S_ISREG(info.st_mode) and info.st_nlink == 1)
-    )
-    if not valid or info.st_uid != os.geteuid() or info.st_mode & (0o077 if private else 0o022):
+    if not portable_files.is_private(path, directory=directory, relaxed=not private):
         raise ConfigError("Use service-owned, unlinked files and protected directories.")
 
 
@@ -157,6 +151,7 @@ def _catalog(state: Path, workflow: str) -> str:
 @contextmanager
 def _ledger(state: Path, *, initialize: bool = False) -> Iterator[sqlite3.Connection]:
     """Serialize policy changes and quota checks in one local durable write transaction."""
+    platforms.require_peer_credentials()
     try:
         state = state.absolute()
         path = state / _DATABASE
@@ -436,6 +431,7 @@ def sweep(state: Path) -> list[dict[str, Any]]:
 
 def respond(state: Path, uid: int, payload: object) -> dict[str, Any]:
     """Handle a request with the UID of an authenticated peer, never one from the wire."""
+    platforms.require_peer_credentials()
     if type(uid) is not int or not 0 <= uid < 2**32 - 1 or uid == 65534:
         raise Refusal("Invalid peer identity.")
     try:

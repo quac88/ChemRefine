@@ -1,7 +1,7 @@
 # Install
 
 ChemRefine is a **light orchestrator core** plus optional **compute backends**. The core
-— the pipeline, ORCA and Q-Chem driving, SLURM submission — installs anywhere in seconds
+— the pipeline, ORCA and Q-Chem driving, SLURM submission — is installed separately
 and needs no backend environment of its own. Machine-learned potentials, PySCF and
 Qiskit are added afterwards; see [Installing engines & backends](../engines/installing.md).
 
@@ -86,26 +86,96 @@ Then run something: [Your first run](first-run.md).
 
 ## Supported platforms
 
-ChemRefine's execution layer is POSIX by design — it is an HPC tool, and the choices that
-make it robust on clusters bind it to POSIX semantics:
+ChemRefine separates the host you use to edit a study from the worker
+that runs calculations. The desktop preview uses the existing
+[workflow builder](../workflow/builder.md), including Compute, Results
+and Projects. Its host details show which actions are available. A
+detected tool still needs a working account and compatible software.
 
-- local dispatch launches every job explicitly as `bash <script>`
-  (`slurm/dispatch.py`), and generated job scripts begin with a `#!/bin/bash` shebang
-  that ChemRefine writes itself (`slurm/script.py`);
-- detached runs (`chemrefine run`, the agent's `start_run`) rely on POSIX process
-  sessions to survive the parent exiting;
-- the run lock's liveness probe (`os.kill(pid, 0)`) has no safe native-Windows
-  equivalent.
+| Host | Desktop and files | Calculation route |
+| --- | --- | --- |
+| Linux | Desktop window or browser, local projects and catalogs | Direct Bash jobs, Slurm on configured hosts, SSH and cloud workers |
+| macOS | Desktop window or browser, local projects and catalogs | POSIX execution where Bash, the engine and its script tools are present, or a remote Linux worker |
+| Native Windows | Desktop preview, local projects, workflow authoring, validation and result exchange | Explicit WSL2 bridge or transfers to an existing POSIX worker using OpenSSH |
 
-| Platform | Status |
-|---|---|
-| Linux (workstations, clusters) | Supported — the primary target. |
-| Windows | Supported **via WSL2 only**. Install ChemRefine inside the WSL2 distribution; everything behaves as on Linux. Native Windows (cmd/PowerShell, or Git-Bash) is out of scope. |
-| macOS | The local execution path works (`bash` is present; there is no SLURM). Not part of CI. |
+Only Linux hosts can serve the local UID-based sharing sockets. The
+authenticated [team client](../running/team.md) can use a configured
+network coordinator independently of those sockets. Use WSL2 or a POSIX
+host for pool execution, cloud worker management and OpenTofu. Engine,
+driver, CPU architecture and license support depend on the selected installation.
+Only the compatible Linux platform wheel includes the optional compiled planner.
 
-The pure-Python layers (schema, validation, the GUI, the MCP server, the agent chat)
-import fine anywhere Python runs — but a layer that cannot execute workflows is not a
-support claim we make, so the platform statement above is the honest one.
+### Install the desktop preview
+
+From a checkout of the fork in a dedicated Python environment run the
+following. A Python 3.12 environment matches the installed-desktop test jobs.
+
+```bash
+python -m pip install ".[desktop]"
+chemrefine-desktop
+```
+
+The desktop extra includes pywebview. Use WebView2 on Windows, the WebKit
+renderer on macOS, or a compatible GTK or Qt renderer on Linux. Linux
+distributions may package GTK separately. On Ubuntu 24.04 the GTK bindings
+include `python3-gi`, `python3-gi-cairo` and `gir1.2-webkit2-4.1`. The chosen
+interpreter must be able to import these bindings. See the
+[pywebview installation notes](https://pywebview.flowrl.com/guide/installation.html).
+If a native window cannot start, the launcher tries a graphical browser.
+Use `chemrefine gui --no-browser` on a headless host. The preview is
+distributed as a Python package. It still needs a suitable interpreter.
+
+### Run from Windows
+
+Install ChemRefine and the desired engines inside an existing WSL2
+distribution. See [Microsoft's installation guide](https://learn.microsoft.com/en-us/windows/wsl/install).
+The bridge never installs a distribution, translates YAML or copies data
+without your knowledge. Use Linux paths for arguments passed to the
+distribution. For example, after copying a study to `/home/me/study` inside
+Ubuntu, check it in PowerShell before submitting any jobs.
+
+```powershell
+chemrefine wsl --distribution Ubuntu --directory /home/me/study validate input.yaml
+chemrefine wsl --distribution Ubuntu --directory /home/me/study run input.yaml --dry-run
+```
+
+Place bridge options before the action. Add `--python /home/me/venv/bin/python`
+to select a particular Linux Python with ChemRefine installed. Otherwise
+`chemrefine` must be on the distribution's noninteractive PATH. The child
+receives its arguments without a shell and its exit code is returned to the
+caller. Use `chemrefine wsl gui --no-browser` to run the whole builder in WSL.
+For reliable locks and permissions, keep live run directories and private
+catalogs on the worker's own local filesystem. Use reviewed SSH transfers
+or project bundles to move results. The native and WSL applications have
+separate user homes and separate engine installations.
+
+### Storage and updates
+
+| Data | Linux default | macOS default | Native Windows default |
+| --- | --- | --- | --- |
+| Profiles | `~/.config/chemrefine` | `~/Library/Application Support/ChemRefine/Config` | `%LOCALAPPDATA%\ChemRefine\Config` |
+| Results and projects | `~/.local/share/chemrefine` | `~/Library/Application Support/ChemRefine/Data` | `%LOCALAPPDATA%\ChemRefine\Data` |
+| Execution receipts | `~/.local/state/chemrefine` | `~/Library/Application Support/ChemRefine/State` | `%LOCALAPPDATA%\ChemRefine\State` |
+
+Absolute `XDG_CONFIG_HOME`, `XDG_DATA_HOME` and `XDG_STATE_HOME` overrides take
+precedence for their respective stores and use a `chemrefine` child. Without
+overrides, existing Linux-style ChemRefine folders remain in use on other
+systems. There is no automatic data migration. The execution journal for
+a calculation stays with that run's outputs.
+
+For desktop packaging, set `CHEMREFINE_PYTHON` to the trusted absolute path
+of a Python interpreter with this ChemRefine version installed. A frozen
+launcher without a usable worker interpreter refuses to start a calculation.
+Use `CHEMREFINE_HOME` for an explicit private backend base. The per-user
+fallback keeps an interpreter-specific subdirectory. New desktop backend
+environments are kept outside the application installation. Existing Linux
+CLI environments retain their normal writable-prefix behavior. Preserve
+the user stores and run directories during upgrades.
+
+Windows private files use native access controls and shared or exclusive
+file locks. Keep them on a filesystem that supports these operations.
+The application refuses untrusted permissions or redirected paths. It
+never changes permissions on an existing shared folder to take it over.
 
 ## If something goes wrong
 

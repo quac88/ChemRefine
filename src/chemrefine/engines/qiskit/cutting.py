@@ -5,7 +5,6 @@ from __future__ import annotations
 import io
 import json
 import subprocess
-import sys
 import tempfile
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -16,6 +15,7 @@ import numpy as np
 from numpy.typing import NDArray
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, model_validator
 
+from chemrefine import runtime
 from chemrefine.engines.qiskit.bundles import MAX_DESCRIPTOR_BYTES
 from chemrefine.engines.qiskit.options import ComponentSelection
 from chemrefine.engines.qiskit.registry import SAMPLERS
@@ -182,7 +182,7 @@ def plan_cutting(
             try:
                 completed = subprocess.run(  # noqa: S603 - fixed module, interpreter and owned temp path
                     [
-                        sys.executable,
+                        runtime.worker_python(),
                         "-m",
                         "chemrefine.engines.qiskit.cutting_worker",
                         str(directory),

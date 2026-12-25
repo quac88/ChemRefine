@@ -1840,3 +1840,34 @@ body:has(.workspace:not([style*="display: none"]))::before {
     gap: 5px;
   }
 }
+
+/* Capabilities belong to the host running the GUI, including over an SSH tunnel. */
+.host-toggle {
+  background: #e9f3f8;
+  color: #285673;
+  padding: 7px 10px;
+  border-radius: 8px;
+  font:
+    550 12px / 1.4 system-ui,
+    sans-serif;
+}
+.host-toggle[aria-expanded="true"] {
+  background: #d2e8f6;
+}
+.host-info,
+.host-warning {
+  display: flex;
+  gap: 6px 16px;
+  align-items: baseline;
+  flex-wrap: wrap;
+  border-bottom: 1px solid var(--line);
+  padding: 9px clamp(14px, 3vw, 32px);
+  background: #f0f7fc;
+  font-size: 13px;
+  color: #254b6a;
+  overflow-wrap: anywhere;
+}
+.host-warning {
+  background: #fff6dd;
+  color: #704e09;
+}

@@ -13,9 +13,9 @@ import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, cast
 
-from chemrefine import io, sharing
+from chemrefine import io, platforms, sharing
 from chemrefine.compute import decode_object
 from chemrefine.errors import ConfigError, WriteRefusedError
 
@@ -67,7 +67,15 @@ class _Handler(socketserver.BaseRequestHandler):
         _send(connection, reply)
 
 
-class _Server(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
+# Importing CLI commands must also work on platforms without Unix sockets.
+# The authenticated listener refuses an unsupported host before construction.
+if TYPE_CHECKING:
+    _UnixServer = socketserver.UnixStreamServer
+else:
+    _UnixServer = getattr(socketserver, "UnixStreamServer", socketserver.BaseServer)
+
+
+class _Server(socketserver.ThreadingMixIn, _UnixServer):
     """Bound simultaneous work, including stalled clients. Leave extra requests queued."""
 
     state: Path
@@ -93,12 +101,12 @@ class _Server(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
 @contextmanager
 def listener(state: Path, endpoint: Path) -> Iterator[_Server]:
     """Bind a group-only pathname in a service-controlled directory. Never unlink a live peer."""
+    platforms.require_peer_credentials()
     endpoint = endpoint.absolute()
     try:
         directory = endpoint.parent.stat()
         if (
-            not hasattr(socket, "SO_PEERCRED")
-            or endpoint.parent.resolve(strict=True) != endpoint.parent
+            endpoint.parent.resolve(strict=True) != endpoint.parent
             or directory.st_uid != os.geteuid()
             or directory.st_mode & 0o022
         ):
@@ -119,6 +127,7 @@ def listener(state: Path, endpoint: Path) -> Iterator[_Server]:
 
 def request(endpoint: Path, message: dict[str, Any]) -> dict[str, Any]:
     """Contact only the service that owns the selected local socket."""
+    platforms.require_peer_credentials()
     try:
         info = endpoint.lstat()
         if not stat.S_ISSOCK(info.st_mode):

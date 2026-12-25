@@ -481,7 +481,11 @@ class StepConfig(BaseModel):
         for key in STEP_OPTION_PATHS:
             if key in read:
                 try:
-                    read[key] = _read_home(read[key])
+                    value = _read_home(read[key])
+                    # These options remain strings through engine validation.
+                    # Translate only the host separator, so POSIX backslashes
+                    # remain literal and subject to the shell safety check.
+                    read[key] = value.replace(os.sep, "/") if isinstance(value, str) else value
                 except ValueError as e:
                     raise ValueError(f"option {key!r}: {e}") from e
         return read
@@ -805,7 +809,9 @@ class Config(BaseModel):
         """
         if v is None:
             return v
-        reject_shell_unsafe(str(v), what="path", fix="rename the directory")
+        # A Windows path carries backslashes even when YAML uses "/" and the
+        # loader anchors it under a drive. POSIX preserves literal backslashes.
+        reject_shell_unsafe(v.as_posix(), what="path", fix="rename the directory")
         return v
 
     @field_validator("executables")
@@ -828,7 +834,9 @@ class Config(BaseModel):
         is a perfectly ordinary path.
         """
         for tool, value in v.items():
-            reject_shell_unsafe(value, what=f"executable for {tool!r}", fix="move the binary")
+            reject_shell_unsafe(
+                Path(value).as_posix(), what=f"executable for {tool!r}", fix="move the binary"
+            )
         return v
 
     @model_validator(mode="after")
@@ -879,7 +887,7 @@ class Config(BaseModel):
         """
         missing: list[tuple[str, str]] = []
         for tool, value in self.executables.items():
-            if os.sep not in value:
+            if os.sep not in value and "/" not in value:
                 continue
             path = Path(value)
             why = io.unreachable(path)
@@ -1035,7 +1043,7 @@ def _resolve_step_option_paths(step: StepConfig, *, base: Path) -> StepConfig:
     """Make a step's path-valued options absolute against ``base``; return the step."""
     options = step.options or {}
     rewritten = {
-        key: str((base / value).resolve())
+        key: (base / value).resolve().as_posix()
         for key in STEP_OPTION_PATHS
         if isinstance(value := options.get(key), str) and value and not Path(value).is_absolute()
     }

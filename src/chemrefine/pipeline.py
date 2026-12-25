@@ -45,6 +45,7 @@ from chemrefine import (
     filtering,
     ids,
     io,
+    runtime,
     slurm,
 )
 from chemrefine.config import Config, StepConfig
@@ -281,6 +282,9 @@ def _pid_alive(pid: int, namespace: str | None = None) -> bool | None:
     here, or none: asked all the same, a live holder whose pid does not exist outside its
     container would read as dead and be reclaimed from under it.
     """
+    # On Windows even a signal of zero can terminate the target process.
+    if runtime.windows():
+        return None
     if pid <= 0 or _elsewhere(namespace):
         return None
     try:
@@ -442,7 +446,9 @@ def _sigterm_unwinds() -> Generator[None]:
         signal.signal(signal.SIGTERM, previous)
 
 
-_LINKS_REFUSED = frozenset({errno.EPERM, errno.EOPNOTSUPP, errno.ENOSYS, errno.EXDEV})
+_LINKS_REFUSED = frozenset(
+    {errno.EPERM, getattr(errno, "EOPNOTSUPP", errno.ENOSYS), errno.ENOSYS, errno.EXDEV}
+)
 """What ``os.link`` answers on a filesystem that cannot link the run lock into place at all.
 
 vfat and exfat answer ``EPERM``; some FUSE and SMB mounts ``EOPNOTSUPP`` or ``ENOSYS``; a
@@ -594,6 +600,7 @@ def run_lock(output_dir: Path) -> Generator[None]:
     :func:`require_no_live_jobs`, which both takers of this lock call before touching
     the tree.
     """
+    runtime.require_execution()
     with _sigterm_unwinds():
         lock = output_dir / RUN_LOCK_NAME
         mine = _HELD.get(lock)

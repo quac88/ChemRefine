@@ -1,0 +1,92 @@
+"""Single-window ChemRefine launcher. No Python bridge or remote web content is needed."""
+
+from __future__ import annotations
+
+import logging
+import os
+import sys
+from importlib import import_module
+from typing import Any
+
+
+def _notify(message: str) -> int:
+    """Report startup failures even when a desktop shortcut has no console attached."""
+    if sys.stderr is not None:
+        print(message, file=sys.stderr)
+    elif sys.platform == "win32":
+        import_module("ctypes").windll.user32.MessageBoxW(None, message, "ChemRefine", 0x10)
+    else:
+        logging.getLogger(__name__).error(message)
+    return 1
+
+
+def _window(view: Any, url: str) -> None:
+    """Expose no native API, keep external links outside and reject foreign documents."""
+    origin = url.partition("#")[0]
+    view.settings["ALLOW_FILE_URLS"] = False
+    view.settings["OPEN_EXTERNAL_LINKS_IN_BROWSER"] = True
+    view.settings["OPEN_DEVTOOLS_IN_DEBUG"] = False
+    view.settings["REMOTE_DEBUGGING_PORT"] = None
+    window = view.create_window(
+        "ChemRefine",
+        url=url,
+        width=1280,
+        height=850,
+        min_size=(480, 480),
+        background_color="#f6f7f9",
+        text_select=True,
+        js_api=None,
+    )
+
+    def check_document() -> None:
+        """Close the webview if the renderer allowed a navigation outside the GUI."""
+        if (window.get_current_url() or "").partition("#")[0] != origin:
+            window.destroy()
+
+    window.events.loaded += check_document
+    view.start(debug=False, private_mode=True, http_server=False)
+
+
+def _native(serve: Any) -> None:
+    """Start the optional renderer on the main thread without logging the launch code."""
+    logger = logging.getLogger("pywebview")
+    disabled = logger.disabled
+    logger.disabled = True
+    try:
+        view = import_module("webview")
+        with serve.desktop_session(browser=False) as (url, _):
+            _window(view, url)
+    finally:
+        logger.disabled = disabled
+
+
+def _browser(serve: Any) -> int:
+    """Give fallback its own session. Stop the listener when the tab stops checking in."""
+    with serve.desktop_session(browser=True) as (url, heartbeat):
+        if not serve.open_browser_window(url):
+            return _notify("No graphical browser opened. Try chemrefine gui --no-browser.")
+        while heartbeat.wait(timeout=180):
+            heartbeat.clear()
+    return 0
+
+
+def main() -> int:
+    """Launch a native window if available and fall back to the system browser."""
+    try:
+        from chemrefine.gui import serve
+    except ImportError:
+        return _notify("Install the desktop dependencies with pip install 'chemrefine[desktop]'.")
+    if sys.platform.startswith("linux") and not (
+        os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")
+    ):
+        return _notify("No graphical display. Use chemrefine gui --no-browser for SSH access.")
+    try:
+        _native(serve)
+    except (Exception, SystemExit):
+        # Optional renderers can raise platform-specific exceptions, including
+        # SystemExit, on startup. Never display a traceback containing a private link.
+        try:
+            return _browser(serve)
+        except OSError:
+            return _notify("Cannot start the local ChemRefine server. Check loopback access.")
+    return 0

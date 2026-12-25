@@ -7,7 +7,6 @@ override backend settings, or turn an inventory read into a provisioning call.
 
 from __future__ import annotations
 
-import fcntl
 import hashlib
 import json
 import os
@@ -24,7 +23,7 @@ from functools import cached_property
 from pathlib import Path
 from typing import Any
 
-from chemrefine import io
+from chemrefine import io, paths, platforms, portable_files
 from chemrefine.errors import ConfigError, WriteRefusedError
 
 _LIMIT = 256
@@ -362,10 +361,8 @@ def _locked(name: str, *, create: bool = False) -> Iterator[_Deployment]:
     """Serialize one fleet across processes and hide raw provider and filesystem diagnostics."""
     if not isinstance(name, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,62}", name):
         raise ConfigError("Choose a simple deployment name using letters, digits, - or _.")
-    base = Path(os.environ.get("XDG_STATE_HOME", ""))
-    if not base.is_absolute():
-        base = Path.home() / ".local/state"
-    root = base / "chemrefine" / "opentofu" / name
+    platforms.require_posix("OpenTofu deployments")
+    root = paths.state_home() / "opentofu" / name
     try:
         with io.user_write(root):
             if create:
@@ -377,7 +374,7 @@ def _locked(name: str, *, create: bool = False) -> Iterator[_Deployment]:
             flags = os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK
             with os.fdopen(os.open(root / "lock", flags, 0o600), "r+b") as lock:
                 try:
-                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    portable_files.lock(lock.fileno(), blocking=False)
                 except BlockingIOError:
                     raise ConfigError("Another operation holds this OpenTofu deployment.") from None
                 yield _Deployment(root, lock.fileno())

@@ -9,7 +9,7 @@ import secrets
 from pathlib import Path
 from typing import Any
 
-from chemrefine import io
+from chemrefine import io, portable_files
 from chemrefine.compute import decode_object
 from chemrefine.errors import ChemRefineError, ConfigError
 from chemrefine.team import Team
@@ -24,7 +24,7 @@ def generate_key(destination: Path) -> str:
     """Write a random bearer token once and return only its registration fingerprint."""
     data = secrets.token_urlsafe(32).encode()
     with io.user_write(destination):
-        fd = os.open(destination, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+        fd = portable_files.open_private(destination, exclusive=True)
         with os.fdopen(fd, "wb") as stream:
             stream.write(data + b"\n")
     return hashlib.sha256(data).hexdigest()

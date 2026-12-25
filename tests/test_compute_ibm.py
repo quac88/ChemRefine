@@ -42,6 +42,7 @@ def account_file(sdk, tmp_path):
     dest = tmp_path / ".qiskit" / "qiskit-ibm.json"
     dest.parent.mkdir(mode=0o700)
     dest.write_text('{"original": {"is_default_account": true}}')
+    dest.chmod(0o600)
     return dest
 
 
@@ -213,7 +214,9 @@ def test_save_new_account_then_add_another_preserving_private_sdk_file(
     assert _FAKE_KEY not in str(capsys.readouterr())
 
 
-@pytest.mark.parametrize("failure", ["duplicate", "linked", "unsafe_dir", "sdk", "raced"])
+@pytest.mark.parametrize(
+    "failure", ["duplicate", "linked", "unsafe_dir", "writable", "sdk", "raced"]
+)
 def test_failed_setup_leaves_other_accounts_intact(sdk, terminal, account_file, failure, capsys):
     expected = account_file.read_bytes()
 
@@ -232,6 +235,8 @@ def test_failed_setup_leaves_other_accounts_intact(sdk, terminal, account_file, 
         account_file.symlink_to(other)
     elif failure == "unsafe_dir":
         account_file.parent.chmod(0o777)
+    elif failure == "writable":
+        account_file.chmod(0o666)
     elif failure == "sdk":
         sdk.save_account.side_effect = fail
     else:
@@ -241,7 +246,7 @@ def test_failed_setup_leaves_other_accounts_intact(sdk, terminal, account_file, 
         ibm.setup_ibm(account, "lab")
     assert account_file.read_bytes() == expected
     assert _FAKE_KEY not in str(capsys.readouterr()) + str(refused.value)
-    if failure in {"duplicate", "linked", "unsafe_dir"}:
+    if failure in {"duplicate", "linked", "unsafe_dir", "writable"}:
         sdk.save_account.assert_not_called()
 
 

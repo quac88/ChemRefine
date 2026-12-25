@@ -387,6 +387,8 @@ def unsearchable() -> Iterator[Callable[[Path], Path]]:
     ``Path.is_file`` raise on 3.11 to 3.13 and answer ``False`` on 3.14. Skipped for root,
     which searches through any mode.
     """
+    if os.name == "nt":
+        pytest.skip("POSIX directory search permissions are unavailable on Windows")
     if os.geteuid() == 0:
         pytest.skip("root searches through any mode; the wall cannot be built")
     locked: list[Path] = []
@@ -450,8 +452,8 @@ def _modes_take_hold(monkeypatch: pytest.MonkeyPatch) -> None:
     its listing is. A wall that has not come within ``_HOLD_SECONDS`` is taken down again
     and fails the test, as it would have failed it unwaited-for.
     """
-    if os.geteuid() == 0:
-        return  # nothing is refused to root, and each test of a wall skips itself there
+    if os.name == "nt" or os.geteuid() == 0:
+        return  # Only unprivileged POSIX users are subject to these mode bits.
     chmod = os.chmod
 
     def taking_hold(path: Any, mode: int, **how: Any) -> None:

@@ -32,7 +32,6 @@ import csv
 import dataclasses
 import functools
 import subprocess
-import sys
 from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
@@ -41,7 +40,7 @@ from typing import Any, cast
 import numpy as np
 from numpy.typing import NDArray
 
-from chemrefine import cache, ids, introspect, io, pipeline, scaffold
+from chemrefine import cache, ids, introspect, io, pipeline, runtime, scaffold
 from chemrefine.cache import load_failure_records
 from chemrefine.config import Config, StepConfig, load_config
 from chemrefine.engines.api import FrequencyOutputParsing, ParsedResult, get_engine
@@ -248,6 +247,7 @@ def start_run(
     Its CPU and GPU limits cap the workflow budgets after any overrides.
     Rebuilds only read prior outputs and ignore this selection.
     """
+    runtime.require_execution()
     if action not in _ACTIONS:
         raise ConfigError(f"unknown action {action!r}; one of {list(_ACTIONS)}")
     if target is not None and action in _WHOLE_PIPELINE:
@@ -296,7 +296,7 @@ def start_run(
     # resolution they could resolve to one filename, where `open("wb")` would truncate the
     # first child's log out from under it while it is still writing.
     log_path = log_dir / f"{datetime.now(UTC):%Y%m%dT%H%M%S.%fZ}-{action}.log"
-    argv = [sys.executable, "-m", "chemrefine", action]
+    argv = [runtime.python(), "-m", "chemrefine", action]
     if max_cores is not None:
         argv += ["--maxcores", str(max_cores)]
     if max_gpus is not None:
@@ -320,7 +320,7 @@ def start_run(
             log = stack.enter_context(log_path.open("wb"))
         try:
             # No shell, and nothing in `argv` is free text: the interpreter is
-            # `sys.executable`, `action` was matched against `_ACTIONS` above, `path` is a
+            # selected by the runtime, `action` was matched against `_ACTIONS` above, `path` is a
             # resolved config file, `target` names a step the config was asked for, and the
             # two budgets are ints. The optional profile name was resolved locally.
             # Every argument is a separate argv element.

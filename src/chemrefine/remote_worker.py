@@ -2,14 +2,13 @@
 
 from __future__ import annotations
 
-import fcntl
 import os
 import subprocess
 import sys
 from pathlib import Path
 from typing import BinaryIO
 
-from chemrefine import __version__, io
+from chemrefine import __version__, io, portable_files, runtime
 from chemrefine import remote_wire as wire
 from chemrefine.config import load_config
 from chemrefine.errors import ConfigError
@@ -18,6 +17,7 @@ from chemrefine.execution_history import history
 
 def supervise() -> None:
     """Run one reviewed batch sequentially, independently of the SSH connection."""
+    runtime.require_execution()
     root = Path.cwd()
     job = wire.load(root / "ticket.json", wire.Ticket)
     with io.user_write(root):
@@ -29,9 +29,9 @@ def supervise() -> None:
         for i in range(job.workflows):
             folder = root / "work" / f"{i:06d}"
             with (folder / "run.log").open("xb") as log:
-                result = subprocess.run(
+                result = subprocess.run(  # noqa: S603 - trusted interpreter, fixed entry point
                     [
-                        sys.executable,
+                        runtime.python(),
                         "-I",
                         "-m",
                         "chemrefine",
@@ -72,12 +72,12 @@ def _start(ticket: wire.Ticket, incoming: BinaryIO) -> wire.Receipt:
     """Claim the ID before receiving inputs, then pass a lifetime lock to a new session."""
     root = wire.directory("worker", ticket.run_id, create=True)
     with io.user_write(root), (root / "active").open("xb") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
+        portable_files.lock(lock.fileno())
         wire.unpack(incoming, root / "work", ticket.payload)
         wire.save(root / "ticket.json", ticket)
-        subprocess.Popen(
+        subprocess.Popen(  # noqa: S603 - trusted interpreter, fixed supervisor
             [
-                sys.executable,
+                runtime.python(),
                 "-I",
                 "-c",
                 "from chemrefine.remote_worker import supervise; supervise()",
@@ -97,7 +97,7 @@ def _poll(root: Path) -> wire.Receipt:
     ticket = wire.load(root / "ticket.json", wire.Ticket)
     with (root / "active").open("rb") as lock:
         try:
-            fcntl.flock(lock, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            portable_files.lock(lock.fileno(), exclusive=False, blocking=False)
         except BlockingIOError:
             return wire.Receipt(ticket=ticket, state="running")
         if not io.absent(root / "finished.json"):
@@ -107,6 +107,7 @@ def _poll(root: Path) -> wire.Receipt:
 
 def serve() -> None:
     """Handle one versioned request over standard streams without accepting shell code."""
+    runtime.require_execution()
     os.umask(0o077)
     incoming, outgoing = sys.stdin.buffer, sys.stdout.buffer
     request = wire.read(incoming, wire.Request)

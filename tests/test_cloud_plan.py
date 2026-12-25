@@ -330,3 +330,14 @@ def test_default_image_only_covers_its_installed_engines(tmp_path: Path, profile
     result = cloud.plan(cpu, tmp_path / "cpu", 1)
     assert not result["image_required"]
     assert result["engines"] == ["pyscf"]
+
+
+def test_aliased_system_tempdir_preserves_preview(tmp_path, profile, monkeypatch):
+    """macOS exposes its own temporary directory through a /var alias."""
+    source = tmp_path.resolve() / "source"
+    copy_workflow("pyscf-water", source)
+    expected = cloud.plan(profile, source, 1)
+    alias = tmp_path / "system-temp"
+    alias.symlink_to(tmp_path, target_is_directory=True)
+    monkeypatch.setattr(cloud.tempfile, "tempdir", str(alias))
+    assert cloud.plan(profile, source, 1) == expected
