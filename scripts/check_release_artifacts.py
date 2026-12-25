@@ -6,6 +6,7 @@ and read the archives without extracting code or importing the package under tes
 
 from __future__ import annotations
 
+import json
 import re
 import sys
 import tarfile
@@ -60,6 +61,13 @@ def check_release(directory: Path, version: str) -> None:
         }
         catalog = "chemrefine/data/workflows.toml"
         if catalog in expected:
+            index = "chemrefine/data/examples/aliases.txt"
+            if index in expected or index not in names:
+                raise ValueError("missing or shadowed workflow asset index")
+            aliases = json.loads(package.read(index))
+            if not isinstance(aliases, dict):
+                raise ValueError("invalid workflow asset index")
+            declared = set()
             manifest = source.extractfile(expected[catalog])
             if manifest is None:
                 raise ValueError("missing workflow catalog")
@@ -71,10 +79,25 @@ def check_release(directory: Path, version: str) -> None:
                         for part in asset.split("/")
                     ):
                         raise ValueError("invalid workflow asset path")
+                    declared.add(asset)
+                    if asset in aliases:
+                        continue
                     dest = f"chemrefine/data/examples/{asset}.txt"
                     original = f"{stem}/examples/{asset}"
                     if expected.setdefault(dest, original) != original:
                         raise ValueError("workflow asset collides with package file")
+            for alias, original in aliases.items():
+                if alias not in declared or original not in declared or original in aliases:
+                    raise ValueError("workflow alias must name a declared, unaliased input")
+                src = source.getmember(f"{stem}/examples/{alias}")
+                if not src.isfile():
+                    raise ValueError("workflow alias must be a regular input")
+                stream = source.extractfile(src)
+                if stream is None or stream.read() != package.read(
+                    f"chemrefine/data/examples/{original}.txt"
+                ):
+                    raise ValueError("workflow alias differs from original")
+            names.remove(index)
         if "chemrefine/__init__.py" not in expected or expected.keys() != {
             name for name in names if not name.startswith(f"{info}/")
         }:

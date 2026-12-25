@@ -183,3 +183,17 @@ def test_interrupted_copy_removes_only_the_incomplete_new_directory(wheel, tmp_p
         workflows.copy_workflow("toy", tmp_path / "copy")
     assert not (tmp_path / "copy").exists()
     assert (wheel / "input.yaml.txt").exists()
+
+
+def test_shared_wheel_asset_is_recovered_with_original_path_and_bytes(wheel, tmp_path):
+    (wheel / "seed.xyz.txt").rename(wheel / "shared.xyz.txt")
+    index = wheel.parent / "aliases.txt"
+    index.write_text('{"toy/seed.xyz":"toy/shared.xyz"}')
+    destination = tmp_path / "copy"
+    workflows.copy_workflow("toy", destination)
+    assert (destination / "seed.xyz").read_bytes() == (wheel / "shared.xyz.txt").read_bytes()
+    assert not (destination / "shared.xyz").exists()
+    for invalid in ("{}", '{"toy/seed.xyz":"../escape"}', "[]"):
+        index.write_text(invalid)
+        with pytest.raises(ConfigError, match="asset index"):
+            workflows.copy_workflow("toy", tmp_path / "refuse")

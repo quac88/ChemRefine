@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Annotated, Any
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
 
 from chemrefine import io
 from chemrefine.config import Config
@@ -52,7 +52,18 @@ def _read(path: Path) -> str:
 def _asset(folder: str, name: str) -> str:
     """Use installed data in a wheel and source examples only in a src checkout."""
     if io.dir_there(_BUNDLED):
-        return _read(_BUNDLED / folder / (name + ".txt"))
+        key = f"{folder}/{name}"
+        if io.absent(_BUNDLED / (key + ".txt")):
+            # Follow just one relative catalog alias. The build and release
+            # checks verify that both originals have exactly the same bytes.
+            try:
+                aliases = TypeAdapter(dict[_Relative, _Relative]).validate_json(
+                    _read(_BUNDLED / "aliases.txt")
+                )
+                key = aliases[key]
+            except (KeyError, ValueError):
+                raise ConfigError("Invalid workflow asset index. Reinstall ChemRefine.") from None
+        return _read(_BUNDLED / (key + ".txt"))
     if _DATA.parent.parent.name != "src":
         raise ConfigError("Workflow data is missing. Reinstall ChemRefine.")
     return _read(_DATA.parents[2] / "examples" / folder / name)
