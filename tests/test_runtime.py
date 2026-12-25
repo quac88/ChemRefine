@@ -279,6 +279,7 @@ def test_packaged_backend_source_follows_the_private_runtime(tmp_path, monkeypat
         provision._install_target("pyscf")
     wheel = folder / f"chemrefine-{provision.__version__}-py3-none-any.whl"
     wheel.touch()
+    (folder / "README.txt").touch()
     assert provision._install_target("pyscf") == [f"chemrefine[pyscf] @ {wheel.as_uri()}"]
     moved = tmp_path / "H₂O moved"
     moved.mkdir()

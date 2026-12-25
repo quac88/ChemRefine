@@ -104,16 +104,19 @@ try {
         if (-not (Test-Path -LiteralPath $shortcut -PathType Leaf)) {
             throw 'The installer did not create a Start menu shortcut.'
         }
-        $shell = New-Object -ComObject WScript.Shell
-        $entry = $shell.CreateShortcut($shortcut)
-        if ($entry.TargetPath -ne $launcher -or $entry.Arguments) {
+        # WScript.Shell can transliterate the subscript in H₂O to ASCII. Read
+        # the Unicode target through the Windows shell and compare literally.
+        $shell = New-Object -ComObject Shell.Application
+        $folder = $shell.NameSpace([IO.Path]::GetDirectoryName($shortcut))
+        $entry = $folder.ParseName([IO.Path]::GetFileName($shortcut)).GetLink
+        if (-not [string]::Equals($entry.Path, $launcher, [StringComparison]::OrdinalIgnoreCase) -or $entry.Arguments) {
             throw 'The shortcut must launch the installed copy directly.'
         }
         $savedPath = $env:PATH
         try {
             $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot"
             & "$runtime\python\python.exe" -I -B -X utf8 "$runtime\launch.py" --self-test
-            Invoke-CheckedProcess $entry.TargetPath @('--self-test')
+            Invoke-CheckedProcess $launcher @('--self-test')
             $engines = & $cli engines --json | ConvertFrom-Json
             if (-not $engines) {
                 throw 'The installed console launcher returned no engine inventory.'

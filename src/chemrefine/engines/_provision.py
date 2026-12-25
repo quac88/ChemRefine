@@ -51,7 +51,7 @@ from typing import TYPE_CHECKING, Any, Literal
 from urllib.parse import urlsplit
 from urllib.request import url2pathname
 
-from chemrefine import __version__, paths, runtime
+from chemrefine import __version__, io, paths, runtime
 from chemrefine.config import StepConfig
 from chemrefine.engines._backend_server.base import ExtOptServed
 from chemrefine.engines._options import EngineOptions
@@ -706,9 +706,13 @@ def _direct_url() -> dict[str, Any] | None:
     # the private interpreter after every move, including a Finder drag-install.
     if runtime.bundled():
         folder = Path(sys.prefix) / "chemrefine-wheel"
-        if folder.is_dir():
-            wheels = list(folder.glob(f"chemrefine-{__version__}-*.whl"))
-            if len(wheels) != 1 or not wheels[0].is_file():
+        if io.dir_there(folder):
+            wheels = [
+                path
+                for path, _ in io.entries(folder)
+                if path.match(f"chemrefine-{__version__}-*.whl")
+            ]
+            if len(wheels) != 1 or not io.file_there(wheels[0]):
                 raise ConfigError("Repair the desktop installation before installing engines.")
             return {"url": wheels[0].as_uri()}
     dist = _this_distribution()

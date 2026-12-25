@@ -52,6 +52,7 @@ def self_test(exe: Path, workspace: Path) -> None:
 
     import chemrefine
     from chemrefine import catalog, compute, runtime, team_client, team_records, workflows
+    from chemrefine.config import load_config
     from chemrefine.engines import _provision
     from chemrefine.gui import serve
 
@@ -92,7 +93,8 @@ def self_test(exe: Path, workspace: Path) -> None:
         timeout=60,
     )
     check("pyscf" in child.stdout.decode("utf-8"), "Engine metadata missing")
-    workflows.copy_workflow("pyscf-water", workspace / "Water study")
+    sample = workflows.copy_workflow("pyscf-water", workspace / "Water study")
+    check(load_config(sample).scratch_dir is None, "Desktop water example needs system scratch")
     compute.add({"name": "desk", "kind": "local", "max_cores": 2})
     check(compute.get_target("desk").max_cores == 2, "Profile round trip failed")
     compute.remove("desk")
