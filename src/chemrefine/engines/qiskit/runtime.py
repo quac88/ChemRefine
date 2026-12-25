@@ -19,6 +19,7 @@ from typing import Any, Literal
 from uuid import NAMESPACE_URL, uuid5
 
 from chemrefine import ids, io
+from chemrefine.compute_ibm import runtime_service
 from chemrefine.engines.qiskit.context import EstimatorResource, SamplerResource
 from chemrefine.engines.qiskit.journal import JournaledJob, RequestJournal, RequestSummary
 from chemrefine.engines.qiskit.runtime_options import (
@@ -458,7 +459,8 @@ def build_runtime_resource(
             raise ConfigError(f"unknown public Runtime fake backend {options.fake_backend!r}")
         backend = factory()
     else:
-        service = QiskitRuntimeService(
+        service = runtime_service(
+            QiskitRuntimeService,
             **{
                 key: value
                 for key, value in {
@@ -467,7 +469,7 @@ def build_runtime_resource(
                     "instance": options.instance,
                 }.items()
                 if value is not None
-            }
+            },
         )
         backend = service.backend(options.backend_name)
         if backend.name != options.backend_name:

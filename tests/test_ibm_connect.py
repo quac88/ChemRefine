@@ -1,0 +1,244 @@
+"""Exercise the IBM desktop protocol with synthetic responses and no network access."""
+
+from __future__ import annotations
+
+import http.client
+import json
+import ssl
+from types import SimpleNamespace
+from unittest.mock import Mock
+from urllib.parse import parse_qs
+
+import pytest
+
+from chemrefine import ibm_connect as ibm
+from chemrefine.errors import ConfigError
+
+_KEY = "placeholder+private&key!"
+_TOKEN = "temporary.example_credential"
+_AUTH = {"access_token": _TOKEN, "refresh_token": "never-return"}
+_US = "crn:v1:bluemix:public:quantum-computing:us-east:a/test-account:aaaa::"
+_EU = "crn:v1:bluemix:public:quantum-computing:eu-de:a/test-account:bbbb::"
+_DOC = {"extensions": {"backends": ["ANY"]}}
+_PAGE = {
+    "items": [{"crn": _US, "doc": _DOC, "name": "lab"}, {"crn": _EU, "doc": _DOC, "name": "lab"}]
+}
+
+
+@pytest.fixture
+def http_stub(monkeypatch):
+    """Serve one canned response per connection, recording every outbound byte."""
+    servers = []
+    factory = Mock()
+    monkeypatch.setattr(http.client, "HTTPSConnection", factory)
+    monkeypatch.setattr(ibm, "_tls", lambda: ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT))
+
+    def prepare(*responses):
+        for response in responses:
+            server = Mock()
+            reply = server.getresponse.return_value
+            if isinstance(response, Exception):
+                server.request.side_effect = response
+            elif isinstance(response, int):
+                reply.status = response
+                reply.read.side_effect = AssertionError("provider error body must never be read")
+            else:
+                reply.status = 200
+                reply.read.return_value = (
+                    response if isinstance(response, bytes) else json.dumps(response).encode()
+                )
+            servers.append(server)
+        factory.side_effect = servers
+        return factory, servers
+
+    return prepare
+
+
+def test_tls_checks_hostname_and_does_not_honor_ambient_key_logging(monkeypatch, tmp_path):
+    monkeypatch.setenv("SSLKEYLOGFILE", str(tmp_path / "unwanted"))
+    system = Mock(side_effect=ImportError)
+    monkeypatch.setattr(ibm, "import_module", system)
+    context = ibm._tls()
+    assert context.check_hostname and context.verify_mode == ssl.CERT_REQUIRED
+    assert not context.keylog_filename and not list(tmp_path.iterdir())
+    bundled = Mock()
+    monkeypatch.setattr(ibm.ssl, "SSLContext", Mock(return_value=bundled))
+    client = Mock(return_value=SimpleNamespace(where=lambda: "/trusted/roots.pem"))
+    monkeypatch.setattr(ibm, "import_module", client)
+    assert ibm._tls() is bundled
+    client.assert_called_once_with("certifi")
+    bundled.load_verify_locations.assert_called_once_with(cafile="/trusted/roots.pem")
+
+
+def test_discovery_uses_only_iam_and_global_search_and_filters_secrets(http_stub):
+    first = {
+        "items": [
+            {"crn": _US, "name": "lab", "doc": {**_DOC, "token": _TOKEN}, "tags": [_KEY]},
+            {"crn": _US.replace("us-east", "other"), "name": "unsupported"},
+            {"crn": _US.replace("quantum-computing", "unrelated"), "name": "other"},
+            {"crn": _US + "nested:resource", "name": "not an instance"},
+            {"crn": _US.replace("aaaa", "cccc"), "name": "unallocated"},
+            {"crn": _US.replace("aaaa", "dddd"), "name": "pending", "doc": {"extensions": {}}},
+        ],
+        "search_cursor": "https://not-a-destination.invalid/opaque",
+    }
+    factory, servers = http_stub(_AUTH, first, _PAGE)
+    assert ibm.discover(_KEY) == [
+        {"crn": _EU, "region": "eu-de", "name": "lab"},
+        {"crn": _US, "region": "us-east", "name": "lab"},
+    ]
+    assert [call.args[0] for call in factory.call_args_list] == [
+        "iam.cloud.ibm.com",
+        "api.global-search-tagging.cloud.ibm.com",
+        "api.global-search-tagging.cloud.ibm.com",
+    ]
+    for call, server in zip(factory.call_args_list, servers, strict=True):
+        assert 0 < call.kwargs["timeout"] <= 15 and call.kwargs["context"].check_hostname
+        server.set_debuglevel.assert_called_once_with(0)
+        server.close.assert_called_once()
+        server.getresponse.return_value.close.assert_called_once()
+        server.getresponse.return_value.read.assert_called_once_with(ibm._MAX_BYTES + 1)
+    auth = servers[0].request.call_args
+    assert auth.args == ("POST", "/identity/token")
+    assert auth.kwargs["headers"]["Content-Type"] == "application/x-www-form-urlencoded"
+    assert parse_qs(auth.kwargs["body"].decode()) == {
+        "grant_type": ["urn:ibm:params:oauth:grant-type:apikey"],
+        "apikey": [_KEY],
+    }
+    for server in servers[1:]:
+        args = server.request.call_args
+        assert args.args == ("POST", "/v3/resources/search?limit=100")
+        assert args.kwargs["headers"]["Authorization"] == f"Bearer {_TOKEN}"
+        assert _KEY not in repr(args)
+    assert json.loads(servers[1].request.call_args.kwargs["body"]) == {
+        "query": "service_name:quantum-computing",
+        "fields": ["crn", "name", "doc"],
+    }
+    assert json.loads(servers[2].request.call_args.kwargs["body"]) == {
+        "search_cursor": first["search_cursor"]
+    }
+
+
+@pytest.mark.parametrize(
+    "crn,host", [(_US, "quantum.cloud.ibm.com"), (_EU, "eu-de.quantum.cloud.ibm.com")]
+)
+def test_verify_uses_exact_region_and_crn_and_only_lists_real_hardware(http_stub, crn, host):
+    devices = {
+        "devices": [
+            {"name": "ibm_z", "status": {"name": "online"}, "is_simulator": False},
+            {"name": "ibm_a", "other": _KEY},
+            {"name": "ibm_z"},
+            {"name": "sim", "is_simulator": True},
+            {"name": "mock", "class": "mock"},
+        ]
+    }
+    factory, servers = http_stub(_AUTH, _PAGE, devices)
+    assert ibm.verify(_KEY, crn) == ["ibm_a", "ibm_z"]
+    assert factory.call_count == 3 and factory.call_args.args == (host,)
+    servers[2].request.assert_called_once_with(
+        "GET",
+        "/api/v1/backends",
+        body=None,
+        headers={
+            "Accept": "application/json",
+            "Authorization": f"Bearer {_TOKEN}",
+            "Service-CRN": crn,
+            "IBM-API-Version": "2026-04-15",
+        },
+    )
+
+
+def test_empty_inventory_is_distinct_from_failed_verification(http_stub):
+    http_stub(_AUTH, {"items": []}, _AUTH, _PAGE, {"devices": []})
+    assert ibm.discover(_KEY) == []
+    assert ibm.verify(_KEY, _EU) == []
+
+
+@pytest.mark.parametrize("key", [None, "", " ", "has space", "trailing\n", "á", "0" * 4097])
+def test_invalid_keys_are_rejected_before_transport(http_stub, key):
+    factory, _ = http_stub()
+    with pytest.raises(ConfigError, match="key"):
+        ibm.discover(key)
+    factory.assert_not_called()
+
+
+@pytest.mark.parametrize("instance", [None, "lab", _US + "\r\nX-Extra: injected", _US + "x" * 512])
+def test_only_a_cloud_resource_name_can_select_an_instance(http_stub, instance):
+    factory, _ = http_stub()
+    with pytest.raises(ConfigError, match="Select"):
+        ibm.verify(_KEY, instance)
+    factory.assert_not_called()
+
+
+def test_verify_refreshes_visibility_and_refuses_a_crn_from_another_key(http_stub):
+    factory, _ = http_stub(
+        _AUTH, _PAGE, _AUTH, {"items": [{"crn": _US, "doc": _DOC, "name": "lab"}]}
+    )
+    selection = ibm.discover(_KEY)[0]["crn"]
+    with pytest.raises(ConfigError, match="Refresh"):
+        ibm.verify("different-api-key", selection)
+    assert factory.call_count == 4
+
+
+@pytest.mark.parametrize(
+    "responses,reason",
+    [
+        ([400], "rejected"),
+        ([401], "rejected"),
+        ([_AUTH, 403], "denied"),
+        ([_AUTH, _PAGE, 429], "rate limit"),
+        ([_AUTH, _PAGE, 503], "status"),
+        ([302], "status"),
+        ([_AUTH, 307], "status"),
+        ([_AUTH, _PAGE, 308], "status"),
+        ([TimeoutError(_KEY)], "timed out"),
+        ([ssl.SSLError(_KEY)], "HTTPS"),
+        ([_AUTH, http.client.InvalidURL(_TOKEN)], "HTTPS"),
+        ([b'{"access_token":"a","access_token":"b"}'], "unexpected"),
+        ([b"a" * (ibm._MAX_BYTES + 1)], "unexpected"),
+        ([{"access_token": _KEY}], "unexpected"),
+        ([{"access_token": "token\n"}], "unexpected"),
+        ([{}], "unexpected"),
+        ([_AUTH, {"items": None}], "unexpected"),
+        ([_AUTH, {"items": [None]}], "unexpected"),
+        ([_AUTH, {"items": [{}] * 101}], "unexpected"),
+        ([_AUTH, {"items": [{"crn": _US, "doc": _DOC, "name": _KEY}]}], "unexpected"),
+        ([_AUTH, {"items": [{"crn": _US, "doc": _DOC, "name": _TOKEN}]}], "unexpected"),
+        ([_AUTH, {"items": [{"crn": _US, "doc": _DOC, "name": "invisible\u202e"}]}], "unexpected"),
+        ([_AUTH, {"items": [{"crn": _US, "doc": _DOC, "name": " "}]}], "unexpected"),
+        ([_AUTH, {"items": [{"crn": _US, "doc": _DOC, "name": "x" * 513}]}], "unexpected"),
+        ([_AUTH, {"items": [{}]}], "unexpected"),
+        ([_AUTH, {**_PAGE, "search_cursor": 123}], "unexpected"),
+        ([_AUTH, {**_PAGE, "search_cursor": "x" * 65537}], "unexpected"),
+        (
+            [_AUTH, {**_PAGE, "search_cursor": "repeat"}, {**_PAGE, "search_cursor": "repeat"}],
+            "unexpected",
+        ),
+        ([_AUTH, _PAGE, {}], "unexpected"),
+        ([_AUTH, _PAGE, {"devices": [42]}], "unexpected"),
+        ([_AUTH, _PAGE, {"devices": [{"name": "untrusted/name"}]}], "unexpected"),
+        ([_AUTH, _PAGE, {"devices": [{"name": _TOKEN}]}], "unexpected"),
+    ],
+)
+def test_errors_never_relay_credentials_or_follow_redirects(
+    http_stub, responses, reason, capsys, caplog
+):
+    factory, servers = http_stub(*responses)
+    with pytest.raises(ConfigError, match=reason) as caught:
+        ibm.verify(_KEY, _US)
+    assert factory.call_count == len(servers)
+    assert all(server.close.call_count == 1 for server in servers)
+    assert caught.value.__context__ is None
+    output = repr(caught.value) + str(capsys.readouterr()) + caplog.text
+    assert _TOKEN not in output and _KEY not in output
+
+
+def test_search_has_response_and_time_bounds(http_stub, monkeypatch):
+    monkeypatch.setattr(ibm, "_MAX_PAGES", 1)
+    factory, _ = http_stub(_AUTH, {**_PAGE, "search_cursor": "continue"})
+    with pytest.raises(ConfigError, match="too many"):
+        ibm.discover(_KEY)
+    monkeypatch.setattr(ibm, "time", SimpleNamespace(monotonic=Mock(side_effect=[0, 46])))
+    with pytest.raises(ConfigError, match="timed out"):
+        ibm.discover(_KEY)
+    assert factory.call_count == 2

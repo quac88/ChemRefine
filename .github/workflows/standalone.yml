@@ -141,6 +141,8 @@ jobs:
           Standalone **$EDITION** preview. Python, desktop dependencies and example workflows are included.
           No separate Python installation or Docker is required.
 
+          This release adds IBM Quantum connection setup, SSH worker verification, guided cloud access and task-first workflow design. Choose Compute → IBM Quantum → Find instances to get started.
+
           * **Windows x64** — download the EXE. Run it and open ChemRefine from the Start menu.
           * **macOS 14+** — use the arm64 DMG on Apple silicon, x86_64 on Intel. Drag the app to Applications.
           * **Ubuntu 24.04 x64** — open the DEB with the system installer. For a user-only installation, extract the tar.gz and run ChemRefine or install.sh.

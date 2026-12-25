@@ -6,6 +6,29 @@ departmental desktop and a machine you have already provisioned in the cloud.
 The remote runner never creates or shuts down a VM. A rented VM can continue
 to accrue charges after the workflow finishes.
 
+## Connect from the desktop
+
+1. In **Compute → Add a connection**, choose **SSH workstation**, or **Cloud VM via SSH**
+   for an existing VM. Use a friendly profile name, for example `desk`.
+2. Select a trusted OpenSSH alias or enter a hostname. The menu suggests literal
+   names from `~/.ssh/config` on this computer. Aliases defined in included files
+   can still be typed. Keep your private key in OpenSSH or the local agent.
+3. Set CPU and GPU limits, click **Save target**, then **Test connection**.
+   The check signs in noninteractively and imports the remote worker to verify
+   compatibility. It sends no workflow and starts no calculation.
+4. In **SSH runs**, select a saved target and a clean study directory, then
+   **Review transfer**. Only **Transfer and run** starts the jobs.
+
+An example entry for an existing account in `~/.ssh/config` follows.
+Use the address, login name and port supplied by your administrator.
+
+```sshconfig
+Host lab-box
+    HostName workstation.example.edu
+    User your-login
+    Port 22
+```
+
 ## Prepare both machines
 
 Install the same ChemRefine release on both hosts. The destination needs

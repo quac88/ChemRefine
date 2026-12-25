@@ -205,3 +205,50 @@ def test_water_example_needs_no_system_scratch_directory(tmp_path):
     config = load_config(path)
     assert config.scratch_dir is None
     assert config.output_dir == path.parent.resolve() / "outputs"
+
+
+def test_desktop_copy_uses_home_avoids_collisions_and_preserves_existing_data(
+    tmp_path, monkeypatch
+):
+    from chemrefine import portable_files
+
+    home = tmp_path / "My Home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))
+    monkeypatch.chdir(tmp_path)
+    client = create_app(token="library-test", desktop=True).test_client()
+    first = home / "ChemRefine-first-run"
+    first.mkdir()
+    marker = first / "marker"
+    marker.write_text("keep")
+    assert workflows.suggested_folder("first-run") == "~/ChemRefine-first-run-2"
+    payload = {"identifier": "first-run", "version": "1.0.0"}
+
+    def copy(destination):
+        return client.post(
+            "/api/workflows/copy", headers=_HEADERS, json={**payload, "destination": destination}
+        )
+
+    assert "already exists" in copy(str(first)).get_json()["error"]
+    assert "existing parent" in copy("missing/parent").get_json()["error"]
+    assert copy("Study H₂O").get_json()["path"] == str(home / "Study H₂O" / "input.yaml")
+    assert marker.read_text() == "keep"
+
+    def refuse(*args, **kwargs):
+        raise PermissionError
+
+    monkeypatch.setattr(portable_files, "mkdir_private", refuse)
+    assert "No permission" in copy("unwritable").get_json()["error"]
+
+
+def test_read_only_or_full_home_never_blocks_workflow_browsing(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
+    for n in range(1, 101):
+        suffix = "" if n == 1 else f"-{n}"
+        (tmp_path / f"ChemRefine-full{suffix}").touch()
+    assert workflows.suggested_folder("full") == ""
+    monkeypatch.setenv("HOME", str(tmp_path / "ChemRefine-full"))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path / "ChemRefine-full"))
+    assert workflows.suggested_folder("missing") == ""

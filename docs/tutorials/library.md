@@ -2,8 +2,12 @@
 
 Start from an example that ships with your installation. Search by molecule, method,
 engine or DOI in **Workflow library** in the [local GUI](../workflow/builder.md).
-Filter by engine or choose **Paper examples** to see entries with citations. Check the
-included files, enter a new folder on the displayed host and select **Copy and open in builder**.
+Filter by scientific goal or software, or choose **Paper examples** for entries with
+citations. Check the included files. Select **Copy and open in builder** to create the
+suggested new folder on the displayed host. You can also type a new path or use
+**Browse…** to choose an existing parent folder. A relative folder name in the desktop
+app starts in your home directory. If a destination already exists, choose a different
+name. The copy will never replace an existing folder.
 
 ## Find and copy a workflow
 

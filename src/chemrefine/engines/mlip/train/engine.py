@@ -111,6 +111,7 @@ class MlipTrainEngine(MlipBackend):
     """Train an MLIP on the previous step's structures; pass the structures through."""
 
     name: ClassVar[str] = "mlip-train"
+    starter_operation: ClassVar[str] = "train"
     label: ClassVar[str] = "MLIP training"
     template_suffix: ClassVar[str] = "yaml"
     """The trainer's own config, rendered rather than patched — and the extension says so.

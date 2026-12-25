@@ -172,6 +172,62 @@ function sessionToken() {
   return fromUrl;
 }
 
+// Presentation only. Available tasks and compatible implementations are always
+// read from this installation's engine descriptors, including new plug-ins.
+const TASK_DESCRIPTIONS = {
+  sp: ["Single-point energy", "Molecular geometry", "Energy at fixed coordinates"],
+  opt_sp: ["Geometry optimization", "Starting geometry", "Optimized geometry and energy"],
+  freq: [
+    "Vibrational frequencies",
+    "Reference geometry",
+    "Vibrational frequencies and normal modes",
+  ],
+  goat: ["Conformer search", "Starting geometry", "Candidate conformers and energies"],
+  pes: ["Potential energy scan", "Geometry and scan coordinates", "Energy profile along the scan"],
+  docker: ["Molecular docking", "Host and guest structures", "Candidate binding poses"],
+  solvator: ["Explicit solvation", "Solute and solvent specification", "Solvated structures"],
+  train: [
+    "Train a potential",
+    "Labeled training structures",
+    "Model checkpoint and original structures",
+  ],
+  properties: [
+    "Electronic properties",
+    "Electronic model or earlier state",
+    "Selected observables",
+  ],
+  dynamics: ["Quantum dynamics", "Initial state and model", "Time-dependent observables"],
+  circuit_analysis: [
+    "Circuit analysis",
+    "Circuit or earlier calculation",
+    "Circuit analysis report",
+  ],
+  resources: [
+    "Quantum resource estimate",
+    "Problem or circuit specification",
+    "Resource estimates",
+  ],
+  "@template": [
+    "Use template or default",
+    "Configured inputs",
+    "Defined by the template or method",
+  ],
+};
+
+function operationKey(value) {
+  return String(value ?? "")
+    .toLowerCase()
+    .replaceAll("+", "_");
+}
+
+function taskDescription(key) {
+  if (!key) return { title: "Choose a task", input: "", result: "" };
+  const [title, input, result] = Object.hasOwn(TASK_DESCRIPTIONS, key)
+    ? TASK_DESCRIPTIONS[key]
+    : [key, "Configured inputs", "See software settings"];
+  return { title, input, result };
+}
+
 function desktopLink(event) {
   const link = event.target.closest?.("a[href]");
   if (!link || (link.protocol === "https:" && link.target === "_blank")) return;
@@ -199,6 +255,8 @@ function builder() {
     cfg: { steps: [] },
     execRows: [],
     stepKeys: [], // stable per-card identity; see rekeySteps()
+    fromTemplate: {},
+    taskReviews: {},
     methodDrafts: {}, // Unparseable JSON stays on its own card, outside the YAML.
     _uid: 0,
     // One entry per drawn label: its sprite, its texture height, the atom it names, and how
@@ -212,7 +270,7 @@ function builder() {
     // through showTab() rather than assigned inline: the asset guards resolve a bare name
     // in an expression only when it is dotted or called, so `x-show="leftTab === 'agent'"`
     // and `@click="leftTab = 'agent'"` would both be checked by nothing at all.
-    tabs: { left: "builder", right: "yaml" },
+    tabs: { left: "builder", right: "plan" },
     report: null,
     flash: "",
     savedPath: null,
@@ -305,6 +363,7 @@ function builder() {
       scope: "All",
       query: "",
       engine: "",
+      category: "",
       selected: "",
       destination: "",
       message: "",
@@ -394,6 +453,169 @@ function builder() {
       }
     },
     fit: { generation: 0, busy: false, resources: [], message: "" },
+    ibm: {
+      legacy: false,
+      instances: [],
+      selected: "",
+      busy: false,
+      message: "",
+      linked: "",
+      revision: 0,
+    },
+    sshSetup: { aliases: [], checked: "", message: "", busy: false, revision: 0 },
+    async privateRequest(route, body) {
+      if (!this.desktopMode || this.staticMode) return null;
+      this.flash = "";
+      try {
+        const response = await fetch("/api/compute/" + route, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "X-ChemRefine-Token": this.token },
+          cache: "no-store",
+          mode: "same-origin",
+          referrerPolicy: "same-origin",
+          credentials: "omit",
+          redirect: "error",
+          body: JSON.stringify(body),
+        });
+        const reply = await response.json();
+        if (response.ok) return reply;
+        this.flash = reply.error || "Connection failed. Please try again.";
+      } catch {
+        this.flash = "Could not reach ChemRefine. Reopen the desktop application and try again.";
+      }
+      return null;
+    },
+    resetIBM(keepKey = false) {
+      if (!keepKey && this.$refs?.ibmKey) this.$refs.ibmKey.value = "";
+      const state = this.ibm;
+      Object.assign(state, {
+        instances: [],
+        selected: "",
+        busy: false,
+        linked: "",
+        message: "",
+        revision: state.revision + 1,
+      });
+      this.compute.message = "";
+    },
+    chooseIBMMode() {
+      this.resetIBM();
+      this.ibm.legacy = !this.ibm.legacy;
+      this.connection.account = "";
+      this.connection.instance = "";
+    },
+    ibmResult(devices) {
+      return devices.length
+        ? "Available devices · " + devices.join(", ")
+        : "Access verified. This instance has no devices available.";
+    },
+    async connectIBM() {
+      const state = this.ibm;
+      if (
+        this.page !== "compute" ||
+        !this.desktopMode ||
+        this.staticMode ||
+        state.busy ||
+        this.compute.busy ||
+        this.connection.kind !== "ibm" ||
+        state.legacy
+      )
+        return;
+      const input = this.$refs?.ibmKey;
+      if (!input?.value?.trim()) {
+        state.message = "Paste your IBM Cloud API key first.";
+        return;
+      }
+      const connecting = state.instances.length > 0;
+      const instance = state.selected;
+      if (connecting && !state.instances.some((r) => r.crn === instance)) {
+        state.message = "Select one instance to connect.";
+        return;
+      }
+      const revision = ++state.revision;
+      const name = this.connection.name.trim() || "ibm-quantum";
+      state.busy = true;
+      state.message = connecting
+        ? "Checking device access…"
+        : "Finding your IBM Quantum instances…";
+      try {
+        const reply = connecting
+          ? await this.privateRequest("ibm-connect", { name, key: input.value.trim(), instance })
+          : await this.privateRequest("ibm-instances", { key: input.value.trim() });
+        if (state.revision !== revision) return;
+        if (!reply) {
+          state.message = this.flash;
+          return;
+        }
+        if (!connecting) {
+          state.instances = reply.instances;
+          state.selected = reply.instances.length === 1 ? reply.instances[0].crn : "";
+          state.message = reply.instances.length
+            ? ""
+            : "No instances found. Create one in IBM Quantum or check your account permissions.";
+          return;
+        }
+        input.value = "";
+        state.instances = [];
+        state.selected = "";
+        state.linked = name;
+        this.connection.name = "";
+        state.message = this.ibmResult(reply.backends);
+        if (await this.refreshCompute()) {
+          this.compute.checked = name;
+          this.compute.result = state.message;
+        }
+      } finally {
+        if (state.revision === revision) state.busy = false;
+      }
+    },
+    async openSshSetup() {
+      this.connection.kind = "ssh";
+      await this.showPage("compute");
+      await this.connectionChanged();
+      this.$nextTick?.(() => this.$refs?.sshHost?.focus());
+    },
+    async connectionChanged() {
+      this.resetIBM();
+      this.ibm.legacy = false;
+      this.connection.account = "";
+      this.connection.instance = "";
+      this.connection.host = "";
+      const setup = this.sshSetup;
+      const revision = ++setup.revision;
+      Object.assign(setup, { checked: "", message: "", aliases: [], busy: false });
+      if (this.connection.kind === "elastic") {
+        this.connection.kind = "ibm";
+        await this.showPage("cloud");
+      } else if (this.desktopMode && ["ssh", "cloud"].includes(this.connection.kind)) {
+        const reply = await this.api("GET", "/api/compute/ssh-aliases", undefined, { quiet: true });
+        if (revision === setup.revision) setup.aliases = reply?.aliases || [];
+      }
+    },
+    async testSSH(machine) {
+      const setup = this.sshSetup;
+      if (this.page !== "compute" || !machine.host || setup.busy || !this.supports("remote"))
+        return;
+      const revision = ++setup.revision;
+      Object.assign(setup, {
+        checked: machine.name,
+        message: "Checking the SSH login and remote worker…",
+        busy: true,
+      });
+      try {
+        const reply = await this.api("POST", "/api/compute/ssh-check", { name: machine.name });
+        if (setup.revision !== revision) return;
+        setup.message = reply
+          ? "SSH verified · ChemRefine " + reply.version + " is ready. Review a folder in SSH runs."
+          : this.flash;
+        if (reply) {
+          this.clearSSH();
+          this.ssh.name = machine.name;
+        }
+      } finally {
+        if (revision === setup.revision) setup.busy = false;
+      }
+    },
     connection: {
       kind: "ibm",
       name: "",
@@ -619,28 +841,159 @@ function builder() {
     // Paid work is separate from ordinary Run. Only reviewing a particular
     // folder and profile can supply a one-time launch approval.
     cloudProviders: [
-      { id: "aws", title: "Amazon Web Services", region: "us-east-1", setup: "aws configure" },
-      { id: "runpod", title: "RunPod", region: "US", setup: "runpod config" },
-      { id: "do", title: "DigitalOcean", region: "nyc3", setup: "doctl auth init" },
+      {
+        id: "aws",
+        title: "Amazon Web Services",
+        region: "us-east-1",
+        identity:
+          "Use a dedicated AWS profile on this host. Sign in to your organization’s AWS account and confirm the intended role.",
+        setup: "aws configure",
+      },
+      {
+        id: "runpod",
+        title: "RunPod",
+        region: "US",
+        identity:
+          "Use the RunPod account configured on this host. Select a country code for GPU workers.",
+        setup: "runpod config",
+        scope: "catalog:read",
+        prefix: "rpa_",
+        keyGuide: "https://docs.runpod.io/get-started/api-keys",
+      },
+      {
+        id: "do",
+        title: "DigitalOcean",
+        region: "nyc3",
+        identity:
+          "Use a dedicated doctl context on this host. Verify the intended team before launching Droplets.",
+        setup: "doctl auth init",
+        scope: "regions:read",
+        prefix: "dop_v1_",
+        keyGuide: "https://docs.digitalocean.com/reference/api/create-personal-access-token/",
+      },
       {
         id: "gcp",
         title: "Google Compute Engine",
         region: "us-central1",
+        identity:
+          "Use this host’s Google Cloud application default credentials. Select a project with Compute Engine enabled.",
         setup: "gcloud init\ngcloud auth application-default login",
       },
       {
         id: "azure",
         title: "Microsoft Azure",
         region: "eastus",
+        identity:
+          "Use the Azure CLI account on this host. Select the subscription intended for these workers.",
         setup: "az login\naz account set --subscription SUBSCRIPTION",
       },
       {
         id: "oci",
         title: "Oracle Cloud Infrastructure",
         region: "us-ashburn-1",
+        identity:
+          "Use the OCI profile on this host. Verify its tenancy, compartment and region before launching.",
         setup: "oci setup config",
       },
     ],
+    cloudSetup: {
+      limits: false,
+      remember: false,
+      regions: [],
+      message: "",
+      hostMessage: "",
+      hostOK: false,
+      busy: false,
+      generation: 0,
+    },
+    clearCloudSetup() {
+      const s = this.cloudSetup;
+      if (this.$refs?.cloudKey) this.$refs.cloudKey.value = "";
+      Object.assign(s, {
+        limits: false,
+        remember: false,
+        regions: [],
+        message: "",
+        hostMessage: "",
+        hostOK: false,
+        busy: false,
+        generation: s.generation + 1,
+      });
+    },
+    cloudLimits() {
+      if (this.cloudSetup.busy || this.cloud.busy) return;
+      if (this.$refs?.cloudKey?.value) {
+        this.cloudSetup.message = "Check the key or clear the field before continuing.";
+        return;
+      }
+      this.cloudSetup.limits = true;
+      this.cloud.formMessage = "";
+    },
+    async checkCloudAccount(action) {
+      const s = this.cloudSetup;
+      if (this.page !== "cloud" || !this.desktopMode || this.staticMode || s.busy || s.limits)
+        return;
+      const vendor = this.currentVendor();
+      const host = action === "host";
+      if (host ? !this.supports("cloud") : !vendor.scope) return;
+      const body = { action, provider: vendor.id };
+      if (
+        action === "forget" &&
+        !window.confirm(
+          `Forget the saved ${vendor.title} catalog key on this computer? Profiles and running workers will be kept.`,
+        )
+      )
+        return;
+      if (!host) {
+        // Keep secrets outside reactive state, profile data and browser storage.
+        const input = this.$refs?.cloudKey;
+        if (action === "catalog") {
+          if (!input?.value) {
+            s.message = "Paste a key first or choose Use saved key.";
+            return;
+          }
+          body.key = input.value;
+          body.remember = s.remember;
+        }
+        if (input) input.value = "";
+        s.regions = [];
+      }
+      const generation = ++s.generation;
+      const message = host ? "hostMessage" : "message";
+      if (host) s.hostOK = false;
+      s.busy = true;
+      s[message] = action === "forget" ? "Removing saved key…" : "Checking access…";
+      try {
+        const reply = await this.privateRequest("cloud-connect", body);
+        if (
+          generation !== s.generation ||
+          this.page !== "cloud" ||
+          vendor.id !== this.elastic.provider
+        )
+          return;
+        if (!reply) {
+          s[message] = this.flash;
+        } else if (host) {
+          s.hostOK = true;
+          s.hostMessage =
+            "SkyPilot verified compute access. Check capacity and prices before launch.";
+        } else if (action === "forget") {
+          s.message = "Catalog key removed from this computer.";
+        } else {
+          s.regions = reply.regions;
+          if (!s.regions.includes(this.elastic.region)) this.elastic.region = "";
+          const storage =
+            !reply.saved && body.remember
+              ? "Could not save the key. Unlock your credential store and retry to remember it."
+              : reply.saved
+                ? "Using a saved key."
+                : "Key used once.";
+          s.message = `Catalog access verified. ${s.regions.length} region${s.regions.length === 1 ? "" : "s"}. ${storage}`;
+        }
+      } finally {
+        if (generation === s.generation) s.busy = false;
+      }
+    },
     elastic: {
       provider: "aws",
       name: "",
@@ -675,6 +1028,7 @@ function builder() {
       return `python -m pip install 'skypilot[${this.elastic.provider}]==0.15.0'`;
     },
     switchProvider() {
+      this.clearCloudSetup();
       const gpu = this.elastic.provider === "runpod";
       Object.assign(this.elastic, {
         region: "",
@@ -737,7 +1091,8 @@ function builder() {
           this.clearReview();
           this.cloud.name = p.name;
           this.elastic.name = "";
-          this.cloud.formMessage = "Profile saved. Test access before launching.";
+          this.clearCloudSetup();
+          this.cloud.formMessage = "Profile saved. Test launch access before starting workers.";
         } else this.cloud.formMessage = this.compute.message;
       } finally {
         this.cloud.busy = false;
@@ -1587,8 +1942,14 @@ function builder() {
       this.clearPoolReview();
       this.clearFit();
       this.clearExecutions();
+      this.clearCloudSetup();
       this.cloud.refreshId++;
       clearTimeout(this.cloud.timer);
+      if (this.page === "compute" && page !== "compute") {
+        this.resetIBM();
+        this.sshSetup.revision++;
+        this.sshSetup.busy = false;
+      }
       this.page = page;
       if (page === "projects")
         await this.connectTeam(false, this.team.remote ? "" : this.team.project);
@@ -1609,14 +1970,35 @@ function builder() {
     libraryEngines() {
       return Array.from(new Set(this.library.rows.flatMap((entry) => entry.engines))).sort();
     },
+    libraryCategories() {
+      return Array.from(new Set(this.library.rows.map((entry) => entry.category))).sort();
+    },
+    libraryTasks(row) {
+      return (row?.operations || []).map((name) => {
+        const engine = this.schema.engines?.[name];
+        return taskDescription(engine ? engine.starter_operation || "@template" : name).title;
+      });
+    },
+    librarySequence(row) {
+      const tasks = this.libraryTasks(row);
+      const output = [];
+      for (const title of tasks) {
+        if (output.at(-1)?.title === title) output.at(-1).count++;
+        else output.push({ title, count: 1 });
+      }
+      return output
+        .map(({ title, count }) => (count === 1 ? title : title + " × " + count))
+        .join(" → ");
+    },
     workflowMatches() {
-      const { rows, engine, query, scope } = this.library;
+      const { rows, engine, query, scope, category } = this.library;
       const words = query.toLowerCase().trim().split(/\s+/);
-      return rows.filter(({ xyz: _xyz, ...item }) => {
+      return rows.filter(({ xyz: _xyz, suggested_folder: _folder, ...item }) => {
+        if (category && item.category !== category) return false;
         if (engine && !item.engines.includes(engine)) return false;
         if (scope === "Paper examples" && !item.doi) return false;
         if (scope === "CPU only" && item.gpu) return false;
-        const text = Object.values(item).join(" ").toLowerCase();
+        const text = [...Object.values(item), ...this.libraryTasks(item)].join(" ").toLowerCase();
         return words.every((word) => text.includes(word));
       });
     },
@@ -1624,9 +2006,21 @@ function builder() {
       const found = this.workflowMatches();
       return found.find((item) => item.id === this.library.selected) || found[0];
     },
+    async pickWorkflowParent() {
+      const row = this.chosenWorkflow();
+      if (!row) return;
+      await this.openBrowse({
+        mode: "folder",
+        title: "Choose a parent folder for the new study",
+        onPick: (path) => {
+          this.library.destination = joinPath(path, row.suggested_folder?.slice(2) || row.id);
+          this.library.message = "";
+        },
+      });
+    },
     async copyExample() {
       const row = this.chosenWorkflow();
-      const dir = this.library.destination.trim();
+      const dir = this.library.destination.trim() || row?.suggested_folder;
       if (!row || this.library.copying || !dir) return;
       const changed = this.savedPath
         ? this.dirty()
@@ -1639,20 +2033,31 @@ function builder() {
       this.library.message = "";
       this.library.copying = true;
       try {
-        const result = await this.api("POST", "/api/workflows/copy", {
-          identifier: row.id,
-          version: row.version,
-          destination: dir,
-        });
+        const result = await this.api(
+          "POST",
+          "/api/workflows/copy",
+          {
+            identifier: row.id,
+            version: row.version,
+            destination: dir,
+          },
+          {
+            quiet: true,
+            onFailure: (error) => {
+              this.library.message = error.error || "";
+            },
+          },
+        );
         if (!result) {
-          this.library.message = this.flash;
+          this.library.message ||= "Could not reach the application. Reconnect and try again.";
           return;
         }
         if (await this.loadConfigFrom(result.path, { reason: "open", force: true })) {
           this.library.destination = "";
+          this.library.rows = []; // Refresh the suggested unused folder on the next visit.
           this.page = "builder";
           this.showTab("left", "builder");
-          this.showTab("right", "yaml");
+          this.showTab("right", "plan");
           this.flash = "Working copy opened. Review paths, software and templates before running.";
         } else this.library.message = `Copy saved at ${result.path}. ${this.flash}`;
       } finally {
@@ -1846,6 +2251,8 @@ function builder() {
       this.compute.selected = this.compute.selected === machine.name ? "" : machine.name;
     },
     async saveConnection() {
+      if (this.connection.kind === "ibm" && this.desktopMode && !this.ibm.legacy)
+        return this.connectIBM();
       const { name, kind, host, cores, gpus, account, instance } = this.connection;
       const profile = { name: name.trim(), kind };
       if (kind === "ibm")
@@ -1859,15 +2266,27 @@ function builder() {
         Object.assign(this.connection, { name: "", account: "", instance: "", host: "" });
         this.compute.message =
           kind === "ibm" ? "Reference saved. Test access to verify it." : "Target saved.";
+        if (profile.host) {
+          this.ssh.name = profile.name;
+          this.sshSetup.checked = "";
+          this.compute.message = "Target saved. Choose Test connection under Execution targets.";
+        }
       }
     },
     async unlink(item) {
       const message =
         item.kind === "ibm"
-          ? "The IBM SDK will keep the saved account."
+          ? item.account?.startsWith("desktop-ibm-")
+            ? "This also deletes the local key for this profile. Your IBM account stays active."
+            : "The IBM SDK will keep the saved account."
           : "Running jobs will continue.";
       if (!window.confirm(`Remove ${item.name}? ${message}`)) return;
-      await this.updateInventory("DELETE", `/api/compute/${encodeURIComponent(item.name)}`);
+      if (await this.updateInventory("DELETE", `/api/compute/${encodeURIComponent(item.name)}`)) {
+        if (this.ibm.linked === item.name) this.resetIBM();
+        this.sshSetup.revision++;
+        this.sshSetup.busy = false;
+        this.sshSetup.checked = "";
+      }
     },
     async checkService(service) {
       if (this.compute.busy) return;
@@ -1877,9 +2296,7 @@ function builder() {
       this.compute.result = "Checking access…";
       try {
         const reply = await this.api("POST", "/api/compute/check", { name: service.name });
-        this.compute.result = reply
-          ? reply.backends.join(", ") || "No available devices"
-          : this.flash;
+        this.compute.result = reply ? this.ibmResult(reply.backends) : this.flash;
       } finally {
         this.compute.busy = false;
       }
@@ -2067,6 +2484,12 @@ function builder() {
     },
 
     // ---------------- schema-derived field lists ----------------
+    setStudyInput(value) {
+      this.setTop(
+        this.topFields.find((field) => field.key === "input"),
+        value,
+      );
+    },
     get topFields() {
       if (!this.schema) return [];
       // Presentation order only (the emitted YAML uses the schema's canonical order):
@@ -2089,6 +2512,129 @@ function builder() {
       return fieldSpecs(this.schema.config, ["steps", "executables"]).sort(
         (a, b) => (rank[a.key] ?? 99) - (rank[b.key] ?? 99),
       );
+    },
+    // The task is the operation already carried in YAML. Only the unresolved
+    // "use template" choice needs transient state while software is unassigned.
+    taskKey(step, index) {
+      if (step.operation) return operationKey(step.operation);
+      if (!step.engine) return this.fromTemplate[this.stepKeys[index]] ? "@template" : "";
+      const descriptor = this.descriptorFor(step);
+      if (descriptor?.capabilities?.includes("artifact") && descriptor.starter_operation)
+        return descriptor.starter_operation;
+      const defaults = Object.entries(descriptor?.operation_profiles || {});
+      return defaults.find(([, profile]) => profile.default)?.[0] || "@template";
+    },
+    taskChoices(step, index) {
+      const codes = new Set(this.schema.operations || []);
+      for (const d of Object.values(this.schema.engines || {})) {
+        for (const op of d.operations || []) codes.add(op);
+        if (d.starter_operation) codes.add(d.starter_operation);
+      }
+      const current = this.taskKey(step, index);
+      if (current) codes.add(current);
+      codes.add("@template");
+      const order = new Set([...Object.keys(TASK_DESCRIPTIONS), ...codes]);
+      return Array.from(order).filter((code) => codes.has(code));
+    },
+    canImplement(engine, task) {
+      const descriptor = this.schema.engines?.[foldEngineName(engine)];
+      return (
+        !!descriptor &&
+        (task === "@template" ||
+          descriptor.operations?.includes(task) ||
+          descriptor.starter_operation === task)
+      );
+    },
+    choicesForTask(step, index) {
+      const task = this.taskKey(step, index);
+      if (!task) return [];
+      // Include a saved selection even when a plugin is missing or the input
+      // uses a custom script label. Never silently substitute the first match.
+      return this.engineNamesFor(step).filter(
+        (engine) =>
+          foldEngineName(engine) === foldEngineName(step.engine) || this.canImplement(engine, task),
+      );
+    },
+    taskDetails(step, index) {
+      return taskDescription(this.taskKey(step, index));
+    },
+    softwareTitle(engine) {
+      const descriptor = this.schema.engines?.[foldEngineName(engine)];
+      if (!descriptor) return engine ? engine + " (unavailable)" : "Choose software";
+      const label = descriptor.label;
+      if (!label) return engine;
+      const sameName =
+        label.toLowerCase().replaceAll("-", "") === engine.toLowerCase().replaceAll("-", "");
+      return sameName ? label : label + " · " + engine;
+    },
+    taskHelp(step, index) {
+      if (!step.engine)
+        return "Select software for this task. Check its availability on the worker before running.";
+      const descriptor = this.descriptorFor(step);
+      if (!descriptor)
+        return "This software is absent from the registry. Choose an available implementation.";
+      const task = this.taskKey(step, index);
+      if (task === "@template")
+        return "The template or software default determines this calculation.";
+      if (!descriptor.operations?.length)
+        return "The template defines the calculation. The task name serves as a label.";
+      if (!this.canImplement(step.engine, task))
+        return "This software does not declare the selected task. Review the saved operation.";
+      if (descriptor.template_driven)
+        return "Check that your template requests this calculation before running.";
+      return "Choose a method and review its inputs below.";
+    },
+    chooseTask(index, task) {
+      const step = this.cfg.steps[index];
+      const key = this.stepKeys[index];
+      if (task === this.taskKey(step, index)) return;
+      if (step.engine && !this.canImplement(step.engine, task)) delete step.engine;
+      if (task === "@template") {
+        delete step.operation;
+        this.fromTemplate[key] = true;
+      } else {
+        step.operation = task;
+        delete this.fromTemplate[key];
+      }
+      if (step.options || step.template || step.nms || this.savedPath) this.taskReviews[key] = true;
+      this.syncYaml();
+    },
+    resetTaskSettings(index) {
+      if (
+        !window.confirm(
+          "Clear the template override, software options and mode sampling for this step? Template files on disk will be kept.",
+        )
+      )
+        return;
+      const step = this.cfg.steps[index];
+      delete step.template;
+      delete step.options;
+      delete step.nms;
+      delete this.methodDrafts[this.stepKeys[index]];
+      this.syncYaml();
+    },
+    reviewTask(index) {
+      this.showTab("left", "builder");
+      this.$nextTick(() => {
+        const card = document.getElementById("task-" + this.stepKeys[index]);
+        if (!card) return;
+        card.open = true;
+        card.scrollIntoView({ block: "start" });
+        card.querySelector("select")?.focus({ preventScroll: true });
+      });
+    },
+    planSelection(step) {
+      const sample = step.sample;
+      if (!sample) return "";
+      const method = {
+        min: "Lowest energies",
+        max: "Highest energies",
+        boltzmann: "Boltzmann selection",
+      };
+      const rule = method[sample.method] || sample.method || "Selection";
+      if (sample.count != null) return rule + " · " + sample.count + " structures";
+      if (sample.percent_cumulative != null) return rule + " · " + sample.percent_cumulative + "%";
+      return rule;
     },
     descriptorFor(step) {
       // The step's engine as the config reads it — `engine:` in any case — so a step
@@ -2267,8 +2813,12 @@ function builder() {
       this.syncYaml();
     },
     setEngine(index, engine) {
-      delete this.methodDrafts[this.stepKeys[index]];
-      this.cfg.steps[index].engine = engine;
+      const step = this.cfg.steps[index];
+      const key = this.stepKeys[index];
+      if (step.engine || step.options || step.template || this.savedPath)
+        this.taskReviews[key] = true;
+      delete this.fromTemplate[key];
+      step.engine = engine;
       this.syncYaml();
     },
     setOption(index, field, raw) {
@@ -2355,17 +2905,14 @@ function builder() {
     },
 
     addStep() {
-      // A new step takes the previous step's engine; the first one has none until you
-      // choose, rather than one picked for you. No key at all rather than `undefined`:
-      // the YAML dump refuses an undefined value.
-      const step = { step: this.cfg.steps.length + 1 };
-      const engine = this.cfg.steps.at(-1)?.engine;
-      if (engine) step.engine = engine;
-      this.cfg.steps.push(step);
+      // Each task can require different software, including within a single study.
+      this.cfg.steps.push({ step: this.cfg.steps.length + 1 });
       this.stepKeys.push(++this._uid);
       this.syncYaml();
     },
     removeStep(index) {
+      delete this.fromTemplate[this.stepKeys[index]];
+      delete this.taskReviews[this.stepKeys[index]];
       delete this.methodDrafts[this.stepKeys[index]];
       this.cfg.steps.splice(index, 1);
       this.stepKeys.splice(index, 1);
@@ -2385,6 +2932,8 @@ function builder() {
       // on whatever lands there. These ids follow the step object instead.
       this.stepKeys = this.cfg.steps.map(() => ++this._uid);
       this.methodDrafts = {};
+      this.fromTemplate = {};
+      this.taskReviews = {};
     },
     renumber() {
       this.cfg.steps.forEach((step, i) => {
@@ -3606,6 +4155,10 @@ function builder() {
       // basename here would take that decision away from it: typing an absolute path in
       // save mode would write the file into whatever directory the listing happens to be
       // showing.
+      if (this.browse.mode === "folder") {
+        await this.navigate(typed);
+        return;
+      }
       await this.pickFile({ path: typed, name: typed });
     },
     pickHere() {

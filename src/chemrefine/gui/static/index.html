@@ -106,6 +106,12 @@
             <input type="search" x-model="library.query" aria-label="Search workflows"
                    placeholder="Method, molecule, author or DOI">
           </label>
+          <select x-model="library.category" aria-label="Filter by scientific goal">
+            <option value="">All goals</option>
+            <template x-for="category in libraryCategories()" :key="category">
+              <option :value="category" :selected="library.category === category" x-text="category"></option>
+            </template>
+          </select>
           <select x-model="library.engine" aria-label="Filter by engine">
             <option value="">All engines</option>
             <template x-for="engine in libraryEngines()" :key="engine">
@@ -123,7 +129,7 @@
         <div class="workflow-list">
           <template x-for="entry in workflowMatches()" :key="entry.id">
             <button type="button" class="workflow-item" :aria-pressed="chosenWorkflow()?.id === entry.id"
-                    @click="library.selected = entry.id">
+                    @click="library.selected = entry.id; library.message = ''">
               <span class="catalog-icon" :class="entry.gpu ? 'gpu' : ''">
                 <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linejoin="round" aria-hidden="true">
                   <path d="M9 7l6 3m-6 7 6-3M6 10v4"/><circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="12" r="3"/>
@@ -152,7 +158,8 @@
           <p x-text="chosenWorkflow()?.description"></p>
           <dl class="facts">
             <dt>Input</dt><dd x-text="chosenWorkflow()?.input"></dd>
-            <dt>Engines</dt><dd x-text="chosenWorkflow()?.engines.join(', ')"></dd>
+            <dt>Tasks</dt><dd x-text="librarySequence(chosenWorkflow())"></dd>
+            <dt>Software</dt><dd x-text="chosenWorkflow()?.engines.join(', ')"></dd>
             <dt>Compute</dt><dd x-text="chosenWorkflow()?.gpu ? 'CPU + CUDA GPU' : 'CPU'"></dd>
             <dt>Source</dt><dd>
               <!-- biome-ignore lint/a11y/useValidAnchor: Alpine binds the catalog DOI below. -->
@@ -168,10 +175,13 @@
           </details>
           <button type="button" class="text-action" @click="teamFromLocal('workflow')">Register in project →</button>
           <form @submit.prevent="copyExample()">
-            <label>New folder on <span x-text="serverHost"></span>
-              <input type="text" required x-model="library.destination" :placeholder="'~/' + chosenWorkflow()?.id" autocomplete="off">
-            </label>
-            <button class="primary-wide" type="submit" :disabled="library.copying" x-text="library.copying ? 'Copying…' : 'Copy and open in builder  →'"></button>
+            <div class="copy-location">
+              <label for="new-study">New folder on <span x-text="serverHost"></span></label>
+              <button type="button" class="text-action" @click="pickWorkflowParent()">Browse…</button>
+            </div>
+            <input type="text" id="new-study" x-model="library.destination" @input="library.message = ''"
+                   :placeholder="chosenWorkflow()?.suggested_folder || 'Enter a new folder path'" autocomplete="off">
+            <button class="primary-wide" type="submit" :disabled="library.copying || (!library.destination.trim() && !chosenWorkflow()?.suggested_folder)" x-text="library.copying ? 'Copying…' : 'Copy and open in builder  →'"></button>
             <span class="feedback" role="alert" x-show="library.message" x-text="library.message"></span>
           </form>
         </div>
@@ -236,8 +246,11 @@
                 <b x-text="targetName(machine)"></b>
                 <span x-text="targetSummary(machine)"></span>
                 <span x-show="machine.host">SSH transfer · review in SSH runs below</span>
+                <span x-show="machine.host && sshSetup.checked === machine.name" role="status" x-text="sshSetup.message"></span>
                 <span x-show="machine.kind === 'slurm' && !compute.machine.slurm">sbatch missing on this host</span>
               </div>
+              <button type="button" class="secondary" x-show="machine.host" :disabled="!supports('remote') || sshSetup.busy"
+                      @click="testSSH(machine)">Test connection</button>
               <button type="button" class="secondary" x-show="!machine.host" :disabled="!canSelect(machine)"
                       :aria-pressed="compute.selected === machine.name" @click="selectCompute(machine)"
                       x-text="compute.selected === machine.name ? 'Selected' : 'Select'"></button>
@@ -300,7 +313,8 @@
           <template x-for="service in compute.services" :key="service.name">
             <div class="resource">
               <div class="item-main"><b x-text="service.name"></b>
-                <span x-text="'IBM Quantum · ' + service.account"></span>
+                <span x-text="service.account.startsWith('desktop-ibm-') ? 'IBM Quantum · Saved on this device' : 'IBM Quantum · ' + service.account"></span>
+                <span x-text="'Runtime account_name · chemrefine:' + service.name"></span>
                 <span x-text="service.instance"></span>
                 <span x-show="compute.checked === service.name" x-text="compute.result"></span>
               </div>
@@ -315,18 +329,65 @@
         <h2>Add a connection</h2>
         <form @submit.prevent="saveConnection()">
           <label>Connection type
-            <select x-model="connection.kind" @change="compute.message = ''">
+            <select x-model="connection.kind" :disabled="ibm.busy" @change="connectionChanged()">
               <option value="ibm">IBM Quantum</option>
               <option value="local">Local CPU / GPU</option>
               <option value="slurm">Slurm on this host</option>
               <option value="ssh">SSH workstation</option>
               <option value="cloud">Cloud VM via SSH</option>
+              <option value="elastic">Cloud provider account…</option>
             </select>
           </label>
-          <label>Profile name
-            <input required maxlength="64" pattern="[A-Za-z0-9][A-Za-z0-9_.\-]*" x-model="connection.name" placeholder="e.g. lab-compute" autocomplete="off">
+          <label x-show="connection.kind !== 'ibm' || !ibm.linked">Profile name
+            <input :required="connection.kind !== 'ibm' || !desktopMode || ibm.legacy" :disabled="ibm.busy" maxlength="64"
+                   pattern="[A-Za-z0-9][A-Za-z0-9_.\-]*" x-model="connection.name"
+                   :placeholder="connection.kind === 'ibm' && desktopMode && !ibm.legacy ? 'ibm-quantum' : 'e.g. lab-compute'" autocomplete="off">
           </label>
-          <template x-if="connection.kind === 'ibm'">
+          <template x-if="connection.kind === 'ibm' && desktopMode && !ibm.legacy">
+            <div class="ibm-wizard">
+              <template x-if="!ibm.linked">
+                <div>
+                  <div class="ibm-progress">
+                    <span :class="{active: !ibm.instances.length}">1 · API key</span>
+                    <span :class="{active: ibm.instances.length}">2 · Instance</span>
+                    <span>3 · Connected</span>
+                  </div>
+                  <label x-show="!ibm.instances.length">IBM Cloud API key
+                    <input type="password" x-ref="ibmKey" maxlength="4096" placeholder="Paste your API key" autocomplete="off"
+                           autocapitalize="off" spellcheck="false" :disabled="ibm.busy" @input="resetIBM(true)">
+                  </label>
+                  <p class="help" x-show="!ibm.instances.length">Create a key on the
+                    <a href="https://quantum.cloud.ibm.com/" target="_blank" rel="noopener noreferrer">IBM Quantum dashboard</a>.
+                    Discovery only reads the instances your key can access.</p>
+                  <template x-if="ibm.instances.length">
+                    <div>
+                      <div class="group-title">Select an instance</div>
+                      <div class="ibm-instances">
+                        <template x-for="row in ibm.instances" :key="row.crn">
+                          <button type="button" class="ibm-instance" :aria-pressed="ibm.selected === row.crn"
+                                  :disabled="ibm.busy" @click="ibm.selected = row.crn; ibm.message = ''">
+                            <span><b x-text="row.name"></b><span x-text="row.region"></span></span>
+                            <small x-text="row.crn"></small>
+                          </button>
+                        </template>
+                      </div>
+                      <button type="button" class="text-action" @click="resetIBM()" :disabled="ibm.busy">Use a different key</button>
+                    </div>
+                  </template>
+                  <div class="help-panel">Connect saves your key in this computer’s credential store. No job is submitted.</div>
+                  <button type="submit" class="primary-wide" :disabled="compute.busy || ibm.busy || (ibm.instances.length > 0 && !ibm.selected)"
+                          x-text="ibm.busy ? 'Checking…' : ibm.instances.length ? 'Connect IBM Quantum' : 'Find instances'"></button>
+                </div>
+              </template>
+              <div class="ibm-success" x-show="ibm.linked">
+                <b x-text="'Connected · ' + ibm.linked"></b>
+                <div>Use this profile for IBM Quantum access. Running hardware jobs requires separate approval.</div>
+              </div>
+              <span role="status" class="feedback" x-text="ibm.message"></span>
+              <button type="button" class="text-action" x-show="ibm.linked" @click="resetIBM()">Connect another account</button>
+            </div>
+          </template>
+          <template x-if="connection.kind === 'ibm' && (!desktopMode || ibm.legacy)">
             <div>
               <label>Saved IBM Runtime account name
                 <input required maxlength="128" pattern="[A-Za-z0-9][A-Za-z0-9_.\-]*" x-model="connection.account" placeholder="Account alias only" autocomplete="off">
@@ -335,20 +396,37 @@
                 <input required maxlength="512" x-model="connection.instance" placeholder="As saved in the SDK" autocomplete="off">
               </label>
               <div class="help-panel">
-                <b>Have an API key?</b>
-                <p>Keep it out of this form. On a trusted personal host with IBM Runtime 0.50.x, save it from a terminal first.</p>
-                <code>chemrefine compute setup-ibm --account lab --instance INSTANCE</code>
-                <p>The SDK stores the key in plaintext on that host. Use the saved name and instance above.</p>
+                <b>Already use IBM Runtime?</b>
+                <p>Link a named account saved in Runtime 0.50.x on this host. Keep API keys out of these fields.</p>
+                <p x-show="!desktopMode">Open ChemRefine Desktop to paste a key and choose an instance. Remote browser sessions support saved SDK accounts only.</p>
               </div>
             </div>
           </template>
+          <button type="button" class="text-action" x-show="connection.kind === 'ibm' && desktopMode && !ibm.linked"
+                  :disabled="ibm.busy" @click="chooseIBMMode()" x-text="ibm.legacy ? 'Connect with an API key' : 'Use a saved SDK account'"></button>
           <template x-if="connection.kind !== 'ibm'">
             <div>
               <template x-if="['ssh', 'cloud'].includes(connection.kind)">
-                <label>SSH config alias
-                  <input required x-model="connection.host" placeholder="lab-station" autocomplete="off">
-                  <span class="help">Use a trusted SSH alias with a verified host key. Enter no password or private key.</span>
-                </label>
+                <div>
+                  <label>OpenSSH alias or hostname
+                    <input required x-ref="sshHost" x-model="connection.host" list="ssh-known-hosts" maxlength="253"
+                           pattern="[A-Za-z0-9][A-Za-z0-9_.\-]*" placeholder="lab-station" autocomplete="off">
+                  </label>
+                  <datalist id="ssh-known-hosts">
+                    <template x-for="alias in sshSetup.aliases" :key="alias"><option :value="alias" x-text="alias"></option></template>
+                  </datalist>
+                  <p class="help">Use a trusted host with a verified host key and key-based login. Keep passwords and private keys out of this form.</p>
+                  <details class="file-details">
+                    <summary>How to set up SSH</summary>
+                    <p class="help">For a different user or port, define a Host alias in your OpenSSH config (~/.ssh/config). Use that alias above.</p>
+                    <pre class="ssh-example">Host lab-station
+    HostName workstation.example.edu
+    User your-login
+    Port 22</pre>
+                    <p class="help">Verify the server fingerprint with its owner and make sure OpenSSH can sign in without a prompt. On the remote Linux machine, python3 -I must find the same ChemRefine version and your engines.</p>
+                    <p class="help">Save, test the connection, then choose a folder in SSH runs and review the transfer before submitting it.</p>
+                  </details>
+                </div>
               </template>
               <div class="caps">
                 <label>CPU limit<input type="number" required min="1" step="1" x-model="connection.cores"></label>
@@ -358,7 +436,8 @@
               <p class="help" x-show="connection.kind === 'slurm'">The workflow’s Slurm header supplies the account, partition and time limit.</p>
             </div>
           </template>
-          <button type="submit" class="primary-wide" :disabled="compute.busy"
+          <button type="submit" class="primary-wide" :disabled="compute.busy || (connection.kind === 'ibm' && desktopMode && !ibm.legacy)"
+                  x-show="connection.kind !== 'ibm' || !desktopMode || ibm.legacy"
                   x-text="connection.kind === 'ibm' ? 'Link saved account' : 'Save target'"></button>
           <span role="status" class="feedback" x-text="compute.message"></span>
         </form>
@@ -532,13 +611,14 @@
       </div>
       <button class="secondary" type="button" :disabled="cloud.busy" @click="openCloud()">Refresh</button>
     </div>
-    <div class="library-layout">
+    <div class="library-layout" :class="{'first-cloud': !compute.clouds.length}">
       <div>
-        <div class="group-title">Plan a batch</div>
+        <div class="group-title" x-text="compute.clouds.length ? 'Plan a batch' : 'Before you launch'"></div>
         <div class="sheet sheet-body">
           <div x-show="!compute.clouds.length">
-            <h2>Connect your first provider</h2>
-            <p>Save a profile with your region, worker size and spending limits. You can review costs and inputs offline.</p>
+            <h2>Plan before you spend</h2>
+            <p>Save a profile to review the input files, worker count and estimated cost offline. You choose whether to upload and launch.</p>
+            <p class="help">Set billing alerts and quotas in the provider console. Startup, storage and network fees can exceed the estimate.</p>
           </div>
           <form x-show="compute.clouds.length" @submit.prevent="reviewCloud()">
             <label>Cloud profile
@@ -558,7 +638,7 @@
                   <span x-text="selectedCloud().image_id || 'Default Python environment'"></span>
                 </div>
                 <div class="cloud-actions">
-                  <button class="secondary" type="button" :disabled="!supports('cloud') || cloud.busy" @click="testCloud()">Test access</button>
+                  <button class="secondary" type="button" :disabled="!supports('cloud') || cloud.busy" @click="testCloud()">Test launch access</button>
                   <button type="button" class="text-action" :disabled="cloud.busy" @click="forgetCloud()">Remove profile</button>
                 </div>
               </div>
@@ -606,9 +686,9 @@
             <button class="primary-wide" type="button" :disabled="!supports('cloud') || cloud.plan.image_required || !cloud.confirmed || cloud.busy" @click="launchCloud()">Launch workers</button>
           </div>
         </template>
-        <div class="group-title cloud-heading">Recent runs</div>
+        <div class="group-title cloud-heading" x-show="compute.clouds.length || cloud.runs.length">Recent runs</div>
         <p class="help" x-show="cloud.runs.some(batch => canRecoverCloud(batch))">Recover reconnects to existing workers or retries transfer and cleanup. It launches no new work.</p>
-        <div class="sheet">
+        <div class="sheet" x-show="compute.clouds.length || cloud.runs.length">
           <div class="empty-note" x-show="!cloud.runs.length">No cloud runs on this host.</div>
           <template x-for="batch in cloud.runs" :key="batch.run_id">
             <div class="cloud-run">
@@ -636,29 +716,82 @@
           </template>
         </div>
       </div>
-      <div>
-        <div class="group-title">Provider setup</div>
+      <div class="cloud-editor">
+        <div class="group-title">New cloud profile</div>
         <div class="sheet sheet-body">
-          <h2>New cloud profile</h2>
-          <form @submit.prevent="saveCloud()">
+          <div class="cloud-steps">
+            <span :class="{current: !cloudSetup.limits}">1 · Provider</span>
+            <span :class="{current: cloudSetup.limits}">2 · Worker limits</span>
+          </div>
+          <form x-show="!cloudSetup.limits" @submit.prevent="cloudLimits()">
             <label>Provider
-              <select x-model="elastic.provider" @change="switchProvider()">
+              <select x-model="elastic.provider" @change="switchProvider()" :disabled="cloudSetup.busy || cloud.busy">
                 <template x-for="vendor in cloudProviders" :key="vendor.id">
                   <option :value="vendor.id" :selected="elastic.provider === vendor.id" x-text="vendor.title"></option>
                 </template>
               </select>
             </label>
-            <div class="help-panel">
-              <b>Connect on the GUI host</b>
-              <p>Use a dedicated SkyPilot environment with only the credentials intended for these workers.</p>
-              <code x-text="cloudInstall()"></code>
-              <code x-text="currentVendor().setup"></code>
-              <a href="https://docs.skypilot.ai/en/stable/getting-started/installation.html" target="_blank" rel="noreferrer">Provider setup guide ↗</a>
+            <template x-if="desktopMode && page === 'cloud' && currentVendor().scope && !cloudSetup.limits">
+              <div class="help-panel cloud-catalog">
+                <b>Find regions with a read-only key</b>
+                <p>Allow <strong x-text="currentVendor().scope"></strong> access. This key is used only to look up regions. SkyPilot uses its own credentials to launch workers.</p>
+                <!-- biome-ignore lint/a11y/useValidAnchor: Alpine binds the selected provider’s help URL. -->
+                <a :href="currentVendor().keyGuide" target="_blank" rel="noopener noreferrer">How to get a key ↗</a>
+                <label><span x-text="currentVendor().title + ' API key'"></span>
+                  <input type="password" x-ref="cloudKey" maxlength="1031" :placeholder="currentVendor().prefix + '…'" autocomplete="off" autocapitalize="off"
+                         spellcheck="false" :disabled="cloudSetup.busy" @keydown.enter.prevent="checkCloudAccount('catalog')">
+                </label>
+                <label class="cloud-consent"><input type="checkbox" x-model="cloudSetup.remember" :disabled="cloudSetup.busy">Remember this key in the system credential store, replacing any saved catalog key for this provider.</label>
+                <div class="cloud-actions">
+                  <button class="secondary" type="button" :disabled="cloudSetup.busy" @click="checkCloudAccount('catalog')">Load regions</button>
+                  <button class="text-action" type="button" :disabled="cloudSetup.busy" @click="checkCloudAccount('saved')">Use saved key</button>
+                  <button class="text-action" type="button" :disabled="cloudSetup.busy" @click="checkCloudAccount('forget')">Forget key</button>
+                </div>
+                <span role="status" class="feedback" :class="{verified: cloudSetup.regions.length}" x-text="cloudSetup.message"></span>
+              </div>
+            </template>
+            <div class="help-panel cloud-host">
+              <b>Launch account</b>
+              <p x-text="currentVendor().identity"></p>
+              <p class="help" x-show="supports('cloud')">Checks use SkyPilot on this computer. No worker is started.</p>
+              <p x-show="!supports('cloud')">Run SkyPilot on a Linux host for provisioning. You can still save a profile here.</p>
+              <button x-show="desktopMode && supports('cloud')" class="secondary" type="button"
+                      :disabled="cloudSetup.busy" @click="checkCloudAccount('host')">Check launch access</button>
+              <span role="status" class="feedback" :class="{verified: cloudSetup.hostOK}" x-text="cloudSetup.hostMessage"></span>
+              <details class="file-details">
+                <summary>Set up SkyPilot on the launch host</summary>
+                <p>Use a dedicated account for each provider. SkyPilot may copy its credentials to workers.</p>
+                <code x-text="cloudInstall()"></code>
+                <code x-text="currentVendor().setup"></code>
+                <a href="https://docs.skypilot.ai/en/stable/getting-started/installation.html" target="_blank" rel="noopener noreferrer">Provider setup guide ↗</a>
+              </details>
             </div>
             <div class="caps">
-              <label>Profile name<input x-model="elastic.name" required maxlength="64" placeholder="research" autocomplete="off"></label>
-              <label>Region<input x-model="elastic.region" required :placeholder="currentVendor().region" autocomplete="off"></label>
+              <label>Profile name<input x-model="elastic.name" required maxlength="64" pattern="[A-Za-z0-9][A-Za-z0-9_.\-]*" placeholder="research" autocomplete="off"></label>
+              <label>Region
+                <template x-if="!cloudSetup.regions.length">
+                  <input x-model="elastic.region" required maxlength="63" pattern="[A-Za-z0-9][A-Za-z0-9\-]*" :placeholder="currentVendor().region" autocomplete="off">
+                </template>
+                <template x-if="cloudSetup.regions.length">
+                  <select x-model="elastic.region" required>
+                    <option value="">Choose a region</option>
+                    <template x-for="region in cloudSetup.regions" :key="region">
+                      <option :value="region" :selected="elastic.region === region" x-text="region"></option>
+                    </template>
+                  </select>
+                </template>
+              </label>
             </div>
+            <button type="submit" class="primary-wide" :disabled="cloud.busy || cloudSetup.busy">Set worker limits →</button>
+            <p class="help">You can save a profile offline. Creating a profile starts no workers.</p>
+            <button type="button" class="text-action" @click="openSshSetup()">Already have a machine? Connect over SSH →</button>
+          </form>
+          <form x-show="cloudSetup.limits" @submit.prevent="saveCloud()">
+            <div class="cloud-actions">
+              <b x-text="currentVendor().title + ' · ' + elastic.region"></b>
+              <button type="button" class="text-action" :disabled="cloud.busy" @click="cloudSetup.limits = false">← Edit provider</button>
+            </div>
+            <p class="help" x-text="'Limits for ' + elastic.name"></p>
             <div class="caps">
               <label>vCPUs / worker<input type="number" x-model="elastic.cpus" required min="1" max="1024"></label>
               <label>Memory (GB)<input type="number" x-model="elastic.memory_gb" required min="1" max="16384"></label>
@@ -679,8 +812,8 @@
             </div>
             <p class="help">Choose a rate ceiling using provider pricing. Set provider quotas separately to control actual charges.</p>
             <button type="submit" class="primary-wide" :disabled="cloud.busy">Save profile</button>
-            <span role="status" class="feedback" x-text="cloud.formMessage"></span>
           </form>
+          <span role="status" class="feedback" x-text="cloud.formMessage"></span>
         </div>
       </div>
     </div>
@@ -1251,11 +1384,24 @@
 
     <div x-show="tabs.left === 'builder'">
 
-    <details open>
-      <summary>Workflow settings</summary>
+    <div class="design-title">
+      <h2>Design a workflow</h2>
+      <span x-text="cfg.steps.length + (cfg.steps.length === 1 ? ' task' : ' tasks')"></span>
+    </div>
+    <section class="study-source" aria-label="Starting material">
+      <label for="study-input">Starting structures</label>
+      <div class="pathrow">
+        <input id="study-input" type="text" :value="cfg.input || ''" placeholder="XYZ or CSV file"
+               @input="setStudyInput($event.target.value)">
+        <button type="button" class="mini" x-show="!staticMode" @click="browseField('input')">Browse…</button>
+      </div>
+    </section>
+
+    <details class="study-settings">
+      <summary>Workflow settings <span>Charge, spin, paths and compute</span></summary>
       <div class="fields">
         <template x-for="field in topFields" :key="field.key">
-          <label :title="field.doc">
+          <label :title="field.doc" x-show="field.key !== 'input'">
             <span x-text="field.key"></span>
             <template x-if="field.kind === 'select'">
               <select @change="setTop(field, $event.target.value)">
@@ -1316,12 +1462,14 @@
       </div>
     </details>
 
-    <h2>Steps</h2>
     <template x-for="(step, index) in cfg.steps" :key="stepKeys[index]">
-      <details class="step" open>
+      <details class="step task-card" :id="'task-' + stepKeys[index]" :open="index === 0">
         <summary>
-          <b x-text="'Step ' + step.step"></b>
-          <span class="muted" x-text="(step.name || '') + ' · ' + step.engine"></span>
+          <span class="task-index" x-text="step.step"></span>
+          <span class="task-head"><b x-text="taskDetails(step, index).title"></b>
+            <small x-show="step.name || step.engine"
+                   x-text="[step.name, step.engine].filter(Boolean).join(' · ')"></small>
+          </span>
           <span class="stepbtns">
             <button type="button" class="mini" title="Move up" :disabled="index === 0"
                     @click.prevent="moveStep(index, -1)">↑</button>
@@ -1330,42 +1478,54 @@
             <button type="button" class="mini" title="Remove" @click.prevent="removeStep(index)">✕</button>
           </span>
         </summary>
-
-        <div class="fields">
-          <label><span>name</span>
-            <input type="text" :value="step.name ?? ''" placeholder="(optional)"
-                   @input="setStep(index, 'name', $event.target.value || undefined)">
-          </label>
-          <label><span>engine</span>
-            <!-- :selected per option, not :value on the select: the options render
-                 after the select binds, so a bare :value falls back to the first
-                 option and the display lies about the state. -->
-            <select @change="setEngine(index, $event.target.value)">
-              <template x-if="!step.engine">
-                <option value="" selected disabled>choose an engine</option>
+        <div class="task-intent">
+          <label><span>What do you want to calculate?</span>
+            <select aria-label="Scientific task" @change="chooseTask(index, $event.target.value)">
+              <option value="" disabled :selected="!taskKey(step, index)">Choose a scientific task</option>
+              <template x-for="code in taskChoices(step, index)" :key="code">
+                <option :value="code" :selected="code === taskKey(step, index)"
+                        x-text="taskDescription(code).title"></option>
               </template>
-              <template x-for="name in engineNamesFor(step)" :key="name">
-                <option :value="name" x-text="name"
+            </select>
+          </label>
+          <div class="task-starters" x-show="!taskKey(step, index)">
+            <template x-for="code in taskChoices(step, index).slice(0, 6)" :key="code">
+              <button type="button" @click="chooseTask(index, code)" x-text="taskDescription(code).title"></button>
+            </template>
+          </div>
+          <div class="task-route" x-show="taskKey(step, index)">
+            <div><small>Needs</small><span x-text="taskDetails(step, index).input"></span></div>
+            <span aria-hidden="true">→</span>
+            <div><small>Goal</small><span x-text="taskDetails(step, index).result"></span></div>
+          </div>
+          <label x-show="taskKey(step, index)"><span>Software</span>
+            <select aria-label="Software" @change="setEngine(index, $event.target.value)">
+              <option value="" disabled :selected="!step.engine">Select an implementation</option>
+              <template x-for="name in choicesForTask(step, index)" :key="name">
+                <option :value="name" x-text="softwareTitle(name)"
                         :selected="foldEngineName(name) === foldEngineName(step.engine)"></option>
               </template>
             </select>
           </label>
-          <label><span>operation</span>
-            <select @change="setStep(index, 'operation', $event.target.value || undefined)">
-              <option value="" :selected="!step.operation"
-                      x-text="descriptorFor(step)?.operation_profiles ? '(default)' : operationsFor(step).length ? '(from template)' : '(not used)'">
-              </option>
-              <template x-for="op in operationsFor(step)" :key="op">
-                <option :value="op" :selected="op === step.operation" x-text="op"></option>
-              </template>
-            </select>
+          <p x-show="taskKey(step, index)" x-text="taskHelp(step, index)"></p>
+          <p class="task-review" role="status" x-show="taskReviews[stepKeys[index]]">
+            Review the template and retained options after changing a task or its software.
+            <button type="button" class="mini" @click="resetTaskSettings(index)"
+                    x-show="step.template || step.nms || step.options || methodDrafts[stepKeys[index]]">Reset settings…</button>
+          </p>
+        </div>
+        <div x-show="step.engine">
+        <div class="fields">
+          <label><span>Step name</span>
+            <input type="text" :value="step.name ?? ''" placeholder="Optional"
+                   @input="setStep(index, 'name', $event.target.value || undefined)">
           </label>
-          <label x-show="isTemplateDriven(step) || step.template"><span>template</span>
+          <label x-show="isTemplateDriven(step) || step.template"><span>Template</span>
             <input type="text" :value="step.template ?? ''"
                    :placeholder="templatePlaceholder(step)"
                    @input="setStep(index, 'template', $event.target.value || undefined)">
           </label>
-          <label><span>on_failure</span>
+          <label><span>On failure</span>
             <select :value="step.on_failure ?? 'stop'"
                     @change="setStep(index, 'on_failure',
                              $event.target.value === 'stop' ? undefined : $event.target.value)">
@@ -1374,7 +1534,7 @@
               <option value="best">best</option>
             </select>
           </label>
-          <label><span>charge / mult</span>
+          <label><span>Charge / mult.</span>
             <span class="pair">
               <input type="number" :value="step.charge ?? cfg.charge ?? 0"
                      :class="step.charge === undefined ? 'isdefault' : ''"
@@ -1389,7 +1549,7 @@
         </div>
 
         <div class="subform" x-show="engineFields(step).length">
-          <h3>Engine options</h3>
+          <h3>Method settings</h3>
           <template x-if="descriptorFor(step)?.methods">
             <div>
               <div class="fields method-fields">
@@ -1472,18 +1632,14 @@
             </template>
           </div>
         </div>
-        <p class="muted" x-show="!engineFields(step).length">
-          This engine is configured through its template file — no options form.
-        </p>
-
-        <div class="fields">
-          <label><span>nms</span>
+        <div class="fields" x-show="step.nms || descriptorFor(step)?.capabilities?.includes('nms')">
+          <label title="Normal-mode sampling requires a frequency calculation"><span>Sample modes</span>
             <input type="checkbox" :checked="step.nms ?? false"
                    @change="setStep(index, 'nms', $event.target.checked || undefined)">
           </label>
         </div>
         <div class="subform" x-show="step.nms">
-          <h3>NMS knobs</h3>
+          <h3>Normal-mode sampling</h3>
           <div class="fields">
             <template x-for="field in nmsFieldsFor(step)" :key="'nms-' + field.key">
               <label :title="field.doc">
@@ -1528,7 +1684,7 @@
         </div>
 
         <div class="fields">
-          <label><span>sample</span>
+          <label><span>Keep structures</span>
             <select :value="step.sample ? step.sample.method : ''"
                     @change="setSampleMethod(index, $event.target.value)">
               <option value="">(keep everything)</option>
@@ -1539,7 +1695,7 @@
           </label>
         </div>
         <div class="subform" x-show="step.sample">
-          <h3>Sample knobs</h3>
+          <h3>Selection settings</h3>
           <div class="fields">
             <template x-for="field in sampleFields(step)" :key="'s-' + field.key">
               <label :title="field.doc">
@@ -1581,9 +1737,10 @@
 
         <button type="button" class="mini" :disabled="!savedPath" @click="openTemplate(step)"
                 x-show="isTemplateDriven(step) && !staticMode">Edit template…</button>
+        </div>
       </details>
     </template>
-    <button type="button" id="addstep" @click="addStep()">＋ Add step</button>
+    <button type="button" id="addstep" @click="addStep(); reviewTask(cfg.steps.length - 1)">＋ Add task</button>
     </div>
     <!-- ============ Agent chat (local GUI; needs chemrefine[agent]) ============ -->
     <!-- A div, not a details: the panel is a tab, and #chat in style.css already
@@ -1666,16 +1823,45 @@
     </div>
   </section>
 
-  <!-- ============ RIGHT: the YAML ============ -->
+  <!-- ============ RIGHT: scientific plan, editable YAML or geometry ============ -->
   <section id="right">
 
     <div class="tabstrip">
+      <button type="button" class="tab" @click="showTab('right', 'plan')"
+              :class="tabs.right === 'plan' ? 'on' : ''">Plan</button>
       <button type="button" class="tab" @click="showTab('right', 'yaml')"
               :class="tabs.right === 'yaml' ? 'on' : ''">input.yaml</button>
       <button type="button" class="tab" @click="showTab('right', 'structure')"
               :class="tabs.right === 'structure' ? 'on' : ''">Structure</button>
     </div>
 
+    <div x-show="tabs.right === 'plan'" class="study-plan" style="display:none">
+      <div class="design-title">
+        <h2>Workflow plan</h2>
+        <button type="button" class="mini" @click="showTab('right', 'yaml')">View YAML</button>
+      </div>
+      <p class="plan-hint" x-show="rawEdit">Apply your text edits to refresh this plan.</p>
+      <div class="plan-source"><span>Input</span><b x-text="cfg.input || 'Default seed file'"></b></div>
+      <ol>
+        <template x-for="(step, index) in cfg.steps" :key="stepKeys[index]">
+          <li>
+            <button type="button" @click="reviewTask(index)" :aria-label="'Edit step ' + step.step"
+                    :class="step.engine ? 'configured' : ''">
+              <span class="task-index" x-text="step.step"></span>
+              <span class="task-head">
+                <b x-text="taskDetails(step, index).title"></b>
+                <small x-text="step.engine ? [step.name, step.engine, methodName(step), step.template].filter(Boolean).join(' · ') : taskKey(step, index) ? 'Choose software' : 'Start with a scientific question'"></small>
+                <span class="plan-result" x-show="step.engine" x-text="taskDetails(step, index).result"></span>
+                <span class="plan-rule" x-show="step.sample" x-text="planSelection(step)"></span>
+                <span class="plan-rule" x-show="step.nms">Normal-mode sampling</span>
+              </span>
+              <span class="plan-arrow" aria-hidden="true">›</span>
+            </button>
+          </li>
+        </template>
+      </ol>
+      <p class="plan-hint">Select a task to edit it. Validate the workflow before running.</p>
+    </div>
     <!-- The YAML pane keeps its own controls rather than hoisting them into the strip:
          copyYaml()'s clipboard fallback selects #yaml, and x-show leaves the textarea in
          the DOM but display:none, where select-and-copy does not copy. -->
@@ -2047,7 +2233,7 @@
         <li>
           <button type="button" x-show="entry.dir" @click.prevent="navigate(entry.path)"
                   x-text="'📁 ' + entry.name"></button>
-          <button type="button" x-show="!entry.dir" @click.prevent="pickFile(entry)"
+          <button type="button" x-show="!entry.dir && browse.mode !== 'folder'" @click.prevent="pickFile(entry)"
                   x-text="entry.name"></button>
         </li>
       </template>
@@ -2055,7 +2241,7 @@
     <div class="row" x-show="browse.mode === 'open'" style="display:none">
       <span class="muted">click a workflow file to open it</span>
     </div>
-    <div class="row" x-show="browse.mode === 'pick'">
+    <div class="row" x-show="browse.mode === 'pick' || browse.mode === 'folder'">
       <button type="button" @click="pickHere()">Use this folder</button>
     </div>
     <div class="row" x-show="browse.mode === 'save'">

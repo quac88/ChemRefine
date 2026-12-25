@@ -78,8 +78,7 @@ class EngineDescriptor:
     operations: tuple[str, ...]
     """The ``operation:`` vocabulary this engine interprets — empty for an engine that
     treats the field as a label (see
-    :class:`~chemrefine.engines.api.OperationsDeclaring`); the GUI's dropdown offers
-    exactly this."""
+    :class:`~chemrefine.engines.api.OperationsDeclaring`)."""
     preflight_refuses: str | None
     """What the engine refuses before a run starts, in its own words (see
     :class:`~chemrefine.engines.api.PreflightChecking` and
@@ -94,6 +93,13 @@ class EngineDescriptor:
     refusal of an ``nms: true`` step without them quotes it (see
     :class:`~chemrefine.engines.api.NmsCapableEngine`); ``None`` for an engine that cannot
     sample."""
+
+    starter_operation: str | None = None
+    """Authoring hint for a script or training template that treats operation as a label.
+
+    This describes the supplied starter only. It neither restricts a custom template
+    nor adds a name to the set of operations the engine interprets.
+    """
 
     operation_profiles: dict[str, OperationProfile] | None = None
     """Operation-specific overrides of the default template and option form."""
@@ -148,6 +154,7 @@ def _describe(name: str, engine: CalculationEngine) -> EngineDescriptor:
         frequency_request=(
             engine.frequency_request if isinstance(engine, NmsCapableEngine) else None
         ),
+        starter_operation=getattr(engine, "starter_operation", None),
         operation_profiles=engine.operation_profiles()
         if isinstance(engine, StepVariants)
         else None,
@@ -180,7 +187,8 @@ def schema_document() -> dict[str, Any]:
     (an :class:`~chemrefine.engines.api.OperationInferring` one reads it off its input) —
     so the top-level list is the **union of
     every engine's declared vocabulary**, kept for flat-list consumers; the per-engine
-    truth is each descriptor's ``operations``, which is what the GUI's dropdown reads. The
+    truth is each descriptor's ``operations``. A ``starter_operation`` is only a
+    template hint for the builder and does not enter that union. The
     sixth is the recovery-action vocabulary (:func:`chemrefine.recovery.describe_actions`)
     — what the GUI's Run panel renders and confirms from, and what an agent's
     ``start_run`` accepts — served so no page keeps a copy of it.

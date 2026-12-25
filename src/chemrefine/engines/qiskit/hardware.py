@@ -14,6 +14,7 @@ from collections.abc import Mapping
 from importlib.metadata import version
 from typing import Any
 
+from chemrefine.compute_ibm import runtime_service
 from chemrefine.engines import _provision
 from chemrefine.engines.qiskit.registry import SAMPLERS
 from chemrefine.errors import ConfigError
@@ -200,7 +201,7 @@ def discover_hardware(
             raise ConfigError("cannot load the selected local Runtime fake backend") from None
     else:
         try:
-            service = QiskitRuntimeService(name=account_name, instance=instance)
+            service = runtime_service(QiskitRuntimeService, name=account_name, instance=instance)
             candidates = service.backends(simulator=False)
         except Exception:
             # SDK exceptions can include credential, instance and connection details.
