@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+import json
 from unittest.mock import patch
 
 import pytest
 from ase import Atoms
-from fake_engine import FakeEngine
+from fake_engine import FakeEngine, leave_runlog
 
 from chemrefine import cache
 from chemrefine.config import Config, StepConfig
@@ -14,7 +15,6 @@ from chemrefine.errors import NoUsableCacheError, OutputParseError
 from chemrefine.state import JobBatch, PipelineState, StepInputs, StepResults, Structure
 from chemrefine.step import (
     StepMode,
-    _finish_artifact_step,
     _validate_cached_outputs,
     build_context,
     derive_step_key,
@@ -51,6 +51,11 @@ class _BundleEngine(FakeEngine):
             if not valid:
                 raise OutputParseError(f"payload mismatch for {sid}")
 
+    def parse(self, inputs, ctx):
+        """An engine validates its native products while parsing new or rebuilt outputs."""
+        self.validate_outputs(inputs, ctx)
+        return super().parse(inputs, ctx)
+
 
 class _ArtifactEngine(_BundleEngine):
     """One non-structure product whose completed ensemble passes through unchanged."""
@@ -62,6 +67,12 @@ class _ArtifactEngine(_BundleEngine):
     def artifact(self, ctx):
         """The deterministic product location, independent of a provider response."""
         return self.run_dir(ctx) / "result.json"
+
+    def validate_outputs(self, inputs, ctx):
+        """The engine owns descriptor existence as well as external-payload integrity."""
+        if not self.artifact(ctx).is_file():
+            raise OutputParseError(f"required product is missing: {self.artifact(ctx)}")
+        super().validate_outputs(inputs, ctx)
 
     def prepare(self, ctx):
         """Create a single non-structure job input."""
@@ -77,10 +88,17 @@ class _ArtifactEngine(_BundleEngine):
         self.artifact(ctx).with_suffix(".bin").write_bytes(
             b"bad" if "experiment" in self.broken else b"valid"
         )
+        leave_runlog(inputs.files[0])
         return JobBatch(jobs={})
 
     def parse(self, inputs, ctx):
-        """Do not assign artificial energies or lineage to experiment products."""
+        """Validate the single product without assigning it artificial energies or lineage."""
+        self.validate_outputs(
+            StepInputs(
+                files=((self.run_dir(ctx) / "experiment.inp", self.artifact(ctx), "experiment"),)
+            ),
+            ctx,
+        )
         return StepResults(structures=ctx.prev_state.structures)
 
 
@@ -142,16 +160,50 @@ def test_cache_only_refuses_corrupt_payload_without_submitting_or_rewriting(tmp_
     assert original == (config.step_dir(config.steps[0]) / "_cache" / "step.json").read_bytes()
 
 
-def test_cached_known_failures_do_not_promise_missing_products(tmp_path):
+@pytest.mark.parametrize("omit_failed", [False, True])
+def test_cached_known_failures_do_not_promise_missing_products(tmp_path, omit_failed):
     """CACHE_ONLY preserves the existing failed-row policy instead of failing on that row."""
     config = _config(tmp_path)
     engine = _BundleEngine(broken=("0",))
     run_step(config, config.steps[0], _seeds(), engine=engine)
+    if omit_failed:
+        manifest_path = cache.manifest_path(config.step_dir(config.steps[0]))
+        manifest = json.loads(manifest_path.read_text())
+        manifest["files"] = [row for row in manifest["files"] if row["id"] != "0"]
+        manifest_path.write_text(json.dumps(manifest))
     engine.validated.clear()
     outcome = run_step(config, config.steps[0], _seeds(), engine=engine, mode=StepMode.CACHE_ONLY)
     assert outcome.cache_hit
     assert engine.validated == ["1"]
     assert engine.submitted == ["0", "1"]
+
+
+@pytest.mark.parametrize("mode", [StepMode.CACHE_ONLY, StepMode.RESUME])
+def test_missing_manifest_row_cannot_hide_a_corrupt_required_payload(tmp_path, mode):
+    """Every successful input must be validated even if a manifest silently loses its row."""
+    config = _config(tmp_path)
+    engine = _BundleEngine()
+    run_step(config, config.steps[0], _seeds(), engine=engine)
+    omitted = _inputs(config).files[0]
+    omitted[1].with_suffix(".bin").write_bytes(b"corrupt")
+    directory = config.step_dir(config.steps[0])
+    manifest_path = cache.manifest_path(directory)
+    manifest = json.loads(manifest_path.read_text())
+    manifest["files"] = [row for row in manifest["files"] if row["id"] != omitted[2]]
+    manifest_path.write_text(json.dumps(manifest))
+    original_cache = (directory / "_cache" / "step.json").read_bytes()
+
+    if mode is StepMode.CACHE_ONLY:
+        with pytest.raises(NoUsableCacheError, match=r"missing required native products.*0"):
+            run_step(config, config.steps[0], _seeds(), engine=engine, mode=mode)
+        assert engine.submitted == ["0", "1"]
+        assert original_cache == (directory / "_cache" / "step.json").read_bytes()
+    else:
+        outcome = run_step(config, config.steps[0], _seeds(), engine=engine, mode=mode)
+        assert not outcome.cache_hit
+        assert engine.submitted == ["0", "1", "0"]
+        assert omitted[1].with_suffix(".bin").read_bytes() == b"valid"
+        assert run_step(config, config.steps[0], _seeds(), engine=engine).cache_hit
 
 
 def test_rebuild_classifies_invalid_per_structure_payloads_without_submission(tmp_path):
@@ -219,23 +271,14 @@ def test_validating_cache_requires_a_manifest_identifying_the_native_products(tm
     run_step(config, config.steps[0], _seeds(), engine=engine)
     ctx = build_context(config, config.steps[0], _seeds(), engine)
     if empty:
-        cache.save_manifest(StepInputs(files=()), ctx.step_dir, operation=None, engine="fake")
+        cache.save_manifest(
+            StepInputs(files=()),
+            ctx.step_dir,
+            operation=None,
+            engine="fake",
+            stamp=derive_step_key(ctx, config.steps[0], engine).manifest_stamp(),
+        )
     else:
         cache.manifest_path(ctx.step_dir).unlink()
     with pytest.raises(OutputParseError, match="no job manifest"):
         _validate_cached_outputs(engine, ctx, set())
-
-
-@pytest.mark.parametrize("empty", [False, True])
-def test_artifact_completion_requires_its_native_job_manifest(tmp_path, empty):
-    """Completion cannot validate a product using an absent or empty job list."""
-    config = _config(tmp_path)
-    engine = _ArtifactEngine()
-    ctx = build_context(config, config.steps[0], _seeds(), engine)
-    engine.submit(engine.prepare(ctx), ctx)
-    if empty:
-        cache.save_manifest(StepInputs(files=()), ctx.step_dir, operation=None, engine="fake")
-    with pytest.raises(OutputParseError, match="no job manifest"):
-        _finish_artifact_step(
-            ctx, config.steps[0], derive_step_key(ctx, config.steps[0], engine), engine
-        )

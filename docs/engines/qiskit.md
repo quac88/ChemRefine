@@ -131,8 +131,8 @@ from chemrefine.engines.qiskit.workflow import run_job
 
 result = run_job(
     "$XYZ_PATH",
-    charge=int("$CHARGE"),
-    multiplicity=int("$MULTIPLICITY"),
+    charge=$CHARGE,
+    multiplicity=$MULTIPLICITY,
     options=json.loads("$OPTIONS_JSON"),
     artifact_dir=".",
 )
@@ -538,8 +538,8 @@ The trade-off is structural:
 
 ## Complete configurations
 
-Each example below is runnable with the shipped `h2.xyz` and
-`templates/step1.py`.
+The complete configurations below use the shipped `h2.xyz` and
+`templates/step1.py`; component variants show the changes to the base VQE workflow.
 
 ### Exact diagonalization
 
@@ -578,298 +578,71 @@ steps:
 
 ### Fixed UCCSD VQE
 
+The shipped workflow is the full runnable base configuration:
+
 ```yaml
-template_dir: ./templates
-output_dir: ./outputs_vqe
-input: ./h2.xyz
-
-charge: 0
-multiplicity: 1
-max_cores: 4
-dispatch: local
-
-steps:
-  - step: 1
-    name: vqe
-    engine: qiskit
-    operation: sp
-    template: step1.py
-    options:
-      basis: sto-3g
-      active_space:
-        electrons: 2
-        orbitals: 2
-      mapper:
-        name: jordan_wigner
-      algorithm:
-        name: vqe
-      initial_state:
-        name: hartree_fock
-      ansatz:
-        name: uccsd
-        options:
-          reps: 1
-          generalized: false
-          preserve_spin: true
-          include_imaginary: false
-      estimator:
-        name: statevector
-        options:
-          default_precision: 0.0
-          seed: 1234
-      optimizer:
-        name: slsqp
-        options:
-          maxiter: 500
-          ftol: 1.0e-9
-          disp: false
-      initial_point:
-        name: zeros
-      cores: 1
+--8<-- "examples/tutorials/qiskit_sp/input.yaml"
 ```
 
 ### UCCSD-pool ADAPT-VQE
 
+Starting from the VQE workflow, replace the algorithm selection and keep the
+UCCSD operator pool at `reps: 1`:
+
 ```yaml
-template_dir: ./templates
-output_dir: ./outputs_adapt
-input: ./h2.xyz
-
-charge: 0
-multiplicity: 1
-max_cores: 4
-dispatch: local
-
-steps:
-  - step: 1
-    name: adapt
-    engine: qiskit
-    operation: sp
-    template: step1.py
-    options:
-      basis: sto-3g
-      active_space:
-        electrons: 2
-        orbitals: 2
-      mapper:
-        name: parity
-        options:
-          two_qubit_reduction: true
-      algorithm:
-        name: adapt_vqe
-        options:
-          gradient_threshold: 1.0e-6
-          eigenvalue_threshold: 1.0e-8
-          max_iterations: 50
-          reps: 1
-      initial_state:
-        name: hartree_fock
-      ansatz:
-        name: uccsd
-        options:
-          reps: 1
-          generalized: false
-          preserve_spin: true
-          include_imaginary: false
-      estimator:
-        name: statevector
-        options:
-          default_precision: 0.0
-          seed: 1234
-      optimizer:
-        name: slsqp
-        options:
-          maxiter: 500
-          ftol: 1.0e-9
-      cores: 1
+algorithm:
+  name: adapt_vqe
+  options:
+    gradient_threshold: 1.0e-6
+    eigenvalue_threshold: 1.0e-8
+    max_iterations: 50
+    reps: 1
 ```
 
-There is no `initial_point` block because ADAPT does not consume it.
+There is no need for an `initial_point` block because ADAPT does not consume it.
 
 ### Shot-based `basic_backend` VQE
 
-Use SPSA for this noisy objective. The simulator seed and SPSA seed control
-different random processes and should both be set.
+Starting from the VQE workflow, replace these component mappings under `options:`.
+The simulator seed and SPSA seed control different random processes:
 
 ```yaml
-template_dir: ./templates
-output_dir: ./outputs_basic_backend
-input: ./h2.xyz
-
-charge: 0
-multiplicity: 1
-max_cores: 4
-dispatch: local
-
-steps:
-  - step: 1
-    name: shot_vqe
-    engine: qiskit
-    operation: sp
-    template: step1.py
-    options:
-      basis: sto-3g
-      active_space:
-        electrons: 2
-        orbitals: 2
-      mapper:
-        name: jordan_wigner
-      algorithm:
-        name: vqe
-      initial_state:
-        name: hartree_fock
-      ansatz:
-        name: uccsd
-        options:
-          reps: 1
-          preserve_spin: true
-      estimator:
-        name: basic_backend
-        options:
-          backend_name: basic_simulator
-          default_precision: 0.015625
-          abelian_grouping: true
-          seed_simulator: 1234
-          optimization_level: 1
-      optimizer:
-        name: spsa
-        options:
-          maxiter: 300
-          blocking: false
-          trust_region: false
-          learning_rate: 0.05
-          perturbation: 0.10
-          second_order: false
-          seed: 1234
-      initial_point:
-        name: zeros
-      cores: 1
+estimator:
+  name: basic_backend
+  options:
+    backend_name: basic_simulator
+    default_precision: 0.015625
+    abelian_grouping: true
+    seed_simulator: 1234
+    optimization_level: 1
+optimizer:
+  name: spsa
+  options:
+    maxiter: 300
+    blocking: false
+    trust_region: false
+    learning_rate: 0.05
+    perturbation: 0.10
+    second_order: false
+    seed: 1234
 ```
 
 ### Exact-expectation `aer_statevector` VQE
 
-This is still a simulator-only calculation. With `default_precision: 0.0`,
-Aer evaluates saved expectation values without shot sampling.
+With `default_precision: 0.0`, Aer evaluates saved expectation values without shot
+sampling. The shipped configuration is:
 
 ```yaml
-template_dir: ./templates
-output_dir: ./outputs_aer_statevector
-input: ./h2.xyz
-
-charge: 0
-multiplicity: 1
-max_cores: 4
-dispatch: local
-
-steps:
-  - step: 1
-    name: aer_statevector_vqe
-    engine: qiskit
-    operation: sp
-    template: step1.py
-    options:
-      basis: sto-3g
-      active_space:
-        electrons: 2
-        orbitals: 2
-      mapper:
-        name: jordan_wigner
-      algorithm:
-        name: vqe
-      initial_state:
-        name: hartree_fock
-      ansatz:
-        name: uccsd
-        options:
-          reps: 1
-          generalized: false
-          preserve_spin: true
-          include_imaginary: false
-      estimator:
-        name: aer_statevector
-        options:
-          default_precision: 0.0
-          seed_simulator: 1234
-          simulation_precision: double
-          optimization_level: 1
-          seed_transpiler: 1234
-      optimizer:
-        name: slsqp
-        options:
-          maxiter: 500
-          ftol: 1.0e-9
-          disp: false
-      initial_point:
-        name: zeros
-      device: cpu
-      cores: 4
+--8<-- "examples/tutorials/qiskit_sp/aer_statevector.yaml"
 ```
 
 ### Finite-shot `aer_shots` VQE
 
-This configuration uses ideal Aer shot sampling. Set `noise_model` to a
-serialized mapping only when you have chosen and recorded a defensible noise
-model.
+The shipped configuration uses ideal Aer shot sampling. Set `noise_model` to a
+serialized mapping only after choosing and recording a defensible noise model:
 
 ```yaml
-template_dir: ./templates
-output_dir: ./outputs_aer_shots
-input: ./h2.xyz
-
-charge: 0
-multiplicity: 1
-max_cores: 4
-dispatch: local
-
-steps:
-  - step: 1
-    name: aer_shot_vqe
-    engine: qiskit
-    operation: sp
-    template: step1.py
-    options:
-      basis: sto-3g
-      active_space:
-        electrons: 2
-        orbitals: 2
-      mapper:
-        name: jordan_wigner
-      algorithm:
-        name: vqe
-      initial_state:
-        name: hartree_fock
-      ansatz:
-        name: uccsd
-        options:
-          reps: 1
-          generalized: false
-          preserve_spin: true
-          include_imaginary: false
-      estimator:
-        name: aer_shots
-        options:
-          method: automatic
-          default_precision: 0.015625
-          abelian_grouping: true
-          seed_simulator: 1234
-          optimization_level: 1
-          seed_transpiler: 1234
-          simulation_precision: double
-          noise_model: null
-      optimizer:
-        name: spsa
-        options:
-          maxiter: 300
-          blocking: false
-          trust_region: false
-          learning_rate: 0.05
-          perturbation: 0.10
-          second_order: false
-          seed: 1234
-      initial_point:
-        name: zeros
-      device: cpu
-      cores: 4
+--8<-- "examples/tutorials/qiskit_sp/aer_shots.yaml"
 ```
 
 To prepare a serialized noise-model mapping, construct it with the same pinned

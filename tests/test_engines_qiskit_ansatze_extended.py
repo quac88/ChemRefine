@@ -10,6 +10,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 from pydantic import ValidationError
+from qiskit_fixtures import qiskit_spawn_pool as qiskit_spawn_pool
 
 from chemrefine.engines.qiskit.components.ansatze import (
     EfficientSU2Options,

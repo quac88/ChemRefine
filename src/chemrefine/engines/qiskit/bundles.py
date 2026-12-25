@@ -208,7 +208,7 @@ def read_bundle(path: Path, *, max_bytes: int = DEFAULT_MAX_BYTES) -> QuantumBun
             if sum(entry.file_size for entry in entries) > total + overhead:
                 raise ValueError("bundle uncompressed payload exceeds its allocation")
             for name, spec in descriptor.arrays.items():
-                with archive.open(f"{name}.npy") as member:
+                with archive.open(f"{name}.npy", mode="r") as member:
                     version = np.lib.format.read_magic(member)
                     if version == (1, 0):
                         shape, _, dtype = np.lib.format.read_array_header_1_0(member)

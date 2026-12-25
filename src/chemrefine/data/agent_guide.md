@@ -15,6 +15,8 @@ at HPC scale without you in the loop.
    from the validating models — it cannot be stale) plus a descriptor per engine.
    An engine with `options_schema: null` (ORCA) is configured **through its template
    file**, not through `options:`; never invent options keys for it.
+   A non-null `component_catalog` describes nested selections, their option schemas,
+   capabilities and provider requirements; use those declarations before choosing components.
 2. **Build seeds if needed**: `build_structures` (SMILES or raw XYZ → `.xyz` files;
    heed its warnings — charge/multiplicity parity mistakes produce garbage silently).
    `lookup_smiles` resolves compound names via PubChem (needs network).
@@ -46,7 +48,8 @@ The ORCA-family `operation:` vocabulary (each engine's own list is in `get_schem
 generators `goat` (conformers), `docker` (poses), `solvator` (explicit solvent).
 
 **Conformer funnel** (the canonical ChemRefine job): step 1 generates/screens cheaply
-(`operation: goat` on an xtb-keyword ORCA template, or an MLIP step), sampling
+(`operation: goat` on an xtb-keyword ORCA template, or an MLIP step — `mlip`, the direct
+engine, runs the model from a Python template with no ORCA, the cheapest screen), sampling
 `{method: boltzmann, percent_cumulative: 99}`; step 2 refines the survivors at DFT
 (`operation: opt_sp`) with `{method: min, window_kcalmol: 3}`; a final `sp` or `freq`
 step does the high-level energies. Sample on `gibbs` instead of `electronic` when a
@@ -76,6 +79,15 @@ until the count is verified, mechanically.
 pipeline step; its template is the backend's own config — start from the shipped
 fine-tune example, not from scratch.
 
+**Quantum molecular energies**: `qiskit` computes per-structure single points with
+Qiskit Nature. Choose the active space and solver components in `options:`; its thin
+Python template calls the molecular runner. It provides no gradients, frequencies or NMS.
+
+**Quantum experiments**: `qiskit-experiment` schedules one selected experiment and
+writes a scientific artifact. It generates its worker, passes incoming structures
+through unchanged and requires `on_failure: stop`; artifact estimates do not replace
+molecular energies in `steps.csv`. Select `options.experiment` from the component catalog.
+
 **Spin-state ladders** (the shipped spin tutorial's shape): optimise once in the
 ground-state guess, then score the same survivors at each multiplicity with per-step
 `multiplicity:` overrides and `sample: {method: min, count: 0}` — `count: 0` keeps
@@ -101,9 +113,11 @@ templates.
 |---|---|---|
 | `output missing` | crashed, killed, or never started (OOM and walltime look like this) | fix resources, then `rerun-errors` |
 | `unparseable` | an output exists but is truncated/corrupt | inspect the file, then `rerun-errors` |
-| `did not terminate normally` | the program aborted with its own error | read the log tail via `run_status`, fix the input/template, `rerun-errors` |
+| `unreadable` | an output is there but the account running ChemRefine cannot read it; the reason names the file and the system's error | never re-run while it is unreadable: have read access restored, then `resume` (a `stop` step) or `rebuild-cache` |
+| `did not terminate normally` | the program did not end cleanly: it aborted with its own error, or its job was stopped or killed — the reason then names the job's `.runlog` and how it ended | read the reason first: `exit_code=143` or `130`, or a run that left no footer, is a job that was stopped (a walltime, a `scancel`, an interrupt) and needs resources, not an edit; otherwise read the log tail via `run_status` and fix the input/template; then `rerun-errors` |
 | `did not converge` | SCF or geometry unconverged | `rerun-errors` retries from the best geometry; consider a better start or looser thresholds |
 | `NMS: target stationary point not reached` | displacing + rerunning never hit the target imaginary count | inspect with `get_frequencies`/`analyze_mode`; adjust `displacement_value` or the template, then `rebuild-nms` or `rerun-errors` |
+| `NMS: winning child not promoted` | a displaced child reached the target, but the structure's canonical path holds another calculation: a run stopped before promoting it, or `target` was edited since the children ran; a rebuild reports it and moves no output | nothing to adjust: `rerun-errors` re-attempts the structure and promotes a winner |
 | `failed` | a generic engine-reported failure | read the step's output via `run_status`'s log tail, then `rerun-errors` |
 
 Two situations that look like they need a recompute and do not:
@@ -112,7 +126,7 @@ Two situations that look like they need a recompute and do not:
   frequencies): edit the config, `start_run(action="resume")` — round 1 is adopted from
   disk and only the imaginary parents' displacement children are submitted; follow-up
   steps recompute only the rows whose parent the resolution changed.
-- **`resume` refuses naming `rebuild-cache`**: the tree predates per-row provenance.
+- **`resume` refuses naming `rebuild-cache`**: the tree's manifest carries no provenance.
   Run `start_run(action="rebuild-cache")` once (re-parses, submits nothing), then
   resume as usual.
 

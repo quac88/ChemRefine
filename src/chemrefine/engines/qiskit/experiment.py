@@ -18,9 +18,9 @@ import numpy as np
 from numpy.typing import NDArray
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, field_validator, model_validator
 
+from chemrefine import io
 from chemrefine.config import StepConfig
 from chemrefine.engines import _provision
-from chemrefine.engines._input_files import typed_input_references
 from chemrefine.engines._options import EngineOptions
 from chemrefine.engines.api import BackendRequirement, ComponentCategory, RunBlock, register
 from chemrefine.engines.qiskit.bundles import (
@@ -29,6 +29,7 @@ from chemrefine.engines.qiskit.bundles import (
     read_bundle,
     write_bundle,
 )
+from chemrefine.engines.qiskit.input_files import typed_input_references
 from chemrefine.engines.qiskit.lattice import (
     FermionicLatticeModel,
     LatticeDynamicsOptions,
@@ -277,15 +278,13 @@ class QiskitExperimentEngine:
         """Render a thin worker with the scheduler's granted CPU budget."""
         self.check_step(ctx.step_cfg, charge=ctx.charge, multiplicity=ctx.multiplicity)
         options = self._options(ctx).model_copy(update={"cores": self.slurm_layout(ctx)[1]})
-        directory = self.run_dir(ctx)
-        directory.mkdir(parents=True, exist_ok=True)
-        script = directory / "experiment.py"
+        script = self.run_dir(ctx) / "experiment.py"
         serialized = json.dumps(options.model_dump(mode="json"), allow_nan=False)
-        script.write_text(
+        io.write_tree_file(
+            script,
             "from pathlib import Path\nimport json\n"
             "from chemrefine.engines.qiskit.experiment import run_experiment\n"
             f"run_experiment(json.loads({serialized!r}), Path('artifact.json'))\n",
-            encoding="utf-8",
         )
         return StepInputs(files=((script, self.artifact(ctx), "experiment"),))
 

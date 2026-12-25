@@ -8,14 +8,15 @@ from pathlib import Path
 from typing import Any, ClassVar
 
 from chemrefine.config import StepConfig
-from chemrefine.engines._input_files import typed_input_references
 from chemrefine.engines._script import ScriptEngine
 from chemrefine.engines._script.contract import SCRIPT_OUTPUT, OutputField
 from chemrefine.engines._script.render import json_placeholder
-from chemrefine.engines.api import ComponentCategory, RunBlock, register
+from chemrefine.engines.api import ComponentCategory, ParsedResult, RunBlock, register
 from chemrefine.engines.qiskit.backend import QiskitBackend
+from chemrefine.engines.qiskit.input_files import typed_input_references
 from chemrefine.engines.qiskit.options import QiskitOptions
 from chemrefine.engines.qiskit.workflow import validate_options
+from chemrefine.ids import StepTemplate
 from chemrefine.state import StepContext, StepInputs
 
 
@@ -44,8 +45,8 @@ class QiskitEngine(
         "\n"
         "result = run_job(\n"
         '    "$XYZ_PATH",\n'
-        '    charge=int("$CHARGE"),\n'
-        '    multiplicity=int("$MULTIPLICITY"),\n'
+        "    charge=$CHARGE,\n"
+        "    multiplicity=$MULTIPLICITY,\n"
         '    options=json.loads("$OPTIONS_JSON"),\n'
         '    artifact_dir=".",\n'
         ")\n"
@@ -107,13 +108,25 @@ class QiskitEngine(
         return super().prepare(ctx)
 
     def validate_outputs(self, inputs: StepInputs, ctx: StepContext) -> None:
-        """Validate referenced state bundles locally on completion and recovery."""
+        """Validate referenced state bundles before serving cached results."""
+        for _input_path, output_path, _identity in inputs.files:
+            self._validate_output(output_path, ctx)
+
+    def _validate_output(self, output_path: Path, ctx: StepContext) -> None:
+        """Check the native descriptor and its required state or circuit payloads."""
         from chemrefine.engines.qiskit.state_io import validate_state_references
 
         resolved = self.options_cls.from_raw(ctx.step_cfg.engine_options())
         circuit_limit = resolved.circuit_export.max_bytes if resolved.circuit_export else 33554432
-        for _input_path, output_path, _identity in inputs.files:
-            validate_state_references(output_path, circuit_max_bytes=circuit_limit)
+        validate_state_references(output_path, circuit_max_bytes=circuit_limit)
+
+    def parse_one(
+        self, output_path: Path, structure_id: str, ctx: StepContext
+    ) -> list[ParsedResult]:
+        """Parse a new or rebuilt structure and validate its required native payloads."""
+        parsed = super().parse_one(output_path, structure_id, ctx)
+        self._validate_output(output_path, ctx)
+        return parsed
 
     def output_dirs(self, ctx: StepContext) -> tuple[str, ...]:
         """Preserve reusable states, checkpoints and provider records from scratch."""
@@ -132,7 +145,7 @@ class QiskitEngine(
         self,
         *,
         xyz_path: Path,
-        template_path: Path,
+        template: StepTemplate,
         input_path: Path,
         output_path: Path,
         ctx: StepContext,
@@ -150,7 +163,7 @@ class QiskitEngine(
         )
         super().build_input(
             xyz_path=xyz_path,
-            template_path=template_path,
+            template=template,
             input_path=input_path,
             output_path=output_path,
             ctx=replace(ctx, step_cfg=worker_step),

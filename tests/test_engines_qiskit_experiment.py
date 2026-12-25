@@ -57,6 +57,7 @@ def _ctx(tmp_path, **updates):
         step_dir=tmp_path / "step1",
         template_dir=templates,
         template=None,
+        operation=None,
         scratch_dir=tmp_path / "scratch",
         prev_state=PipelineState(structures=(Structure(id="0", atoms=Atoms("H")),)),
         charge=0,

@@ -9,6 +9,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 from pydantic import ValidationError
+from qiskit_fixtures import qiskit_spawn_pool as qiskit_spawn_pool
 
 from chemrefine.engines.qiskit.components.initial_states import build_selected_reference
 from chemrefine.engines.qiskit.data import ElectronicStructureData

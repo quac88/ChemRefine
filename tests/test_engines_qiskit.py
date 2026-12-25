@@ -15,6 +15,7 @@ import runpy
 import sys
 import warnings
 from pathlib import Path
+from string import Template
 from types import ModuleType, SimpleNamespace
 from typing import Any, ClassVar
 
@@ -98,6 +99,7 @@ from chemrefine.engines.qiskit.registry import (
     validate_component_graph,
 )
 from chemrefine.errors import ConfigError
+from chemrefine.ids import require_template
 from chemrefine.state import PipelineState, StepContext, Structure
 
 
@@ -146,6 +148,7 @@ def _ctx(tmp_path: Path, *, options: dict[str, Any] | None = None) -> StepContex
         step_dir=tmp_path / "outputs" / "step1",
         template_dir=template_dir,
         template=template,
+        operation=step_cfg.operation,
         scratch_dir=None,
         prev_state=PipelineState(structures=(_seed(),)),
         charge=0,
@@ -655,7 +658,7 @@ def test_shipped_qiskit_template_is_valid_python() -> None:
     source = template.read_text(encoding="utf-8")
 
     assert "$OPTIONS_JSON" in source
-    ast.parse(source)
+    ast.parse(Template(source).safe_substitute(CHARGE=0, MULTIPLICITY=1))
 
 
 def test_prepare_renders_a_complete_json_job_spec(tmp_path: Path) -> None:
@@ -763,7 +766,7 @@ def test_only_qiskit_harvests_its_metadata(tmp_path: Path, monkeypatch: pytest.M
         output = tmp_path / f"{name}.json"
         engine.build_input(
             xyz_path=tmp_path / "seed.xyz",
-            template_path=ctx.template,
+            template=require_template(ctx.template, label=engine.label),
             input_path=script,
             output_path=output,
             ctx=ctx,

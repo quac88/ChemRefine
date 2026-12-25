@@ -113,6 +113,14 @@ def test_source_provenance_is_private_and_resolution_is_idempotent(tmp_path):
     assert original.model_copy().source_dir == tmp_path
 
 
+def test_home_relative_inputs_expand_before_config_directory_resolution(tmp_path):
+    """Nested file references follow main's user-path contract without opening files."""
+    original = _config(tmp_path, "~/integrals.json").steps[0]
+    resolved = resolve_input_file_options(original, _FileEngine())
+    assert resolved.options["problem"]["sources"][0]["path"] == str(Path.home() / "integrals.json")
+    assert normalized_input_options(resolved, _FileEngine(), resolved.options) == original.options
+
+
 def test_edited_or_removed_file_options_do_not_reuse_stale_provenance(tmp_path):
     """A model_copy edit is new user intent, even if its source carried resolved metadata."""
     original = resolve_input_file_options(_config(tmp_path).steps[0], _FileEngine())

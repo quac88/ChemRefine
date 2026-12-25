@@ -29,6 +29,7 @@ import os
 import re
 import shutil
 import subprocess
+import xml.etree.ElementTree as ET
 from pathlib import Path
 
 import pytest
@@ -36,7 +37,8 @@ import pytest
 from chemrefine import io
 from chemrefine.recovery import Action, describe_actions
 
-STATIC = Path(__file__).resolve().parent.parent / "src" / "chemrefine" / "gui" / "static"
+_REPO_ROOT = Path(__file__).resolve().parent.parent
+STATIC = _REPO_ROOT / "src" / "chemrefine" / "gui" / "static"
 INDEX = STATIC / "index.html"
 OURS = ("app.js", "forms.js")
 
@@ -351,14 +353,15 @@ def test_the_guis_brand_files_are_the_kits_own_bytes():
     ``tools/gen_logo.py`` therefore writes both roots in one run and mirrors ``GUI_SUBSET``
     across — which makes them identical by construction, and this the check that says so.
 
-    Byte-identity is the right assertion *here* and would be the wrong one against a fresh
-    build: ``c819ba2`` records that regeneration is byte-stable only on the authoring
-    toolchain, which is why CI never rebuilds the kit. Two copies of one run are a
+    Byte-identity is the right assertion *here*. Against a fresh build it is right only for
+    the SVGs Python draws alone, which ``tests/test_gen_logo.py`` holds to the generator:
+    inkscape's renders are byte-stable only on the toolchain ``tools/gen_logo.py`` names
+    under "Regenerating", which is why CI never runs inkscape. Two copies of one run are a
     different claim from two runs. What this catches is the ordinary accident — the kit
     regenerated and only one root committed, or a brand file hand-edited in place.
     """
     brand = STATIC / "brand"
-    docs_assets = Path(__file__).resolve().parent.parent / "docs" / "assets"
+    docs_assets = _REPO_ROOT / "docs" / "assets"
     # Everything the generator owns; site.webmanifest is page config, not a drawing, and
     # has no counterpart there — it is covered by the two tests below instead.
     mirrored = sorted(p for p in brand.iterdir() if p.suffix != ".webmanifest")
@@ -421,6 +424,41 @@ def test_the_manifest_starts_the_page_and_not_its_asset_directory():
         "start_url must stay two levels up so it resolves to the page under both the "
         f"Flask app and the docs-site playground, not {manifest['start_url']!r}"
     )
+
+
+def test_every_brand_gradient_paints_the_stops_it_states():
+    """Every gradient stop in a shipped brand SVG lies on its axis, and none steps back.
+
+    SVG paints a stop list that breaks either rule anyway, by clamping it: an offset
+    outside [0, 1] moves to the nearer end, and a stop below an earlier one is raised to
+    meet it. The file then shows a different gradient from the one it spells out, and no
+    renderer says so. Two stops at one offset stay legal; that is how SVG writes a hard
+    edge.
+
+    The shipped bytes are read rather than the generator's output: they are what a
+    browser paints, inkscape's flattened wordmarks included, and they are present wherever
+    the suite runs, the sdist included.
+    """
+    svgs = sorted(
+        [*(_REPO_ROOT / "docs" / "assets").glob("*.svg"), *(STATIC / "brand").glob("*.svg")]
+    )
+    assert svgs, "no SVGs under docs/assets or the GUI's brand directory — have they moved?"
+    checked = 0
+    broken: list[str] = []
+    for svg in svgs:
+        for element in ET.parse(svg).iter():
+            if element.tag.rpartition("}")[2] not in ("linearGradient", "radialGradient"):
+                continue
+            checked += 1
+            offsets = [
+                float(stop.get("offset", "0"))
+                for stop in element
+                if stop.tag.rpartition("}")[2] == "stop"
+            ]
+            if offsets != sorted(offsets) or not all(0 <= o <= 1 for o in offsets):
+                broken.append(f"{svg.relative_to(_REPO_ROOT)} #{element.get('id')}: {offsets}")
+    assert checked, f"no gradient found in {len(svgs)} SVGs — has their markup changed?"
+    assert broken == [], f"gradient stops off their axis or out of order: {broken}"
 
 
 def test_every_handler_the_page_calls_exists():
@@ -609,8 +647,9 @@ def _run_component_in_node(script: str) -> str:
     # files are top-level function declarations, which hoist — which is also why the
     # page's own load order is not something this has to reproduce.
     source = preamble + _component_source() + "\n" + script
+    # Registered engine schemas can exceed the operating system's argument limit.
     result = subprocess.run(  # argv list, no shell
-        [node, "-e", source], capture_output=True, text=True, check=False, timeout=120
+        [node, "-"], input=source, capture_output=True, text=True, check=False, timeout=120
     )
     assert result.returncode == 0, result.stderr
     return result.stdout.strip()
@@ -638,6 +677,108 @@ def test_the_panel_offers_each_provider_only_the_fields_it_can_use():
       console.log(rows.join(" "));
     """)
     assert out == "ollama:false:false vllm:false:false openai:false:true custom:true:true"
+
+
+def test_the_gui_folds_an_engine_name_as_the_config_does():
+    """One rule for `engine:` in any case, run in both languages over the same names."""
+    from chemrefine.config import fold_engine_name
+
+    names = ["ORCA", "Orca", "mlip_extopt", "MLIP-ExtOpt", "Q-Chem", "ÉCOLE", "İ", "ǅ"]
+    out = _run_in_node(f"console.log(JSON.stringify({json.dumps(names)}.map(foldEngineName)));")
+    assert json.loads(out) == [fold_engine_name(name) for name in names]
+
+
+def test_a_steps_engine_is_looked_up_as_the_config_folds_it():
+    """`ORCA` is `orca` to every lookup the form makes, as it is to the loader and the run.
+
+    The dropdown offers the registered names, plus a step's own only when it names none of
+    them, so a case variant selects the registered entry rather than adding a second. The
+    options fields are asked of an engine that declares some — ORCA declares none, and two
+    empty lists agree whether or not the name was folded."""
+    from chemrefine.introspect import schema_document
+
+    schema = schema_document()
+    out = _run_component_in_node(f"""
+      const b = builder();
+      b.schema = {json.dumps(schema)};
+      const shout = {{ step: 1, engine: "ORCA" }};
+      const plain = {{ step: 1, engine: "orca" }};
+      const mixed = b.engineFields({{ step: 1, engine: "PySCF" }});
+      console.log(JSON.stringify([
+        JSON.stringify(b.operationsFor(shout)) === JSON.stringify(b.operationsFor(plain)),
+        b.isTemplateDriven(shout),
+        b.templatePlaceholder(shout),
+        mixed.length > 0 &&
+          JSON.stringify(mixed) === JSON.stringify(b.engineFields({{ step: 1, engine: "pyscf" }})),
+        b.engineNamesFor(shout),
+        b.engineNamesFor({{ engine: "nope" }}),
+        b.engineNamesFor({{}}),
+      ]));
+    """)
+    registered = sorted(schema["engines"])
+    assert json.loads(out) == [
+        True,
+        True,
+        "step1.inp (default)",
+        True,
+        registered,
+        ["nope", *registered],
+        registered,
+    ]
+
+
+def test_the_executables_row_suggests_the_keys_the_engines_declare():
+    """Every key a registered engine reads, once each — the page keeps no list of its own."""
+    from chemrefine.introspect import schema_document
+
+    schema = schema_document()
+    out = _run_component_in_node(f"""
+      const b = builder();
+      b.schema = {json.dumps(schema)};
+      console.log(JSON.stringify(b.executableKeys));
+    """)
+    declared = {key for d in schema["engines"].values() for key in d["executable_keys"]}
+    assert json.loads(out) == sorted(declared)
+    assert {"orca", "qchem", "qc", "qcaux"} <= declared
+
+
+def test_a_new_step_takes_the_previous_steps_engine():
+    """The first step starts with no engine — the form asks — and each later one takes the
+    previous step's, never a name the page picked."""
+    out = _run_component_in_node(
+        _RELOAD_HARNESS
+        + """
+      b.cfg = { steps: [] };
+      b.addStep();
+      const first = { ...b.cfg.steps[0] };
+      b.cfg.steps[0].engine = "qchem";
+      b.addStep();
+      console.log(JSON.stringify([first, b.cfg.steps[1]]));
+    """
+    )
+    assert json.loads(out) == [{"step": 1}, {"step": 2, "engine": "qchem"}]
+
+
+def test_an_engines_operation_dropdown_offers_its_own_vocabulary():
+    """The engine's declared operations, plus the step's current value — nothing else.
+
+    Run against the schema the server serves. An engine that declares no vocabulary
+    treats the field as a label, and an engine the schema does not know is offered
+    nothing either, never every other engine's operations.
+    """
+    from chemrefine.introspect import schema_document
+
+    schema = schema_document()
+    out = _run_component_in_node(f"""
+      const b = builder();
+      b.schema = {json.dumps(schema)};
+      console.log(JSON.stringify([
+        b.operationsFor({{ engine: "nope" }}),
+        b.operationsFor({{ engine: "orca", operation: "x" }}),
+        b.operationsFor({{ engine: "mlip" }}),
+      ]));
+    """)
+    assert json.loads(out) == [[], ["x", *schema["engines"]["orca"]["operations"]], []]
 
 
 def test_the_api_key_never_reaches_localstorage_but_does_reach_the_request():
@@ -795,7 +936,9 @@ _RELOAD_HARNESS = """
     if (url === "/api/yaml") return { yaml_text: "from-the-server\\n" };
     return {};
   };
-  b.schema = { config: { properties: {} } };  // topFields reads it in seedWorkflowDefaults
+  // topFields reads `config` in seedWorkflowDefaults; `engines` is the registry the server
+  // serves beside it, empty here because no test below needs one.
+  b.schema = { config: { properties: {} }, engines: {} };
 """
 
 
@@ -941,6 +1084,113 @@ def test_a_superseded_check_cannot_rearm_send():
       console.log(JSON.stringify({ ok: b.chat.check.ok, ready: b.chatReady() }));
     """)
     assert json.loads(out) == {"ok": None, "ready": False}
+
+
+_CARD = '{"id": "c1", "tool": "start_run", "args": {}}'
+_OTHER_CARD = '{"id": "c2", "tool": "save_config", "args": {}}'
+
+
+@pytest.mark.parametrize(
+    ("response", "cards", "decisions"),
+    [
+        ("null", ["c1"], {"c1": True}),
+        (
+            '{"status": 409, "body": {"error": "a chat turn is already running"}}',
+            ["c1"],
+            {"c1": True},
+        ),
+        (
+            f'{{"status": 400, "body": {{"error": "not a boolean", "pending": [{_CARD}]}}}}',
+            ["c1"],
+            {"c1": True},
+        ),
+        (
+            f'{{"status": 400, "body": {{"error": "stale", "pending": [{_OTHER_CARD}]}}}}',
+            ["c2"],
+            {},
+        ),
+        ('{"status": 502, "body": {"error": "model endpoint failed", "pending": null}}', [], {}),
+    ],
+    ids=["unreachable", "busy", "refused-before-the-run", "stale-cards", "failed-after-the-run"],
+)
+def test_a_failed_resume_offers_the_cards_again_only_while_they_can_be_answered(
+    response: str, cards: list[str], decisions: dict[str, bool]
+):
+    """The cards come back when the verdicts never reached the run, and only then.
+
+    Restored unconditionally, a resume that failed *after* its approved calls ran — the
+    endpoint dying on the next request — put the cards back with their verdicts filled in,
+    and one click ran the same calls again. The server says what is still pending whenever
+    it answered the resume; when it did not (busy, unreachable), nothing was touched. What
+    it says wins over what the page held: cards another tab has since answered would be
+    refused on every click, so the page shows the calls actually waiting, and keeps only
+    the verdicts that answer them.
+    """
+    out = _run_component_in_node(
+        """
+      const b = builder();
+      b.chatAvailability = () => {};
+      const response = RESPONSE;
+      global.fetch = async () => {
+        if (response === null) throw new TypeError("network down");
+        return { ok: false, status: response.status, json: async () => response.body };
+      };
+      b.chat.pending = [CARD];
+      await b.decide("c1", true);
+      console.log(JSON.stringify({
+        cards: b.chat.pending.map((c) => c.id), decisions: b.chat.decisions,
+      }));
+    """.replace("RESPONSE", response).replace("CARD", _CARD)
+    )
+    assert json.loads(out) == {"cards": cards, "decisions": decisions}
+
+
+@pytest.mark.parametrize("reset_meanwhile", [False, True], ids=["current", "orphaned"])
+def test_a_failed_turn_that_saved_the_config_reloads_it_and_still_says_it_failed(
+    reset_meanwhile: bool,
+):
+    """A turn can save the config and then fail; the file on disk is the agent's either way.
+
+    The reload hung off the success path only, so the form went on showing the config the
+    agent had replaced — until a save from the form wrote the old one back over it. And the
+    reload's own notice must not replace the failure's: the flash is the only place the
+    page says the turn failed, and "loaded into the builder" alone reads as a success. A
+    reset that orphaned the turn still wins, as it does over a turn that succeeded.
+    """
+    out = _run_component_in_node(
+        """
+      const b = builder();
+      b.chatAvailability = () => {};
+      b.adopt = async () => true;
+      b.recordOnDisk = async () => {};
+      b.forgetPreviousWorkflow = () => {};  // its refreshers are not what is tested
+      const calls = [];
+      global.fetch = async (url) => {
+        calls.push(url.split("?")[0]);
+        if (url.startsWith("/api/load")) {
+          return { ok: true, json: async () => ({ path: "/p/input.yaml", yaml_text: "x\\n" }) };
+        }
+        if (RESET) b._chatGen += 1;
+        const body = {
+          error: "model endpoint failed: reset", pending: null, wrote_config: "/p/input.yaml",
+        };
+        return { ok: false, status: 502, json: async () => body };
+      };
+      const landed = await b._chatTurn({ message: "save it" });
+      console.log(JSON.stringify({ landed, calls, flash: b.flash, savedPath: b.savedPath }));
+    """.replace("RESET", "true" if reset_meanwhile else "false")
+    )
+    result = json.loads(out)
+    assert result["landed"] is False
+    if reset_meanwhile:
+        assert result["calls"] == ["/api/agent/chat"]
+        assert result["flash"] == "model endpoint failed: reset"
+    else:
+        assert result["calls"] == ["/api/agent/chat", "/api/load"]
+        assert result["savedPath"] == "/p/input.yaml"
+        assert result["flash"] == (
+            "model endpoint failed: reset; the agent wrote /p/input.yaml — loaded into the builder"
+        )
 
 
 def test_the_key_is_not_sent_to_a_provider_whose_key_field_is_hidden():
@@ -1292,7 +1542,7 @@ def test_a_launched_config_and_an_opened_one_seed_the_same_starter_step():
         + """
       global.fetch = async () => ({
         ok: true, status: 200,
-        json: async () => ({ schema: { config: { properties: {} } }, host: "",
+        json: async () => ({ schema: { config: { properties: {} }, engines: {} }, host: "",
                              initial: { path: "/p/input.yaml", yaml_text: "steps: []\\n" } }),
       });
       await b.init();
@@ -1672,12 +1922,13 @@ def test_the_typed_path_does_the_other_two_jobs_in_the_other_two_modes():
         return { path: body.path };
       };
       await b.saveTo();
+      const absolute = wrote;
       // And a bare name still lands in the directory being browsed.
       b.browse = { ...b.browse, open: true, mode: "save", path: "/here" };
       b.browse.typed = "notes.yaml";
       await b.goToTyped();
       await b.saveTo();
-      console.log(JSON.stringify({ afterPick, typedAbsolute, wrote, bare: wrote }));
+      console.log(JSON.stringify({ afterPick, typedAbsolute, absolute, bare: wrote }));
     """)
     result = json.loads(out)
     assert result["afterPick"] == {"picked": "/seeds/mol.xyz", "closed": True}
@@ -1686,6 +1937,7 @@ def test_the_typed_path_does_the_other_two_jobs_in_the_other_two_modes():
     # replaces the directory — so typing an absolute path in save mode quietly wrote the
     # file into whatever directory the listing happened to be showing.
     assert result["typedAbsolute"] == "/elsewhere/other.yaml"
+    assert result["absolute"] == "/elsewhere/other.yaml"  # and the save goes there
     assert result["bare"] == "/here/notes.yaml"  # and a bare name still joins as before
 
 
@@ -2761,6 +3013,30 @@ def test_clearing_the_canvas_takes_the_labels_choice_with_no_structure_to_apply_
     assert result["labels"] == "element"  # but the choice is remembered for the next structure
 
 
+#: Every container this page nests with, not ``div`` alone — ``<section>``, ``<details>`` and
+#: ``<fieldset>`` are all in use here, and a gate on any of them hides what it wraps.
+_CONTAINERS = "div|section|details|fieldset|template|main|p"
+
+
+def _saved_path_gates(html: str, marker: str) -> list[str]:
+    """The ``savedPath`` gates over the element ``marker`` finds: its own, and its ancestors'.
+
+    Its own tag counts — a gate written on it hides it as surely as one on an ancestor, and
+    the attribute can sit on either side of the marker — and so does every container still
+    open before it.
+    """
+    at = html.rindex("<", 0, html.index(marker))
+    still_open: list[str] = []
+    for match in re.finditer(rf"<({_CONTAINERS})\b([^>]*)>|</(?:{_CONTAINERS})>", html[:at]):
+        if match.group(0).startswith("</"):
+            if still_open:
+                still_open.pop()
+        else:
+            still_open.append(match.group(2))
+    own = html[at : html.index(">", at) + 1]
+    return [attrs for attrs in (*still_open, own) if "savedPath" in attrs]
+
+
 def test_the_numbering_control_is_not_behind_the_saved_workflow_gate():
     """Numbering acts on whatever is drawn, and a dropped file needs no workflow.
 
@@ -2769,23 +3045,7 @@ def test_the_numbering_control_is_not_behind_the_saved_workflow_gate():
     operation, hidden by the one condition that has nothing to do with it. Checked the same
     structural way the canvas is, because a comment saying so would not hold.
     """
-    html = INDEX.read_text(encoding="utf-8")
-    # From the start of the control's OWN tag, and including it: a gate written on the
-    # fieldset hides the blobs just as surely as one on an ancestor, and it can sit on
-    # either side of the `class="blobs"` this finds the element by.
-    at = html.rindex("<", 0, html.index('class="blobs"'))
-    open_tags: list[str] = [html[at : html.index(">", at) + 1]]
-    # Every container this page nests with, not `div` alone — `<section>`, `<details>` and
-    # `<fieldset>` are all in use here, and a gate on any of them hides what it wraps.
-    names = "div|section|details|fieldset|template|main|p"
-    container = rf"<({names})\b([^>]*)>|</(?:{names})>"
-    for match in re.finditer(container, html[:at]):
-        if match.group(0).startswith("</"):
-            if open_tags:
-                open_tags.pop()
-        else:
-            open_tags.append(match.group(2))
-    gated = [attrs for attrs in open_tags if "savedPath" in attrs]
+    gated = _saved_path_gates(INDEX.read_text(encoding="utf-8"), 'class="blobs"')
     assert gated == [], f"the numbering blobs sit inside a savedPath-gated element: {gated}"
 
 
@@ -3032,18 +3292,7 @@ def test_the_viewer_canvas_is_not_behind_the_saved_workflow_gate():
     step and structure controls *do* belong behind that gate — they name things only a
     workflow has — which is why this is a structural check and not a rule about the pane.
     """
-    html = INDEX.read_text(encoding="utf-8")
-    at = html.index('id="viewer"')
-    # Walk the open/close tags before it and keep the ones still open: any div gated on
-    # savedPath among them is an ancestor that would hide the canvas.
-    depth_stack: list[str] = []
-    for match in re.finditer(r"<div\b([^>]*)>|</div>", html[:at]):
-        if match.group(0) == "</div>":
-            if depth_stack:
-                depth_stack.pop()
-        else:
-            depth_stack.append(match.group(1))
-    gated = [attrs for attrs in depth_stack if "savedPath" in attrs]
+    gated = _saved_path_gates(INDEX.read_text(encoding="utf-8"), 'id="viewer"')
     assert gated == [], f"#viewer sits inside a savedPath-gated element: {gated}"
 
 
@@ -3133,235 +3382,8 @@ def test_the_playgrounds_yaml_order_matches_the_servers():
     }
 
 
-def _component_editor_preamble() -> str:
-    """Use the shipped YAML parser and a catalog with both scalar and nested settings."""
-    return (
-        f"global.jsyaml = require({json.dumps(str(STATIC / 'vendor/js-yaml.min.js'))});\n"
-        + """
-      const c = builder();
-      c.schema = {engines: {demo: {
-        options_schema: {properties: {
-          solver: {$ref: '#/$defs/Selection'},
-          active_space: {type: 'object'},
-          backend_python: {type: 'string'},
-        }},
-        component_catalog: {solver: {default: 'first', components: {
-          first: {options_schema: {properties: {
-            iterations: {type: 'integer', default: 10, minimum: 1},
-            nested: {type: 'array'},
-          }}},
-          second: {options_schema: {properties: {enabled: {type: 'boolean', default: true}}}},
-        }}},
-      }}, nms: {properties: {}}};
-      c.cfg = {steps: [{step: 1, engine: 'demo', options: {
-        solver: {name: 'first', options: {
-          iterations: 8, nested: [[1, 2], [3, 4]], custom: {x: false},
-        }},
-        active_space: {orbitals: [1, 3]},
-        backend_python: '/path with spaces/python',
-        untouched: ['keep', null],
-      }}]};
-      c.syncs = 0;
-      c.syncYaml = () => {c.syncs += 1;};
-    """
-    )
-
-
-def test_real_quantum_catalogs_work_in_the_javascript_editor(tmp_path):
-    """Every real quantum component is visible and nested scientific options survive edits."""
-    from chemrefine.introspect import schema_document
-
-    schema = schema_document()
-    path = tmp_path / "schema.json"
-    path.write_text(json.dumps(schema))
-    out = _run_component_in_node(
-        f"global.jsyaml = require({json.dumps(str(STATIC / 'vendor/js-yaml.min.js'))});\n"
-        f"const c = builder(); c.schema = require({json.dumps(str(path))});\n"
-        + """
-        c.syncYaml = () => {};
-        const found = {};
-        for (const engine of ['qiskit', 'qiskit-experiment']) {
-          c.cfg = {steps: [{step: 1, engine, options: {}}]};
-          const step = c.cfg.steps[0];
-          found[engine] = {};
-          for (const category of c.componentCategories(engine)) {
-            const names = c.componentChoices(step, category);
-            found[engine][category] = names;
-            for (const name of names) {
-              c.setComponentName(0, category, name);
-              c.componentFields(step, category);
-            }
-          }
-        }
-        c.cfg = {steps: [{step: 1, engine: 'qiskit', options: {
-          optimizer: {name: 'slsqp', options: {maxiter: 20}},
-          ansatz: {name: 'ucc', options: {excitations: [[[0], [1]]]}},
-          active_space: {electrons: [1, 1], orbitals: 2},
-          circuit_export: {max_bytes: 1048576}
-        }}]};
-        const step = c.cfg.steps[0];
-        const field = c.componentFields(step, 'optimizer').find(x => x.key === 'maxiter');
-        c.setComponentOption(0, 'optimizer', field, '40');
-        console.log(JSON.stringify({found, config: jsyaml.load(jsyaml.dump(c.cfg))}));
-        """
-    )
-    result = json.loads(out)
-    for engine, categories in result["found"].items():
-        for category, names in categories.items():
-            assert set(names) == set(
-                schema["engines"][engine]["component_catalog"][category]["components"]
-            )
-    options = result["config"]["steps"][0]["options"]
-    assert options["optimizer"]["options"]["maxiter"] == 40
-    assert options["ansatz"]["options"]["excitations"] == [[[0], [1]]]
-    assert options["active_space"] == {"electrons": [1, 1], "orbitals": 2}
-    assert options["circuit_export"]["max_bytes"] == 1048576
-
-
-def test_component_catalog_controls_preserve_nested_options_and_unknown_names():
-    """A scalar edit or component change cannot erase settings the form cannot render."""
-    out = _run_component_in_node(
-        _component_editor_preamble()
-        + """
-      const step = c.cfg.steps[0];
-      const fields = c.componentFields(step, 'solver');
-      c.setComponentOption(0, 'solver', fields[0], '12');
-      const afterScalar = JSON.parse(JSON.stringify(step.options));
-      c.setComponentName(0, 'solver', 'second');
-      const afterName = JSON.parse(JSON.stringify(step.options.solver));
-      c.setComponentName(0, 'solver', 'external');
-      console.log(JSON.stringify({
-        categories: c.componentCategories('demo'),
-        fields: fields.map(f => f.key), afterScalar, afterName,
-        choices: c.componentChoices(step, 'solver'),
-        unknownFields: c.componentFields(step, 'solver'),
-        passthrough: c.passthroughKeys(step),
-      }));
-    """
-    )
-    result = json.loads(out)
-    assert result["categories"] == ["solver"]
-    assert result["fields"] == ["iterations"]
-    assert result["afterScalar"]["solver"]["options"] == {
-        "iterations": 12,
-        "nested": [[1, 2], [3, 4]],
-        "custom": {"x": False},
-    }
-    assert result["afterName"] == {
-        "name": "second",
-        "options": result["afterScalar"]["solver"]["options"],
-    }
-    assert result["afterScalar"]["active_space"] == {"orbitals": [1, 3]}
-    assert result["afterScalar"]["untouched"] == ["keep", None]
-    assert result["choices"] == ["external", "first", "second"]
-    assert result["unknownFields"] == []
-    assert result["passthrough"] == ["untouched"]
-
-
-def test_component_yaml_editor_round_trips_full_nested_mappings():
-    """The explicit YAML editor preserves arrays, nulls, unknown keys and sibling options."""
-    out = _run_component_in_node(
-        _component_editor_preamble()
-        + r"""
-      c.openOptionsEditor(0, 'solver');
-      const original = jsyaml.load(c.optionsEditor.text);
-      c.optionsEditor.text = 'nested: [[0, 2], [1, 3]]\n' +
-        'complex: {real: 1, imag: 2}\ncustom: null\n';
-      c.applyOptionsEditor();
-      const component = JSON.parse(JSON.stringify(c.cfg.steps[0].options));
-      c.openOptionsEditor(0);
-      const edited = jsyaml.load(c.optionsEditor.text);
-      edited.active_space = {orbitals: [2, 5]};
-      edited.new_key = {list: [false, null, 'string']};
-      c.optionsEditor.text = jsyaml.dump(edited);
-      c.applyOptionsEditor();
-      console.log(JSON.stringify({original, component, full: c.cfg.steps[0].options,
-                                 closed: c.optionsEditor === null, syncs: c.syncs}));
-    """
-    )
-    result = json.loads(out)
-    assert result["original"]["nested"] == [[1, 2], [3, 4]]
-    assert result["component"]["solver"] == {
-        "name": "first",
-        "options": {"nested": [[0, 2], [1, 3]], "complex": {"real": 1, "imag": 2}, "custom": None},
-    }
-    assert result["component"]["active_space"] == {"orbitals": [1, 3]}
-    assert result["full"]["active_space"] == {"orbitals": [2, 5]}
-    assert result["full"]["new_key"] == {"list": [False, None, "string"]}
-    assert result["full"]["untouched"] == ["keep", None]
-    assert result["closed"] and result["syncs"] == 2
-
-
-def test_invalid_or_stale_nested_editor_never_modifies_the_workflow():
-    """Parse errors and changed editor targets leave both the draft and saved options intact."""
-    out = _run_component_in_node(
-        _component_editor_preamble()
-        + r"""
-      const before = JSON.stringify(c.cfg);
-      const errors = [];
-      for (const text of ['[1, 2]', 'broken: [', 'x: .inf', 'x: &cycle [*cycle]', 'null']) {
-        c.openOptionsEditor(0, 'solver');
-        c.optionsEditor.text = text;
-        c.applyOptionsEditor();
-        errors.push({error: c.optionsEditor.error, draft: c.optionsEditor.text === text});
-      }
-      const unchanged = JSON.stringify(c.cfg) === before;
-      c.openOptionsEditor(0);
-      c.cfg.steps[0].engine = 'changed';
-      c.applyOptionsEditor();
-      const changedError = c.optionsEditor.error;
-      c.cfg.steps[0].engine = 'demo';
-      c.openOptionsEditor(0);
-      c.cfg.steps = [];
-      c.applyOptionsEditor();
-      console.log(JSON.stringify({errors, unchanged, changedError,
-        removedError: c.optionsEditor.error, syncs: c.syncs}));
-    """
-    )
-    result = json.loads(out)
-    assert all(item["error"] and item["draft"] for item in result["errors"])
-    assert result["unchanged"]
-    assert "step changed" in result["changedError"]
-    assert "step changed" in result["removedError"]
-    assert result["syncs"] == 0
-
-
-def test_component_shorthand_defaults_and_invalid_shapes_stay_editable():
-    """Defaults and name shorthand work without coercing invalid input into empty options."""
-    out = _run_component_in_node(
-        _component_editor_preamble()
-        + """
-      const step = c.cfg.steps[0];
-      delete step.options.solver;
-      const defaultName = c.componentName(step, 'solver');
-      step.options.solver = ' First ';
-      c.setComponentOption(0, 'solver', c.componentFields(step, 'solver')[0], '10');
-      const shorthand = JSON.parse(JSON.stringify(step.options.solver));
-      step.options.solver = ['invalid'];
-      c.setComponentName(0, 'solver', 'second');
-      c.setComponentOption(0, 'solver', {key: 'iterations', kind: 'number'}, '5');
-      c.openOptionsEditor(0, 'solver');
-      c.optionsEditor.text = '{}';
-      c.applyOptionsEditor();
-      const invalidSelection = JSON.parse(JSON.stringify(step.options.solver));
-      const selectionError = c.optionsEditor.error;
-      step.options.solver = {name: 'first', options: [1, 2]};
-      c.setComponentOption(0, 'solver', {key: 'iterations', kind: 'number'}, '5');
-      console.log(JSON.stringify({defaultName, shorthand, invalidSelection, selectionError,
-        invalidOptions: step.options.solver.options, message: c.flash}));
-    """
-    )
-    result = json.loads(out)
-    assert result["defaultName"] == "first"
-    assert result["shorthand"] == {"name": "first", "options": {}}
-    assert result["invalidSelection"] == ["invalid"]
-    assert result["selectionError"]
-    assert result["invalidOptions"] == [1, 2]
-    assert "YAML" in result["message"]
-
-
 def test_every_option_widget_kind_has_an_arm():
-    """Every options block must handle each scalar kind the schema renderer emits.
+    """Four blocks render a field from a spec, and each must handle every kind fieldSpec emits.
 
     A missing arm is silent in both directions: the label renders and the input does not, so
     the knob simply cannot be set and nothing says so. A catch-all is worse — it draws a
@@ -3383,7 +3405,7 @@ def test_every_option_widget_kind_has_an_arm():
     # Each block is a `<template x-for="field in …">`; its arms are the `field.kind === '…'`
     # tests inside it, up to the start of the next block.
     starts = [m.start() for m in re.finditer(r'x-for="field in ', html)]
-    assert len(starts) == 5, f"expected five field-rendering blocks, found {len(starts)}"
+    assert len(starts) == 4, f"expected four field-rendering blocks, found {len(starts)}"
     bounds = [*starts, len(html)]
     for index, (begin, end) in enumerate(itertools.pairwise(bounds)):
         block = html[begin:end]

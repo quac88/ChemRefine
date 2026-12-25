@@ -55,7 +55,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
         with:
           python-version: "3.12"
           cache: pip
@@ -73,31 +73,8 @@ jobs:
               command.extend(shlex.split(os.environ['PINS']))
           subprocess.run(command, check=True)
           PY
-      - name: Record source, environment and intended test command
-        env:
-          PROFILE: ${{ matrix.profile }}
-          VERSIONS: ${{ matrix.versions }}
-          TESTS: ${{ matrix.tests }}
-        run: |
-          python -m pip freeze > provider-versions.txt
-          python - <<'PY'
-          import datetime, json, os, platform, shlex, subprocess, sys
-          from pathlib import Path
-          command = [sys.executable, '-m', 'pytest', *shlex.split(os.environ['TESTS']),
-                     '--cov', '--cov-report=', '--cov-fail-under=0',
-                     '--junitxml=provider-tests.xml', '-q']
-          record = {
-              'schema_version': 1,
-              'source_revision': subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip(),
-              'source_dirty': subprocess.run(['git', 'diff', '--quiet', 'HEAD']).returncode != 0,
-              'recorded_at': datetime.datetime.now(datetime.timezone.utc).isoformat(),
-              'profile': os.environ['PROFILE'], 'version_selection': os.environ['VERSIONS'],
-              'python': sys.version, 'interpreter': sys.executable, 'platform': platform.platform(),
-              'test_command': command, 'result_report': 'provider-tests.xml',
-              'result_note': 'Environment snapshot; execution outcome is in the JUnit report and job status.',
-          }
-          Path('provider-validation.json').write_text(json.dumps(record, indent=2) + '\n')
-          PY
+      - name: Record provider versions
+        run: python -m pip freeze > provider-versions.txt
       - name: Verify SDK availability
         env:
           IMPORTS: ${{ matrix.imports }}
@@ -119,18 +96,24 @@ jobs:
           subprocess.run([sys.executable, 'tests/provider_reports.py', 'provider-tests.xml',
                           *shlex.split(os.environ['TESTS'])], check=True)
           PY
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      # The shared test extra stays independent of optional quantum SDKs. This
+      # compatible provider environment supplies the complete engine coverage.
+      - name: Cover the complete Qiskit engine in the combined provider environment
+        if: matrix.profile == 'toolkit'
+        env:
+          COVERAGE_FILE: ${{ github.workspace }}/.coverage.provider-${{ matrix.profile }}-${{ matrix.versions }}
+        run: python -m pytest tests/test_engines_qiskit*.py --cov --cov-append --cov-report= --cov-fail-under=0 -q
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: coverage-data-provider-${{ matrix.profile }}-${{ matrix.versions }}
           path: .coverage.provider-*
           include-hidden-files: true
           if-no-files-found: error
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: validation-${{ matrix.profile }}-${{ matrix.versions }}
           path: |
-            provider-validation.json
             provider-versions.txt
             provider-tests.xml
           if-no-files-found: warn
@@ -147,7 +130,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
         with:
           python-version: "3.13"
           cache: pip
@@ -159,32 +142,8 @@ jobs:
       - name: Pin provider floors when selected
         if: matrix.versions == 'floor'
         run: uv pip install --python "$CHEMREFINE_HOME/backends/qiskit-resources/bin/python" 'openfermion[resources]==1.8.1' 'qualtran==0.7.0'
-      - name: Record the resource worker source and environment before testing
-        env:
-          VERSIONS: ${{ matrix.versions }}
-        run: |
-          uv pip freeze --python "$CHEMREFINE_HOME/backends/qiskit-resources/bin/python" > provider-versions.txt
-          "$CHEMREFINE_HOME/backends/qiskit-resources/bin/python" - <<'PY'
-          import datetime, json, os, platform, subprocess, sys
-          from pathlib import Path
-          command = [sys.executable, '-m', 'pytest',
-                     'tests/test_engines_qiskit_resource_estimates.py',
-                     'tests/test_engines_qiskit_resource_experiment.py',
-                     'tests/test_engines_qiskit_resource_providers.py',
-                     '--cov', '--cov-report=', '--cov-fail-under=0',
-                     '--junitxml=provider-tests.xml', '-q']
-          record = {
-              'schema_version': 1,
-              'source_revision': subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip(),
-              'source_dirty': subprocess.run(['git', 'diff', '--quiet', 'HEAD']).returncode != 0,
-              'recorded_at': datetime.datetime.now(datetime.timezone.utc).isoformat(),
-              'profile': 'qiskit-resources', 'version_selection': os.environ['VERSIONS'],
-              'python': sys.version, 'interpreter': sys.executable, 'platform': platform.platform(),
-              'test_command': command, 'result_report': 'provider-tests.xml',
-              'result_note': 'Environment snapshot; execution outcome is in the JUnit report and job status.',
-          }
-          Path('provider-validation.json').write_text(json.dumps(record, indent=2) + '\n')
-          PY
+      - name: Record resource provider versions
+        run: uv pip freeze --python "$CHEMREFINE_HOME/backends/qiskit-resources/bin/python" > provider-versions.txt
       - name: Execute resource provider contracts in Python 3.12
         env:
           COVERAGE_FILE: ${{ github.workspace }}/.coverage.resources-${{ matrix.versions }}
@@ -192,18 +151,17 @@ jobs:
           "$CHEMREFINE_HOME/backends/qiskit-resources/bin/python" -c 'import sys, openfermion, qualtran; assert sys.version_info[:2] == (3, 12)'
           "$CHEMREFINE_HOME/backends/qiskit-resources/bin/python" -m pytest tests/test_engines_qiskit_resource_estimates.py tests/test_engines_qiskit_resource_experiment.py tests/test_engines_qiskit_resource_providers.py --cov --cov-report= --cov-fail-under=0 --junitxml=provider-tests.xml -q
           python tests/provider_reports.py provider-tests.xml tests/test_engines_qiskit_resource_estimates.py tests/test_engines_qiskit_resource_experiment.py tests/test_engines_qiskit_resource_providers.py
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: coverage-data-resources-${{ matrix.versions }}
           path: .coverage.resources-*
           include-hidden-files: true
           if-no-files-found: error
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: validation-resources-${{ matrix.versions }}
           path: |
-            provider-validation.json
             provider-versions.txt
             provider-tests.xml
           if-no-files-found: warn

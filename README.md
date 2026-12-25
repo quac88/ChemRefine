@@ -20,9 +20,9 @@
 <!-- --8<-- [start:hero] -->
 Automated, interoperable manager for computational-chemistry workflows.
 ChemRefine chains quantum-chemistry and machine-learned-potential steps into a
-single YAML-described pipeline — ORCA, Q-Chem and PySCF among the QM engines,
-Qiskit Nature for quantum molecular energies, FAIRChem and MACE among the
-potentials — with SLURM submission, fingerprint caching, and
+single YAML-described pipeline — ORCA and Q-Chem among the QM engines, Qiskit Nature
+for quantum molecular energies, FAIRChem and MACE among the potentials — with SLURM
+submission, fingerprint caching, and
 resumable runs built in.
 
 Potentials whose dependency stacks cannot share a Python process still share a
@@ -57,20 +57,14 @@ The [install guide](https://sterling-group.github.io/ChemRefine/get-started/inst
 lists every engine, backend and extra, and covers GPU setup.
 
 The [Qiskit guide](https://sterling-group.github.io/ChemRefine/engines/qiskit/)
-covers single-point solvers and quantum experiments. Its
-[support status](https://sterling-group.github.io/ChemRefine/engines/qiskit-status/)
-lists working paths and known bugs, and
-[checkpoint guide](https://sterling-group.github.io/ChemRefine/engines/qiskit-checkpoints/)
-shows how to retain integrals and final preparations for replay. Optional providers
-are installed separately; CUDA Aer is a classical simulator, while IBM hardware
-uses the Runtime provider.
+covers molecular solvers, optional providers and quantum experiments.
 
 ## Run
 
 ChemRefine is driven by a single YAML config. The smallest useful pipeline
-(xTB screen → DFT refine) is the YAML, two one-line ORCA templates and a
-seed — nothing to install beyond ORCA. It ships as
-[`examples/first_run/`](examples/first_run/), or paste it:
+(xTB screen → DFT refine) is the YAML, two one-line ORCA templates, the header
+every job script starts from, and a seed — nothing to install beyond ORCA. It
+ships as [`examples/first_run/`](examples/first_run/), or paste it:
 
 <!-- --8<-- [start:quickstart] -->
 ```yaml
@@ -101,6 +95,15 @@ steps:
 ```
 # templates/dft_opt.inp — a small DFT optimisation of what the screen kept
 ! PBE def2-SVP Opt
+```
+
+`templates/cpu.slurm.header` starts every job script, on a laptop too; on a
+cluster, name your partition:
+
+```bash
+#!/bin/bash
+#SBATCH --partition=EDIT_ME
+#SBATCH --time=24:00:00
 ```
 
 Put a few conformers in `step1.xyz` (one per frame — the example ships three of
