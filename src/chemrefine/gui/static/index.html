@@ -261,9 +261,9 @@
                 <b x-text="targetName(machine)"></b>
                 <span x-text="targetSummary(machine)"></span>
                 <span x-show="machine.host" x-text="machine.kind === 'cluster' ? 'Slurm allocation via SSH' : schedulerHost(machine.host) ? 'Use a Remote Slurm profile for this host.' : 'SSH transfer · review in SSH runs below'"></span>
-                <details class="file-details" x-show="desktopMode && machine.host">
+                <details class="file-details worker-settings" x-show="desktopMode && machine.host">
                   <summary>Set up worker</summary>
-                  <p class="help">Install the matching version on this host in a private environment. Needs network access, disk space and Python with venv or the cluster’s miniconda module. Existing installations are preserved.</p>
+                  <p class="help">Use a private Python environment on this host. Existing workers are preserved. Choose the engine before installing.</p>
                   <label>Optional engine dependencies
                     <select x-model="setupWorker.extra" :disabled="setupWorker.busy">
                       <option value="core">Core only</option>
@@ -272,9 +272,36 @@
                       </template>
                     </select>
                   </label>
-                  <button type="button" class="secondary" @click="installWorker(machine)" :disabled="!supports('remote') || setupWorker.busy">Install private worker</button>
-                  <span role="status" x-show="setupWorker.name === machine.name" x-text="setupWorker.message"></span>
+                  <p class="help" x-show="setupWorker.extra === 'core'">Core only omits engine packages. Select the workflow’s engine before installing.</p>
+                  <label>Package source
+                    <select x-model="setupWorker.source" :disabled="setupWorker.busy">
+                      <option value="auto" x-text="machine.kind === 'cluster' && schedulerHost(machine.host) && workerOfflineSupported() ? 'Automatic · offline on G2' : 'Automatic · download on host'"></option>
+                      <option value="offline" :disabled="!workerOfflineSupported()">Download here, install offline</option>
+                      <option value="online">Download on host</option>
+                    </select>
+                  </label>
+                  <p class="help" x-show="workerMode(machine) === 'offline'" x-text="workerSourceHint()"></p>
+                  <p class="help" x-show="workerMode(machine) === 'online'">The host needs Python 3.11–3.14 with venv, disk space and access to its Python package index.</p>
+                  <label>Remote setup limit in minutes
+                    <input type="number" min="1" max="180" step="1" x-model.number="setupWorker.minutes" :disabled="setupWorker.busy">
+                  </label>
+                  <p class="help" x-text="workerLimitOK() ? 'Starts after upload. Keep the app open during setup.' : 'Use a whole number from 1 to 180.'"></p>
+                  <button type="button" class="secondary" @click="installWorker(machine)" :disabled="!supports('remote') || setupWorker.busy || !workerLimitOK() || (workerMode(machine) === 'offline' && !workerOfflineSupported())">Install private worker</button>
                 </details>
+                <div class="worker-report" x-show="desktopMode && setupWorker.name === machine.name && setupWorker.message">
+                  <strong x-text="setupWorker.disconnected ? 'Check setup status' : setupWorker.busy ? 'Setting up worker' : setupWorker.current?.state === 'complete' ? 'Worker ready' : 'Setup stopped'"></strong>
+                  <span class="worker-clock" x-show="setupWorker.current" x-text="workerTime()"></span>
+                  <progress x-show="setupWorker.busy" max="100" :value="workerProgress()" aria-label="Worker setup progress"></progress>
+                  <span role="status" x-text="setupWorker.message"></span>
+                  <details x-show="setupWorker.current">
+                    <summary>Installation log</summary>
+                    <pre x-text="workerLog()"></pre>
+                    <p class="help">Saved on this computer</p>
+                    <code x-text="setupWorker.current?.log"></code>
+                    <p class="help">Remote log after SSH setup starts</p>
+                    <code x-text="'~/.local/share/chemrefine/worker-logs/' + setupWorker.current?.attempt + '.jsonl'"></code>
+                  </details>
+                </div>
                 <span x-show="machine.host && sshSetup.checked === machine.name" role="status" x-text="sshSetup.message"></span>
                 <span x-show="machine.kind === 'slurm' && !compute.machine.slurm">sbatch missing on this host</span>
               </div>
@@ -290,6 +317,7 @@
           </template>
         </div>
         <p class="help">Selection applies to this tab’s Run panel. Leaving it unset keeps the workflow’s dispatch settings.</p>
+        <button type="button" class="text-action" x-show="desktopMode && (clusterTargets().length || sshTargets().length)" @click="latestWorker()" :disabled="setupWorker.busy">Show latest worker setup</button>
         <div class="group-title">Remote Slurm</div>
         <div class="sheet sheet-body batch-panel" x-ref="batchPanel">
           <div class="batch-heading"><b>Submit through a scheduler</b>
@@ -311,6 +339,7 @@
                 <span class="help">Keep the default for the private worker or enter a prepared environment path, e.g. ~/chemrefine-g2/env/bin/python.</span>
               </label>
               <button type="button" class="secondary" @click="clusterAction('check')" :disabled="!batch.name || !supports('remote')">Check cluster &amp; partitions</button>
+              <p class="help" x-show="batch.partitions.length" x-text="'Reported by Slurm · ' + batch.partitions.join(', ')"></p>
               <div class="caps">
                 <label>Partition
                   <input required list="partition-options" placeholder="cpu-preempt" x-model="batch.partition" @input="resetCluster()" autocomplete="off">
@@ -518,7 +547,7 @@
                     <p>Use the exact Host alias from your SSH config. For Ganymede 2, use <code>g2</code> if that is your alias, connect to the UTD VPN when off campus and verify your NetID login first.</p>
                   </div>
                   <label>OpenSSH alias or hostname
-                    <input required x-ref="sshHost" x-model="connection.host" list="ssh-known-hosts" maxlength="253"
+                    <input required x-ref="sshHost" autocapitalize="none" spellcheck="false" autocorrect="off" x-model="connection.host" list="ssh-known-hosts" maxlength="253"
                            pattern="[A-Za-z0-9][A-Za-z0-9_.\-]*" placeholder="lab-station" autocomplete="off">
                   </label>
                   <datalist id="ssh-known-hosts">

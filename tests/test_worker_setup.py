@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
+import re
 import subprocess
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -21,6 +23,8 @@ from chemrefine.pool_policy import ComputePolicy, PoolMember
 @pytest.fixture
 def setup(monkeypatch, tmp_path):
     """A small in-memory payload and a fake request transport."""
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "cfg"))
     for name, kind in (("test", "ssh"), ("cluster", "cluster"), ("login", "ssh")):
         compute.add(
@@ -41,6 +45,18 @@ def setup(monkeypatch, tmp_path):
             [], 0, f"chemrefine-worker {__version__}\n".encode(), b""
         )
     )
+
+    def stream(argv, **kwargs):
+        if not run.return_value.returncode:
+            matched = re.search(r"\b[0-9a-f]{24}\b", argv[-1])
+            assert matched
+            attempt = matched[0]
+            os.write(
+                kwargs["stdout"], f"CR4 {attempt} ready 0 0\n".encode() + run.return_value.stdout
+            )
+        return run.return_value
+
+    run.side_effect = stream
     monkeypatch.setattr(subprocess, "run", run)
     monkeypatch.setattr(remote.shutil, "which", lambda name: str(tmp_path / "ssh"))
     return run, path

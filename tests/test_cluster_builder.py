@@ -11,6 +11,7 @@ _APP = """
     const target = {name:"Ganymede2",kind:"cluster",host:"g2",max_cores:4,max_gpus:null};
     b.page = "compute";
     b.desktopMode = true;
+    b.workerCatalog={core:{count:28,mib:124},pyscf:{count:39,mib:169}};
     b.schema = {chemrefine_version:"2.0.0.dev3",engines:{
         first:{backend_extras:["calc","training"]},second:{backend_extras:["training"]}}};
     b.compute.targets = [target];
@@ -88,7 +89,7 @@ def test_g2_preset_registers_a_scheduler_only_target():
 def test_worker_install_needs_desktop_confirmation_and_never_overwrites_later_choices():
     result = _run("""
       const pending=deferred();
-      const installed={name:target.name,python:b.workerPython()};
+      const installed={name:target.name,python:b.workerPython(),state:"complete"};
       b.privateRequest=async (kind,payload)=>{
         calls.push([kind,payload]);
         return calls.length===1 ? pending.promise : installed;
@@ -113,7 +114,20 @@ def test_worker_install_needs_desktop_confirmation_and_never_overwrites_later_ch
     assert result["extras"] == ["calc", "training"]
     assert (
         result["calls"]
-        == [["install-worker", {"name": "Ganymede2", "confirm": True, "extra": "calc"}]] * 2
+        == [
+            [
+                "worker-start",
+                {
+                    "name": "Ganymede2",
+                    "host": "g2",
+                    "confirm": True,
+                    "extra": "calc",
+                    "mode": "online",
+                    "timeout_minutes": 60,
+                },
+            ]
+        ]
+        * 2
     )
     assert len(result["prompts"]) == 3
     assert all("g2" in prompt and "calc" in prompt for prompt in result["prompts"])
@@ -237,3 +251,51 @@ def test_scheduler_reconnect_cancel_and_collect_use_receipts_not_arbitrary_job_i
     ]
     assert len(result["prompts"]) == 2 and all("700" in text for text in result["prompts"])
     assert result["runs"] == [["r2", "complete", "~/result"], ["r1", "cancelled", None]]
+
+
+def test_worker_progress_is_live_and_lost_replies_do_not_reinstall():
+    result = _run("""
+    b.chooseCluster(target);
+    const w=b.setupWorker;
+    w.extra="pyscf"; w.minutes=0; allow=true;
+    await b.installWorker(target);
+    w.minutes=90;
+    const running={name:target.name,state:"running",message:"Verifying",attempt:"test",elapsed:65,
+        events:[{seconds:65,stage:"received",message:"Checking 3",current:3,total:4}]};
+    let live;
+    b.privateRequest=async(route,payload)=>{
+      calls.push([route,payload]);
+      if(route==="worker-start") return running;
+      live=[b.workerTime(),b.workerProgress(),b.workerLog(),w.busy];
+      b.flash="Connection lost";
+      return null;
+    };
+    await b.installWorker(target);
+    const lost=[w.disconnected,w.message,w.busy];
+    b.privateRequest=async(route,payload)=>{
+      calls.push([route,payload]);
+      return {...running,state:"failed",message:"Remote timeout"};
+    };
+    await b.latestWorker();
+    w.source="offline"; w.extra="training"; await b.installWorker(target);
+    send({calls,live,lost,status:w.message,extra:b.workerOfflineSupported(),prompts});
+    """)
+    assert result["live"] == ["1m 5s", 75, "65s  Checking 3", True]
+    assert result["calls"] == [
+        [
+            "worker-start",
+            {
+                "name": "Ganymede2",
+                "host": "g2",
+                "extra": "pyscf",
+                "confirm": True,
+                "timeout_minutes": 90,
+                "mode": "offline",
+            },
+        ],
+        ["worker-status", {"attempt": "test"}],
+        ["worker-status", {"attempt": ""}],
+    ]
+    assert result["lost"][0] and "Check" in result["lost"][1] and not result["lost"][2]
+    assert result["status"] == "Remote timeout" and not result["extra"]
+    assert len(result["prompts"]) == 1 and "offline" in result["prompts"][0]

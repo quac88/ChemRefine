@@ -39,7 +39,12 @@ connections. Local record actions and worker calculations use distinct
 controls. See the [role guide](../../plans/scientific-data-types/implementation.md).
 
 For Ganymede 2, choose **Compute → Set up Ganymede 2** and enter your existing
-OpenSSH alias. Save the target, check the cluster and prepare a worker.
+OpenSSH alias with the same capitalization. Save the target and check the
+cluster. Select **Set up worker → pyscf → Download here, install offline**
+for CPU water calculations on Linux x86-64 with CPython 3.11 or 3.12 and
+glibc 2.28+. The default remote installation limit is 60 minutes after upload.
+Watch the stages and review **Installation log**. Check the worker and the
+reported partitions again before preparing any work.
 Review the allocation and files before submitting. Reconnect using **Show
 recent Slurm jobs**. The [remote guide](../../docs/running/remote.md) covers
 site prerequisites, worker installation and recovery.
@@ -64,3 +69,17 @@ Both editions can coexist. They use the same [per-user settings and scientific s
 For production signing on a controlled builder, the Windows script accepts `-SigningThumbprint` for a certificate in the build account with SignTool on PATH. On macOS configure `CHEMREFINE_MAC_SIGN_IDENTITY` and `CHEMREFINE_MAC_NOTARY_PROFILE` for a Developer ID identity and existing notarytool keychain profile. The hosted preview workflow uses neither credential. Verify signatures on the final files before distributing a signed release.
 
 The installed application includes a diagnostic mode. On Linux run the launcher with `--self-test`, or run the executable in the macOS app's `Contents/MacOS` directory with the same flag. The Windows setup checks the installed launcher directly. The CLI is available as `ChemRefine-CLI.exe` on Windows or via the launcher with `--cli` on Linux and macOS.
+
+
+### Updating the offline worker catalog
+
+Keep the portable worker wheel separate from the desktop platform lock.
+Resolve a clean Core run and a `[pyscf]` run with pip on Linux x86-64 for
+each supported CPython minor. Use `--isolated install --dry-run
+--ignore-installed --only-binary=:all: --report FILE` with the local
+portable wheel and save the four reports as `core-311.json`, `pyscf-311.json`,
+`core-312.json` and `pyscf-312.json`. Run
+`python packaging/desktop/lock_worker.py REPORT_DIRECTORY` to rebuild the core
+catalog and the engine-specific manifests in each plugin’s `worker-wheels/` directory. Review file origins, versions,
+platform requirements, byte counts and hashes. Update size estimates if
+necessary and test a disconnected installation before publication.

@@ -1,54 +1,246 @@
-"""Run on a trusted SSH destination. Receives a wheel, never workflow code."""
+"""Sent to a trusted POSIX SSH host with the approved installation request.
+
+Only enumerated stage names and counters leave this process. Never persist,
+print or return raw subprocess output, environment values, URLs or paths.
+"""
+import errno
 import hashlib
 import json
 import os
-from pathlib import Path
+import platform
 import re
+import select
 import shutil
+import signal
 import subprocess
 import sys
+import tempfile
+import time
+from pathlib import Path
 
 os.umask(0o077)
-version, expected, extra = sys.argv[1:]
-if not re.fullmatch(r"[0-9]+[.][0-9]+[.][0-9]+(?:[.]dev[0-9]+)?", version) or not re.fullmatch(r"[a-z][a-z0-9-]{0,63}",extra):
+version, expected, extra, minutes, attempt, size, catalog_hash = sys.argv[1:]
+if not (
+    re.fullmatch(r"[0-9]+[.][0-9]+[.][0-9]+(?:[.]dev[0-9]+)?", version)
+    and re.fullmatch(r"[a-z][a-z0-9-]{0,63}", extra)
+    and re.fullmatch("[0-9a-f]{24}", attempt)
+    and re.fullmatch("[0-9a-f]{64}", expected)
+    and 1 <= int(minutes) <= 180
+    and 0 < int(size) <= 16777216
+):
     raise SystemExit(40)
-body = sys.stdin.buffer.read(16777217)
-if len(body) > 16777216 or hashlib.sha256(body).hexdigest() != expected:
-    raise SystemExit(40)
-if not (3,11) <= sys.version_info[:2] <= (3,14):
+if not (3, 11) <= sys.version_info[:2] <= (3, 14):
     raise SystemExit(41)
 home = Path.home().resolve(strict=True)
 parent = home / ".local/share/chemrefine/workers"
+logs = parent.parent / "worker-logs"
 root = parent / version
 py = root / "bin/python"
 wheel = root / ("chemrefine-" + version + "-py3-none-any.whl")
-parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-if parent.resolve() != parent or parent.stat().st_uid != os.geteuid() or parent.stat().st_mode & 0o022:
-    raise SystemExit(42)
-def run(args, **kwargs):
-    return subprocess.run(args, stdin=subprocess.DEVNULL, stderr=subprocess.DEVNULL, stdout=subprocess.PIPE, timeout=550, **kwargs)
+start = time.monotonic()
+offline = catalog_hash != "-"
+source = sys.stdin.buffer
+
+
+def secure(directory, mask):
+    return (
+        directory.is_dir()
+        and directory.resolve() == directory
+        and directory.stat().st_uid == os.geteuid()
+        and not directory.stat().st_mode & mask
+    )
+
+
+def emit(stage, current=0, total=0):
+    data = dict(stage=stage, seconds=int(time.monotonic() - start), current=current, total=total)
+    journal.write(json.dumps(data) + "\n")
+    journal.flush()
+    print("CR4", attempt, stage, current, total, flush=True)
+
+
+def unpack(folder):
+    """Accept wheels only. Never unpack an archive or execute an upload command."""
+    header = source.readline(65537)
+    if len(header) > 65536 or hashlib.sha256(header).hexdigest() != catalog_hash:
+        raise SystemExit(40)
+    abi, entries = json.loads(header)
+    if (
+        abi != "%s.%s" % sys.version_info[:2]
+        or abi not in ("3.11", "3.12")
+        or sys.platform != "linux"
+        or platform.machine() != "x86_64"
+        or sys.implementation.name != "cpython"
+    ):
+        raise SystemExit(51)
+    if not 1 <= len(entries) <= 100:
+        raise SystemExit(40)
+    result = []
+    remaining = 512 * 1024**2
+    for name, length, signature in entries:
+        if (not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._+-]{1,244}\.whl", name)
+            or not 0 < length <= min(128 * 1024**2, remaining)
+            or name in result):
+            raise SystemExit(40)
+        remaining -= length
+        path = folder / name
+        digest = hashlib.sha256()
+        with path.open("xb") as target:
+            while length:
+                chunk = source.read(min(length, 1024**2))
+                if not chunk:
+                    raise SystemExit(40)
+                target.write(chunk)
+                digest.update(chunk)
+                length -= len(chunk)
+        if digest.hexdigest() != signature:
+            raise SystemExit(40)
+        result.append(name)
+        emit("received", len(result), len(entries))
+    return [str(folder / item) for item in result]
+
+
+# Classify output without retaining the text. No path or package comes from a diagnostic.
+PROBLEMS = {
+    50: (b"disk quota", b"no space left", b"errno 122", b"errno 28"),
+    52: (b"certificate verify failed", b"connection refused", b"name resolution",
+         b"timed out", b"network is unreachable", b"failed to establish a new connection"),
+    53: (b"permission denied", b"read-only file system"),
+    54: (b"no matching distribution", b"could not find a version", b"resolutionimpossible"),
+}
+
+
+def run(stage, args, error, deadline):
+    """Bound time and memory independently of log volume, including silent child processes."""
+    emit(stage)
+    limit = {"environment": 47, "installing": 48}.get(stage, 49)
+    if time.monotonic() >= deadline:
+        raise SystemExit(limit)
+    env = dict(os.environ, OMP_NUM_THREADS="1", OPENBLAS_NUM_THREADS="1", MKL_NUM_THREADS="1")
+    if offline:
+        env["PIP_CONFIG_FILE"] = os.devnull
+    seen = set()
+    tail = b""
+    with subprocess.Popen(
+        args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+        start_new_session=True, env=env,
+    ) as child:
+        try:
+            heartbeat = time.monotonic() + 10
+            while True:
+                now = time.monotonic()
+                if now >= deadline:
+                    raise SystemExit(limit)
+                if now >= heartbeat:
+                    emit("heartbeat", int(now - start))
+                    heartbeat = now + 10
+                if not select.select([child.stdout], [], [], min(heartbeat, deadline) - now)[0]:
+                    continue
+                block = os.read(child.stdout.fileno(), 16384)
+                if not block:
+                    break
+                text = tail + block.lower()
+                tail = text[-128:]
+                for key, phrases in PROBLEMS.items():
+                    if any(p in text for p in phrases):
+                        seen.add(key)
+                for key, marker in (("resolving", b"collecting "), ("unpacking", b"installing collected packages")):
+                    if key not in seen and marker in text:
+                        seen.add(key)
+                        emit(key)
+            status = child.wait(timeout=max(0, deadline - time.monotonic()))
+        except subprocess.TimeoutExpired:
+            raise SystemExit(limit) from None
+        finally:
+            if child.poll() is None:
+                try:
+                    os.killpg(child.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+        if status:
+            emit("child_exit", min(abs(status), 255))
+            raise SystemExit(next((key for key in PROBLEMS if key in seen), error))
+
+
+def install():
+    emit("runtime", sys.version_info.minor, int(minutes))
+    body = source.read(int(size))
+    if len(body) != int(size) or hashlib.sha256(body).hexdigest() != expected:
+        raise SystemExit(40)
+    # Stage archives on temporary storage. Only the venv and its receipt need shared storage.
+    with tempfile.TemporaryDirectory(prefix="chemrefine-") as tmp:
+        files = unpack(Path(tmp)) if offline else []
+        if source.read(1):
+            raise SystemExit(40)
+        emit("validated", len(files), len(files))
+        deadline = time.monotonic() + int(minutes) * 60
+        try:
+            root.mkdir(mode=0o700)
+        except FileExistsError:
+            if not secure(root, 0o077):
+                raise SystemExit(42) from None
+            marker = root / ".ready"
+            if (marker.is_symlink() or not marker.is_file() or wheel.is_symlink()
+                or not wheel.is_file() or hashlib.sha256(wheel.read_bytes()).hexdigest() != expected):
+                raise SystemExit(43) from None
+            if extra != "core" and marker.read_text() != extra:
+                raise SystemExit(44) from None
+            emit("reusing")
+            created = False
+        else:
+            created = True
+        try:
+            pip = [py, "-I", "-B", "-m", "pip", "--isolated", "--disable-pip-version-check"]
+            if created:
+                run("environment", [sys.executable, "-I", "-B", "-m", "venv", str(root)], 41, deadline)
+                wheel.write_bytes(body)
+                args = pip + ["install", "--only-binary=:all:", "--no-compile", "--progress-bar", "off"]
+                if offline:
+                    # Every requirement is a verified file. Never resolve URLs, even from metadata.
+                    args += ["--no-index", "--no-deps", "--no-cache-dir", str(wheel), *files]
+                else:
+                    args += [str(wheel) + ("[" + extra + "]" if extra != "core" else "")]
+                run("installing", args, 45, deadline)
+            run("checking", pip + ["check"], 46, deadline)
+            check = ("import chemrefine,chemrefine.remote_worker,chemrefine.cluster_worker,sys;"
+                     "from chemrefine.worker_wheels import verify_backend;verify_backend(sys.argv[2]);"
+                     "sys.exit(chemrefine.__version__ != sys.argv[1])")
+            run("verifying", [py, "-I", "-B", "-c", check, version, extra], 46, deadline)
+            if created:
+                (root / ".ready").write_text(extra)
+        except BaseException:
+            if created:
+                shutil.rmtree(root, ignore_errors=True)
+            raise
+    emit("ready")
+
+
+def os_error(exc):
+    if exc.errno in (errno.ENOSPC, errno.EDQUOT):
+        return 50
+    if exc.errno in (errno.EACCES, errno.EROFS, errno.EPERM):
+        return 53
+    return 55
+
+
 try:
-    root.mkdir(mode=0o700)
-except FileExistsError:
-    if root.is_symlink() or not root.is_dir() or root.stat().st_uid != os.geteuid() or root.stat().st_mode & 0o077:
-        raise SystemExit(42)
-    if not (root / ".ready").is_file() or not wheel.is_file() or hashlib.sha256(wheel.read_bytes()).hexdigest() != expected:
-        raise SystemExit(43)
-    if extra != "core" and (root / ".ready").read_text() != extra:
-        raise SystemExit(44)
-else:
-    try:
-        if run([sys.executable,"-I","-m","venv",str(root)]).returncode:
-            raise SystemExit(41)
-        wheel.write_bytes(body)
-        install = str(wheel) + ("[" + extra + "]" if extra != "core" else "")
-        if run([py,"-I","-m","pip","--isolated","install","--disable-pip-version-check","--only-binary=:all:",install]).returncode:
-            raise SystemExit(45)
-        check = run([py,"-I","-B","-c","import chemrefine, chemrefine.remote_worker;print(chemrefine.__version__)"])
-        if check.returncode or check.stdout.strip() != version.encode():
-            raise SystemExit(46)
-        (root / ".ready").write_text(extra)
-    except BaseException:
-        shutil.rmtree(root, ignore_errors=True)
-        raise
-print("chemrefine-worker", version)
+    for directory in (parent, logs):
+        if directory.resolve() != directory:
+            raise SystemExit(42)
+        directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+        if not secure(directory, 0o077 if directory == logs else 0o022):
+            raise SystemExit(42)
+    with (logs / (attempt + ".jsonl")).open("x", encoding="ascii") as journal:
+        try:
+            install()
+        except SystemExit as exc:
+            emit("failure", exc.code)
+            raise
+        except OSError as exc:
+            emit("failure", os_error(exc))
+            raise
+        except (ValueError, TypeError):
+            emit("failure", 40)
+            raise SystemExit(40) from None
+except OSError as exc:
+    raise SystemExit(os_error(exc)) from None
+print("chemrefine-worker", version, flush=True)

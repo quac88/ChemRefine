@@ -2661,3 +2661,49 @@ button.add-role {
   overflow: auto;
   max-height: 320px;
 }
+.resource .worker-settings label {
+  display: grid;
+  gap: 4px;
+  margin-top: 10px;
+}
+.worker-settings select,
+.worker-settings input {
+  min-width: 0;
+  width: 100%;
+}
+.worker-report {
+  margin-top: 10px;
+  background: #eff7fc;
+  border: 1px solid #cddfeb;
+  border-radius: 10px;
+  padding: 13px;
+  font-size: 14px;
+}
+.worker-report progress {
+  display: block;
+  width: 100%;
+  accent-color: #087c78;
+  margin-block: 8px;
+}
+.worker-report .worker-clock {
+  font-variant-numeric: tabular-nums;
+  color: #46637c;
+  margin-left: 8px;
+}
+.worker-report [role="status"] {
+  display: block;
+  margin-block: 6px;
+}
+.worker-report pre {
+  overflow: auto;
+  max-height: 14rem;
+  padding: 8px;
+  font-size: 12px;
+  white-space: pre-wrap;
+  background: #fff;
+}
+.worker-report summary {
+  cursor: pointer;
+  font-weight: 600;
+  color: #15578b;
+}
