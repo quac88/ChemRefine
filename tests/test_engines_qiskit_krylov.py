@@ -35,6 +35,7 @@ def _prepared():
 
 
 def test_krylov_circuits_are_powers_of_one_synthesized_operator_including_zero():
+    pytest.importorskip("qiskit")
     from qiskit.quantum_info import Operator, Statevector
 
     prepared = _prepared()

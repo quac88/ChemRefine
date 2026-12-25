@@ -7,8 +7,6 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
-from qiskit import QuantumCircuit
-from qiskit.circuit import Parameter
 
 from chemrefine.engines.qiskit import assembly, circuit_io
 from chemrefine.engines.qiskit.bundles import MAX_DESCRIPTOR_BYTES
@@ -29,6 +27,8 @@ pytestmark = [
 @pytest.fixture
 def h2():
     """Prepare an independent stored integral fixture without running an SCF engine."""
+    pytest.importorskip("qiskit_nature")
+    pytest.importorskip("qiskit_algorithms")
     raw = json.loads((Path(__file__).parent / "data/engines/qiskit/h2_integrals.json").read_text())
     return prepare_problem(ElectronicStructureData(**raw))
 
@@ -65,6 +65,9 @@ def test_export_common_limits_fail_before_every_solver_provider(
 @pytest.mark.parametrize("algorithm", ["vqe", "vqd"])
 def test_known_parameter_storage_is_checked_before_initialization(h2, monkeypatch, algorithm):
     """A fixed ansatz's actual parameter names are bounded before optimization resources."""
+    from qiskit import QuantumCircuit
+    from qiskit.circuit import Parameter
+
     _forbid_resources(monkeypatch)
     circuit = QuantumCircuit(4)
     circuit.ry(Parameter("p" * 4096), 0)
@@ -95,6 +98,9 @@ def test_adaptive_preflight_checks_reference_instead_of_unused_fixed_ansatz(
     h2, monkeypatch, algorithm
 ):
     """A pool's optional full circuit does not falsely reject a bounded adaptive reference."""
+    from qiskit import QuantumCircuit
+    from qiskit.circuit import Parameter
+
     circuit = QuantumCircuit(4)
     circuit.ry(Parameter("unused" * 1024), 0)
     monkeypatch.setattr(

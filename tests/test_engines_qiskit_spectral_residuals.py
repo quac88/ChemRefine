@@ -34,6 +34,8 @@ pytestmark = pytest.mark.filterwarnings("ignore::DeprecationWarning:qiskit")
 @pytest.fixture
 def h2():
     """Prepare stored H₂ integrals without classical electronic-structure execution."""
+    pytest.importorskip("qiskit_nature")
+    pytest.importorskip("qiskit_algorithms")
     return prepare_problem(
         ElectronicStructureData(
             **json.loads(

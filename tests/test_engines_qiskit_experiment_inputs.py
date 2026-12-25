@@ -10,7 +10,6 @@ import numpy as np
 import pytest
 from ase import Atoms
 from pydantic import BaseModel, Field
-from qiskit import QuantumCircuit, qpy
 
 from chemrefine.config import load_config
 from chemrefine.engines.api import preflight_steps
@@ -33,6 +32,9 @@ from chemrefine.step import run_step
 
 def _circuit(path, *, flip=False):
     """Write a real QPY state-preparation circuit, optionally editing the same file."""
+    pytest.importorskip("qiskit")
+    from qiskit import QuantumCircuit, qpy
+
     circuit = QuantumCircuit(1)
     if flip:
         circuit.x(0)
@@ -149,6 +151,9 @@ def test_declared_bundle_payloads_are_transitive_inputs(tmp_path, monkeypatch):
 
 def test_qpy_input_size_and_circuit_count_are_validated(tmp_path):
     """Malformed and ambiguous circuit files fail with a configuration error."""
+    pytest.importorskip("qiskit")
+    from qiskit import QuantumCircuit, qpy
+
     path = tmp_path / "circuit.qpy"
     with pytest.raises(ConfigError):
         read_circuit(path)
@@ -171,10 +176,9 @@ def test_pauli_labels_fail_before_sdk_execution(observable):
         MeasurementExperimentOptions(circuit_path="state.qpy", observable=observable)
 
 
-def test_measurement_device_validation_and_constant_bundle(tmp_path):
-    """Provider capabilities decide GPU grants and constants need no shot arrays."""
+def test_measurement_device_validation(tmp_path):
+    """Provider capabilities decide GPU grants before circuit loading or acquisition."""
     source = tmp_path / "state.qpy"
-    _circuit(source)
     raw: dict[str, Any] = {
         "experiment": {
             "name": "pauli_measurement",
@@ -190,6 +194,22 @@ def test_measurement_device_validation_and_constant_bundle(tmp_path):
         validate_experiment(selected.model_copy(update={"device": "cuda"}))
     aer = {**raw["experiment"], "options": {**raw["experiment"]["options"], "sampler": "aer"}}
     validate_experiment(QiskitExperimentOptions.from_raw({"device": "cuda", "experiment": aer}))
+
+
+def test_constant_measurement_bundle_needs_no_shot_arrays(tmp_path):
+    """A real circuit with a constant observable needs no sampled output arrays."""
+    source = tmp_path / "state.qpy"
+    _circuit(source)
+    raw = {
+        "experiment": {
+            "name": "pauli_measurement",
+            "options": {
+                "circuit_path": str(source),
+                "observable": {"I": 2},
+                "sampler": "statevector",
+            },
+        }
+    }
     output = tmp_path / "artifact.json"
     run_experiment(raw, output)
     bundle = read_bundle(output)
@@ -199,6 +219,9 @@ def test_measurement_device_validation_and_constant_bundle(tmp_path):
 
 def test_measurement_bundle_reconstructs_actual_joint_counts(tmp_path):
     """Packed bitstrings, frequencies and covariance describe the executed experiment."""
+    pytest.importorskip("qiskit")
+    from qiskit import QuantumCircuit, qpy
+
     from chemrefine.engines.qiskit.sampling import SampleBatch
 
     path = tmp_path / "bell.qpy"

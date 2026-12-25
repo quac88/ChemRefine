@@ -38,6 +38,9 @@ def _options(tmp_path):
 
 
 def test_double_factorized_worker_preserves_complex_states_and_executable_circuits(tmp_path):
+    for package in ("qiskit", "qiskit_nature", "ffsim", "pyscf"):
+        pytest.importorskip(package)
+
     from qiskit import QuantumCircuit, qpy
     from qiskit.quantum_info import Statevector
 

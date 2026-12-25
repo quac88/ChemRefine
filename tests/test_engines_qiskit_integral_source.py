@@ -37,6 +37,8 @@ def source(tmp_path):
 
 def test_pipeline_integrals_bypass_driver_and_keep_total_energy(source, monkeypatch):
     """A declared MO source reaches the public solver without a hidden SCF rerun."""
+    pytest.importorskip("qiskit_nature")
+    pytest.importorskip("qiskit_algorithms")
     from chemrefine.engines.qiskit import workflow
 
     def forbidden(*args, **kwargs):
@@ -129,6 +131,8 @@ def test_invalid_input_energy_offsets_are_refused(source, offsets):
 
 def test_input_offsets_survive_bundle_and_enter_each_energy_once(source):
     """Inactive constants use a separate namespace from later Nature transformations."""
+    pytest.importorskip("qiskit_nature")
+    pytest.importorskip("qiskit_algorithms")
     data, path, xyz = source
     offsets = {"ActiveSpaceTransformer": -2.0, "user_core": 0.25}
     save_integrals(path, replace(data, energy_offsets=offsets))

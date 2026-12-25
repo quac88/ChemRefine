@@ -14,6 +14,13 @@ from chemrefine.engines.qiskit.double_factorized import (
 from chemrefine.errors import ConfigError
 
 
+@pytest.fixture
+def double_factorized_stack():
+    """Require providers only for tests synthesizing and simulating real circuits."""
+    for package in ("qiskit", "qiskit_nature", "ffsim", "pyscf"):
+        pytest.importorskip(package)
+
+
 def _data():
     """A complex hopping model with two noncommuting real Coulomb factors."""
     factors = np.array([[[1, 0.2], [0.2, 0.1]], [[0.1, 0.4], [0.4, 0.8]]])
@@ -28,6 +35,7 @@ def _data():
 
 
 @pytest.mark.parametrize("order", [1, 2, 4])
+@pytest.mark.usefixtures("double_factorized_stack")
 def test_double_factorized_real_circuits_converge_to_original_complex_hamiltonian(order):
     options = DoubleFactorizedOptions(
         time=0.8, order=order, exact_reference=True, optimization_level=0
@@ -48,6 +56,7 @@ def test_double_factorized_real_circuits_converge_to_original_complex_hamiltonia
 
 @pytest.mark.parametrize("factorization", ["eigh", "cholesky", "compressed"])
 @pytest.mark.parametrize("z_representation", [False, True])
+@pytest.mark.usefixtures("double_factorized_stack")
 def test_factorization_choices_and_z_representation_preserve_the_original_generator(
     factorization, z_representation
 ):
@@ -73,6 +82,7 @@ def test_factorization_choices_and_z_representation_preserve_the_original_genera
     )
 
 
+@pytest.mark.usefixtures("double_factorized_stack")
 def test_offsets_are_applied_exactly_once_in_zero_time_and_nonzero_time_circuits():
     from qiskit.quantum_info import Operator
 
@@ -91,6 +101,7 @@ def test_offsets_are_applied_exactly_once_in_zero_time_and_nonzero_time_circuits
     np.testing.assert_allclose(Operator(zero.circuit).data, np.eye(16), atol=1e-12)
 
 
+@pytest.mark.usefixtures("double_factorized_stack")
 def test_imported_electronic_offsets_shift_df_phase_and_energy_once():
     """Bundle constants and an additional execution shift share the same physical generator."""
     options = DoubleFactorizedOptions(time=0.3, exact_reference=True, energy_shift_hartree=0.2)
@@ -116,6 +127,7 @@ def test_imported_electronic_offsets_shift_df_phase_and_energy_once():
     }
 
 
+@pytest.mark.usefixtures("double_factorized_stack")
 def test_open_shell_reordered_reference_and_physicist_integrals():
     data = _data()
     data = replace(
@@ -138,6 +150,7 @@ def test_open_shell_reordered_reference_and_physicist_integrals():
     assert result.metadata["reference_state_error"] < 1e-12
 
 
+@pytest.mark.usefixtures("double_factorized_stack")
 def test_factor_truncation_reports_both_tensor_errors_and_certified_norm_bound():
     options = DoubleFactorizedOptions(time=0.2, max_factors=1, factorization_tolerance=1e-12)
     result = build_double_factorized_evolution(_data(), options)
@@ -185,6 +198,7 @@ def test_double_factorization_rejects_unsupported_complex_and_unrestricted_inter
             build_double_factorized_evolution(replace(data, **beta), DoubleFactorizedOptions())
 
 
+@pytest.mark.usefixtures("double_factorized_stack")
 def test_cholesky_rejects_indefinite_integrals_while_eigenfactorization_supports_them():
     data = replace(_data(), two_body_integrals=-np.asarray(_data().two_body_integrals))
     with pytest.raises(ConfigError, match="positive semidefinite"):
@@ -201,9 +215,7 @@ def test_double_factorization_requires_actual_positive_core_grants(cores):
         build_double_factorized_evolution(_data(), DoubleFactorizedOptions(), cores=cores)
 
 
-def test_double_factorized_guards_factorization_synthesis_and_simulation_work(monkeypatch):
-    from types import SimpleNamespace
-
+def test_double_factorized_guards_factorization_synthesis_and_simulation_work():
     with pytest.raises(ConfigError, match="max_operations"):
         build_double_factorized_evolution(_data(), DoubleFactorizedOptions(max_operations=1))
     with pytest.raises(ConfigError, match="storage estimate"):
@@ -219,6 +231,13 @@ def test_double_factorized_guards_factorization_synthesis_and_simulation_work(mo
         simulate_double_factorized_evolution(
             large, DoubleFactorizedOptions(exact_reference=True, max_memory_mb=1)
         )
+
+
+@pytest.mark.usefixtures("double_factorized_stack")
+def test_double_factorized_compiled_operations_budget(monkeypatch):
+    """Bound the circuit after real provider synthesis independently of preflight checks."""
+    from types import SimpleNamespace
+
     monkeypatch.setattr(
         "qiskit.transpile", lambda *args, **kwargs: SimpleNamespace(size=lambda: 1_000_001)
     )
@@ -227,6 +246,7 @@ def test_double_factorized_guards_factorization_synthesis_and_simulation_work(mo
 
 
 @pytest.mark.parametrize("factorization", ["eigh", "cholesky", "compressed"])
+@pytest.mark.usefixtures("double_factorized_stack")
 def test_zero_interaction_complex_hopping_evolves_exactly_without_extra_factors(factorization):
     data = replace(_data(), two_body_integrals=np.zeros((2,) * 4))
     result = simulate_double_factorized_evolution(
@@ -253,6 +273,7 @@ def test_double_factorized_options_forbid_unknown_fields_and_nonphysical_order()
         options.__setattr__("steps", 2)
 
 
+@pytest.mark.usefixtures("double_factorized_stack")
 def test_reported_factorization_bound_limits_independent_full_fock_generator_error():
     from qiskit_nature.second_q.mappers import JordanWignerMapper
     from scipy.linalg import expm

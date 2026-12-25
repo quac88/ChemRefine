@@ -102,6 +102,9 @@ def test_old_sidecar_without_retained_states_remains_valid(tmp_path):
 
 def test_pipeline_solver_persists_all_roots_and_engine_validates_references(tmp_path):
     """Actual H2 SQD states travel from solver through the molecular sidecar boundary."""
+    pytest.importorskip("qiskit_nature")
+    pytest.importorskip("qiskit_addon_sqd")
+    pytest.importorskip("pyscf")
     xyz = tmp_path / "h2.xyz"
     xyz.write_text("2\nH2\nH 0 0 0\nH 0 0 0.735\n")
     result = run_job(

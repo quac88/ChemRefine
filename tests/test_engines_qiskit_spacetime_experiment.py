@@ -19,6 +19,8 @@ from chemrefine.errors import ConfigError
 
 def _inputs(tmp_path):
     """Write actual Clifford and non-Clifford initial-preparation QPY inputs."""
+    pytest.importorskip("qiskit")
+    pytest.importorskip("qiskit_aer")
     from qiskit import QuantumCircuit, qpy
     from qiskit_aer.noise import NoiseModel, pauli_error
 
@@ -48,7 +50,7 @@ def _inputs(tmp_path):
 
 def test_artifact_roundtrip_qpy_and_physical_register_arrays(tmp_path):
     """Arrays retain every accepted/rejected raw shot and an executable checked circuit."""
-    from qiskit import qpy
+    qpy = pytest.importorskip("qiskit.qpy")
 
     options = SpacetimeExperimentOptions(**_inputs(tmp_path))
     result = spacetime_experiment(options=options, cores=1, device="cpu", max_output_bytes=1000000)
@@ -82,9 +84,26 @@ def test_artifact_size_guard_and_no_preparation(tmp_path):
     assert result.metadata["num_data_qubits"] == 1
 
 
-def test_noise_requirement_and_sampler_shorthand(tmp_path):
+def test_noise_requirement_and_sampler_shorthand():
     """Frozen options require an actual serialized-noise declaration at discovery."""
-    raw = _inputs(tmp_path)
+    raw = {
+        "circuit_path": "circuit.qpy",
+        "spacetime": {"checks": ["Z"]},
+        "sampler": {
+            "name": "aer",
+            "options": {
+                "noise_model": {
+                    "errors": [
+                        {
+                            "type": "roerror",
+                            "operations": ["measure"],
+                            "probabilities": [[0.8, 0.2], [0.2, 0.8]],
+                        }
+                    ]
+                }
+            },
+        },
+    }
     for sampler in (
         "aer",
         "statevector",

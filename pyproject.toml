@@ -600,7 +600,7 @@ markers = [
 ]
 
 [tool.coverage.run]
-source = ["chemrefine"]
+source = ["src/chemrefine"]
 branch = true
 relative_files = true
 patch = ["subprocess"]

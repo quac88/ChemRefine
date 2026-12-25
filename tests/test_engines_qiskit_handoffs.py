@@ -9,7 +9,6 @@ from pathlib import Path
 import numpy as np
 import pytest
 from ase import Atoms
-from qiskit.quantum_info import SparsePauliOp, Statevector
 
 from chemrefine.config import load_config
 from chemrefine.engines.qiskit.bundles import read_bundle
@@ -33,6 +32,8 @@ pytestmark = [
 @pytest.fixture
 def h2():
     """Prepare the stored molecular reference without invoking an SCF driver."""
+    pytest.importorskip("qiskit_nature")
+    pytest.importorskip("qiskit_algorithms")
     raw = json.loads((Path(__file__).parent / "data/engines/qiskit/h2_integrals.json").read_text())
     return prepare_problem(ElectronicStructureData(**raw))
 
@@ -49,6 +50,8 @@ def h2():
 )
 def test_exported_preparation_reproduces_molecular_energy(h2, algorithm, ansatz):
     """Each advertised export returns its retained logical state and physical energy."""
+    from qiskit.quantum_info import SparsePauliOp, Statevector
+
     options = {
         "algorithm": {"name": algorithm, "options": {"k": 1} if algorithm == "vqd" else {}},
         "ansatz": ansatz,
@@ -87,6 +90,8 @@ def test_unsupported_exports_fail_before_provider_construction():
 
 def test_generated_molecular_worker_feeds_measurement_bundle(tmp_path):
     """Run both engines locally, preserving canonical molecular energy and artifact replay."""
+    pytest.importorskip("qiskit_nature")
+    pytest.importorskip("qiskit_algorithms")
     templates = tmp_path / "templates"
     templates.mkdir()
     (templates / "cpu.slurm.header").write_text("#!/bin/bash\n")
@@ -162,6 +167,10 @@ def test_generated_molecular_worker_feeds_measurement_bundle(tmp_path):
 
 def test_vqd_multi_root_exports_track_physical_sorting_and_persisted_roots(tmp_path, monkeypatch):
     """Every exported root reproduces its physical energy, including the selected excited root."""
+    pytest.importorskip("qiskit_nature")
+    pytest.importorskip("qiskit_algorithms")
+    from qiskit.quantum_info import SparsePauliOp, Statevector
+
     from chemrefine.engines.qiskit import workflow
 
     one_body = np.array([[-1, 0.2 + 0.3j], [0.2 - 0.3j, 0.5]])
@@ -220,9 +229,12 @@ def test_vqd_multi_root_exports_track_physical_sorting_and_persisted_roots(tmp_p
 @pytest.mark.parametrize("routed", [False, True])
 def test_adapt_export_rebuilds_retained_logical_state_after_energy_rollback(monkeypatch, routed):
     """A rolled-back candidate and physical layout cannot leak into the retained preparation."""
+    pytest.importorskip("qiskit_nature")
+    pytest.importorskip("qiskit_algorithms")
     from dataclasses import replace
 
     from qiskit.primitives import StatevectorEstimator
+    from qiskit.quantum_info import SparsePauliOp, Statevector
     from qiskit.transpiler import CouplingMap
     from qiskit.transpiler.preset_passmanagers import generate_preset_pass_manager
 
@@ -330,6 +342,7 @@ def test_engine_forwards_configured_circuit_budget_to_local_validation(
 
 def test_raw_qpy_decode_type_error_is_an_actionable_configuration_failure(tmp_path):
     """Malformed raw QPY has the same normalized failure contract as a circuit bundle."""
+    pytest.importorskip("qiskit")
     from chemrefine.engines.qiskit.experiment_measurement import read_circuit
 
     path = tmp_path / "malformed.qpy"

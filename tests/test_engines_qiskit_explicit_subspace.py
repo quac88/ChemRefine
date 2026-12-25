@@ -202,6 +202,8 @@ def test_new_native_root_contract_rejects_mismatched_state_and_energy_counts():
 
 
 def test_explicit_spin_and_storage_preflight_reject_before_solving():
+    pytest.importorskip("qiskit_nature")
+    pytest.importorskip("qiskit_addon_sqd")
     from itertools import combinations
 
     from chemrefine.engines.qiskit.problem import prepare_problem

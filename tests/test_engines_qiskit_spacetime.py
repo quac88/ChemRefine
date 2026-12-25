@@ -35,6 +35,7 @@ def _pauli(label):
 
 def _noise():
     """Declare actual stochastic Aer noise on data and check entangling gates."""
+    pytest.importorskip("qiskit_aer")
     from qiskit_aer.noise import NoiseModel, depolarizing_error
 
     model = NoiseModel()
@@ -44,6 +45,7 @@ def _noise():
 
 def test_all_single_qubit_cliffords_signed_noncommuting_checks():
     """All 24 Clifford actions and signed pairs preserve the complete unitary."""
+    pytest.importorskip("qiskit")
     from qiskit.quantum_info import Clifford, Operator
     from qiskit.quantum_info.random import random_clifford
 
@@ -65,6 +67,7 @@ def test_all_single_qubit_cliffords_signed_noncommuting_checks():
 
 def test_complex_arbitrary_inputs_and_every_two_qubit_pauli_fault():
     """Independent matrices predict syndromes and data amplitudes for every fault."""
+    pytest.importorskip("qiskit")
     from qiskit import QuantumCircuit
     from qiskit.quantum_info import Operator, Statevector
 
@@ -119,6 +122,7 @@ def test_options_reject_invalid_paulis_and_limits(kwargs):
 
 def test_builder_rejects_unsupported_payloads_and_allocations():
     """Non-Clifford, dynamic and mismatched inputs fail before any provider calls."""
+    pytest.importorskip("qiskit")
     from qiskit import QuantumCircuit
     from qiskit.circuit import Parameter
 
@@ -201,6 +205,7 @@ def test_postselection_rejects_quasiprobabilities_and_malformed_counts(counts):
 
 def test_actual_aer_noise_postselection_and_preparation():
     """Compile all checks and retain correlated register shots from real Aer."""
+    pytest.importorskip("qiskit")
     from qiskit import QuantumCircuit
 
     payload = QuantumCircuit(2)
@@ -228,6 +233,7 @@ def test_actual_aer_noise_postselection_and_preparation():
 
 def test_acquisition_requires_nonideal_noise_and_valid_preparation():
     """Ideal sampling cannot be accidentally presented as mitigation."""
+    pytest.importorskip("qiskit")
     from qiskit import QuantumCircuit
 
     circuit = QuantumCircuit(1)
@@ -251,6 +257,7 @@ def test_acquisition_requires_nonideal_noise_and_valid_preparation():
 
 def test_register_failures_close_resources_and_preserve_compilation(monkeypatch):
     """Malformed register alignment fails instead of independently pairing counts."""
+    pytest.importorskip("qiskit")
     from qiskit import QuantumCircuit
 
     from chemrefine.engines.qiskit.context import SamplerResource
@@ -282,6 +289,7 @@ def test_register_failures_close_resources_and_preserve_compilation(monkeypatch)
 
 def test_acquisition_failure_boundaries_and_uncompiled_resource(monkeypatch):
     """Decode missing/invalid providers and retain the sampler cleanup contract."""
+    pytest.importorskip("qiskit")
     from qiskit import QuantumCircuit
     from qiskit.circuit import Parameter
 
@@ -331,6 +339,7 @@ def test_acquisition_failure_boundaries_and_uncompiled_resource(monkeypatch):
 
 def test_control_flow_without_classical_bits_is_explicitly_rejected():
     """Loop-based quantum control flow does not slip through Clifford conversion."""
+    pytest.importorskip("qiskit")
     from qiskit import QuantumCircuit
 
     payload = QuantumCircuit(1)
@@ -342,6 +351,8 @@ def test_control_flow_without_classical_bits_is_explicitly_rejected():
 
 def test_noise_channels_must_apply_to_final_physical_gates_and_qubits():
     """Nonideal models on unused operations or physical wires cannot label an ideal run."""
+    pytest.importorskip("qiskit")
+    pytest.importorskip("qiskit_aer")
     from qiskit import QuantumCircuit
     from qiskit_aer.noise import NoiseModel, ReadoutError, pauli_error
 

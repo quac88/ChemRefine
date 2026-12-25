@@ -172,6 +172,9 @@ def test_sampler_graph_checks_cuda_methods():
 )
 def test_sampling_session_advances_reproducible_local_streams(provider, key):
     """Independent requests differ but repeat exactly when the whole experiment is replayed."""
+    pytest.importorskip("qiskit")
+    if provider == "aer":
+        pytest.importorskip("qiskit_aer")
     from qiskit import QuantumCircuit
 
     circuit = QuantumCircuit(1)
@@ -189,6 +192,7 @@ def test_sampling_session_advances_reproducible_local_streams(provider, key):
 
 def test_session_lifetime_validation_cleanup_and_compiler_options(monkeypatch):
     """One provider receives all requests, closes on failure, and cannot be reused afterward."""
+    pytest.importorskip("qiskit")
     from qiskit import QuantumCircuit
     from qiskit.primitives import StatevectorSampler
 

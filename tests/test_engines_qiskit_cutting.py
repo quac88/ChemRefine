@@ -11,7 +11,6 @@ from typing import Any
 import numpy as np
 import pytest
 from pydantic import ValidationError
-from qiskit import ClassicalRegister, QuantumCircuit, qpy
 
 from chemrefine.engines.qiskit.context import SamplerResource
 from chemrefine.engines.qiskit.cutting import (
@@ -52,12 +51,16 @@ def test_cutting_controls_have_no_ignored_or_ambiguous_inputs(changes, match):
 @pytest.mark.parametrize("observable", [{}, {"Z": 1}, {"AA": 1}, {"ZZ": 1j}, {"ZZ": np.nan}])
 def test_cutting_rejects_invalid_observables(observable):
     """Width and Hermitian coefficient checks precede optional imports."""
+    circuit = SimpleNamespace(num_qubits=2, num_clbits=0, num_parameters=0, data=[])
     with pytest.raises(ConfigError, match=r"observable|coefficients"):
-        validate_cutting_input(QuantumCircuit(2), observable, CuttingOptions())
+        validate_cutting_input(circuit, observable, CuttingOptions())
 
 
 def test_original_index_and_domain_guards():
     """Original locations remain unambiguous even when cuts expand the circuit."""
+    pytest.importorskip("qiskit", reason="requires the optional Qiskit SDK")
+    from qiskit import QuantumCircuit
+
     circuit = QuantumCircuit(2)
     circuit.h(0)
     circuit.cx(0, 1)
@@ -90,6 +93,9 @@ def test_original_index_and_domain_guards():
 
 def test_barriers_do_not_force_artificial_connectivity():
     """Removing a no-op retains all original qubits and physical operations."""
+    pytest.importorskip("qiskit", reason="requires the optional Qiskit SDK")
+    from qiskit import QuantumCircuit
+
     circuit = QuantumCircuit(2)
     circuit.h(0)
     circuit.barrier()
@@ -108,8 +114,7 @@ def budget_inputs() -> tuple[dict[str, Any], list[Any], dict[str, int]]:
         probabilities=[0.5, 0.5],
         maps=[([measurement], [identity]), ([identity], [measurement])],
     )
-    circuit = QuantumCircuit(1)
-    circuit.x(0)
+    circuit = SimpleNamespace(num_qubits=1, data=[identity])
     return {"p0": circuit}, [basis], {"p0": 1}
 
 
@@ -144,6 +149,9 @@ def test_prospective_cutting_budget_rejections(changes, match):
 
 def physical_plan(**changes):
     """One real reset-containing publication with both required measurement registers."""
+    pytest.importorskip("qiskit", reason="requires the optional Qiskit SDK")
+    from qiskit import ClassicalRegister, QuantumCircuit
+
     circuit = QuantumCircuit(1)
     observable = ClassicalRegister(1, "observable_measurements")
     qpd = ClassicalRegister(1, "qpd_measurements")
@@ -206,6 +214,8 @@ def test_sampler_budget_failures_precede_resource_creation(monkeypatch, changes,
 
 def test_planning_transport_is_explicit_qpy_json_and_does_not_include_sampler(monkeypatch):
     """A fresh fixed module receives circuits and scientific planning options only."""
+    pytest.importorskip("qiskit", reason="requires the optional Qiskit SDK")
+    from qiskit import QuantumCircuit, qpy
 
     def child(command, **kwargs):
         """Emulate the file protocol to isolate its serialization and lifecycle contract."""
@@ -238,6 +248,8 @@ def test_planning_transport_is_explicit_qpy_json_and_does_not_include_sampler(mo
 
 def test_planning_timeout_and_failure_are_config_errors(monkeypatch):
     """Terminated child execution cannot publish a partial plan."""
+    pytest.importorskip("qiskit", reason="requires the optional Qiskit SDK")
+    from qiskit import QuantumCircuit
 
     def timed_out(command, **kwargs):
         """Inject a timeout at the process boundary."""
@@ -257,6 +269,9 @@ def test_planning_timeout_and_failure_are_config_errors(monkeypatch):
 @pytest.mark.parametrize("failure", ["width", "registers", "publication"])
 def test_execution_failure_still_closes_the_sampler(monkeypatch, failure):
     """Compilation and malformed results cannot leave a provider session open."""
+    pytest.importorskip("qiskit", reason="requires the optional Qiskit SDK")
+    from qiskit import QuantumCircuit
+
     closed = []
     transpiler = None
     if failure != "publication":
@@ -274,6 +289,8 @@ def test_execution_failure_still_closes_the_sampler(monkeypatch, failure):
 
 def test_cutting_rejects_embedded_markers_and_remaining_input_limits():
     """External cuts and every input allocation limit have one preflight authority."""
+    pytest.importorskip("qiskit", reason="requires the optional Qiskit SDK")
+    from qiskit import QuantumCircuit
     from qiskit.circuit import Gate, Parameter
 
     embedded = QuantumCircuit(1)
@@ -292,6 +309,10 @@ def test_cutting_rejects_embedded_markers_and_remaining_input_limits():
         validate_cutting_input(circuit, {"Z": 1}, CuttingOptions(max_input_instructions=1))
     with pytest.raises(ConfigError, match="max_observables"):
         validate_cutting_input(circuit, {"Z": 1, "X": 1}, CuttingOptions(max_observables=1))
+
+
+def test_manual_cutting_rejects_automatic_search_controls():
+    """Manual cuts cannot silently ignore controls belonging to automatic search."""
     for changed in ({"allow_gate_cuts": False}, {"allow_wire_cuts": False}):
         with pytest.raises(ValidationError, match="automatic search"):
             CuttingOptions(mode="manual", gate_cuts=(0,), **changed)
@@ -304,7 +325,10 @@ def test_partition_and_record_descriptor_budgets_precede_generation():
         generation_budget({}, bases, {}, CuttingOptions())
     with pytest.raises(ConfigError, match="partition width"):
         generation_budget(
-            {"p0": QuantumCircuit(2)}, bases, groups, CuttingOptions(max_subcircuit_qubits=1)
+            {"p0": SimpleNamespace(num_qubits=2)},
+            bases,
+            groups,
+            CuttingOptions(max_subcircuit_qubits=1),
         )
     with pytest.raises(ConfigError, match="record descriptor"):
         generation_budget(
@@ -318,6 +342,9 @@ def test_partition_and_record_descriptor_budgets_precede_generation():
 @pytest.mark.parametrize("fault", ["manifest", "qpy", "counts", "max_circuits", "missing"])
 def test_parent_rejects_oversized_or_inconsistent_child_publication(monkeypatch, fault):
     """Parent-side bounds remain authoritative even if a planner publishes bad output."""
+    pytest.importorskip("qiskit", reason="requires the optional Qiskit SDK")
+    from qiskit import QuantumCircuit, qpy
+
     from chemrefine.engines.qiskit import cutting
 
     options = CuttingOptions(max_qpy_bytes=1000, max_subexperiments=1)
@@ -375,6 +402,7 @@ def test_public_plan_execution_cannot_bypass_count_limits(monkeypatch, shape):
 @pytest.mark.parametrize("fault", ["missing", "width", "shots", "shape"])
 def test_malformed_physical_bitarrays_are_rejected_and_resource_closed(monkeypatch, fault):
     """A V2 publication must contain two width-correct scalar shot buffers."""
+    pytest.importorskip("qiskit", reason="requires the optional Qiskit SDK")
     from qiskit.primitives import BitArray, DataBin, SamplerPubResult
 
     closed = []

@@ -70,6 +70,7 @@ def _ctx(tmp_path, **updates):
 
 def test_artifact_engine_schedules_real_worker_and_preserves_scratch_payloads(tmp_path):
     """The shared local job script copies a complete real numerical bundle back."""
+    pytest.importorskip("qiskit_fermions")
     engine = QiskitExperimentEngine()
     assert engine.component_catalog()["experiment"].default == "lattice_dynamics"
     ctx = _ctx(tmp_path)
@@ -97,6 +98,7 @@ def test_artifact_recovery_validates_payload_and_never_executes_during_rebuild(
     tmp_path, monkeypatch
 ):
     """A manifest alone cannot serve a cache after its NPZ payload disappears."""
+    pytest.importorskip("qiskit_fermions")
     engine = QiskitExperimentEngine()
     ctx = _ctx(tmp_path)
     config = Config(
@@ -196,6 +198,7 @@ def test_registered_python_experiment_uses_same_bundle_contract(tmp_path, monkey
 
 def test_spinful_trajectory_records_mode_order(tmp_path):
     """Spinful occupations retain the explicit alpha-then-beta convention."""
+    pytest.importorskip("qiskit_fermions")
     options = {"experiment": {"name": "lattice_dynamics", "options": {"model": {"num_sites": 1}}}}
     path = run_experiment(options, tmp_path / "artifact.json")
     assert read_bundle(path).metadata["mode_order"] == "alpha_then_beta"

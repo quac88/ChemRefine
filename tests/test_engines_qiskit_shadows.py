@@ -47,6 +47,7 @@ def _matchings(indices):
 
 
 def test_random_majorana_circuits_realize_the_declared_signed_permutation():
+    pytest.importorskip("qiskit")
     from qiskit.quantum_info import Operator
 
     options = FermionicShadowOptions(ensemble="majorana_clifford", num_settings=20)
@@ -64,6 +65,8 @@ def test_random_majorana_circuits_realize_the_declared_signed_permutation():
 
 
 def test_orbital_circuit_has_the_declared_complex_single_particle_matrix():
+    pytest.importorskip("qiskit")
+    pytest.importorskip("ffsim")
     from qiskit.quantum_info import Operator
 
     options = FermionicShadowOptions(num_particles=1, num_settings=2)
@@ -131,6 +134,7 @@ def test_orbital_two_rdm_inverse_matches_lows_independent_diagonal_pair_formula(
 
 
 def test_majorana_inverse_matches_complete_matching_design_for_complex_correlated_state():
+    pytest.importorskip("qiskit")
     from qiskit.quantum_info import Operator
 
     state = DeterminantState(4, (5, 10), [1 / np.sqrt(2), 1j / np.sqrt(2)])
@@ -208,6 +212,9 @@ def test_particle_postselection_is_explicit_and_majorana_accepts_every_populatio
 
 @pytest.mark.parametrize("ensemble", ["orbital_haar", "majorana_clifford"])
 def test_real_sampler_collection_preserves_settings_and_sampling_metadata(ensemble):
+    pytest.importorskip("qiskit")
+    if ensemble == "orbital_haar":
+        pytest.importorskip("ffsim")
     from qiskit import QuantumCircuit
 
     circuit = QuantumCircuit(2)
@@ -368,6 +375,7 @@ def test_observable_contraction_validates_shape_order_and_hermiticity():
 
 
 def test_collection_rejects_unbound_preparations_and_oversized_simulators():
+    pytest.importorskip("qiskit")
     from qiskit import QuantumCircuit
     from qiskit.circuit import Parameter
 
@@ -405,6 +413,8 @@ def test_collection_rejects_unbound_preparations_and_oversized_simulators():
     ],
 )
 def test_real_aer_shadow_sampling_supports_declared_simulation_methods(sampler_options):
+    pytest.importorskip("qiskit")
+    pytest.importorskip("qiskit_aer")
     from qiskit import QuantumCircuit
 
     result = collect_fermionic_shadows(
@@ -416,6 +426,8 @@ def test_real_aer_shadow_sampling_supports_declared_simulation_methods(sampler_o
 
 
 def test_sampling_passes_scheduler_grants_to_selected_provider(monkeypatch):
+    pytest.importorskip("qiskit")
+    pytest.importorskip("ffsim")
     from qiskit import QuantumCircuit
     from qiskit.primitives import StatevectorSampler
 
@@ -450,6 +462,8 @@ def test_sampling_passes_scheduler_grants_to_selected_provider(monkeypatch):
 
 def test_seeded_one_shot_orbital_shadows_converge_with_independent_setting_noise():
     """Restarting the same sampler seed per setting gives 1.25 instead of occupation one."""
+    pytest.importorskip("qiskit")
+    pytest.importorskip("ffsim")
     from qiskit import QuantumCircuit
 
     preparation = QuantumCircuit(2)
@@ -472,6 +486,8 @@ def test_seeded_one_shot_orbital_shadows_converge_with_independent_setting_noise
 
 def test_shadow_uncertainty_tracks_variation_across_independent_acquisitions():
     """Setting-level errors reflect both random rotations and independent outcome noise."""
+    pytest.importorskip("qiskit")
+    pytest.importorskip("ffsim")
     from qiskit import QuantumCircuit
 
     preparation = QuantumCircuit(2)

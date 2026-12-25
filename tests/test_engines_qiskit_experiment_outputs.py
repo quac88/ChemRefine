@@ -628,6 +628,7 @@ def test_semantic_corruption_invalidates_cache_and_rebuild_without_submission(
     tmp_path, monkeypatch
 ):
     """An intact wrong-kind bundle cannot authorize cache reuse or passive rebuilding."""
+    pytest.importorskip("qiskit_fermions")
     from test_engines_qiskit_experiment import _ctx
 
     from chemrefine.config import Config

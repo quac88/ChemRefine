@@ -18,6 +18,7 @@ from chemrefine.errors import ConfigError
 @pytest.fixture
 def preparation(tmp_path):
     """Write one complex number-conserving state-preparation circuit."""
+    pytest.importorskip("qiskit")
     from qiskit import QuantumCircuit, qpy
 
     circuit = QuantumCircuit(3)
@@ -38,6 +39,8 @@ def preparation(tmp_path):
 def test_shadow_worker_preserves_complete_replayable_dataset(
     preparation, ensemble, order, settings
 ):
+    if ensemble == "orbital_haar":
+        pytest.importorskip("ffsim")
     from chemrefine.engines.qiskit.shadows import (
         FermionicShadowOptions,
         ShadowSetting,

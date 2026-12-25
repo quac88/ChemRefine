@@ -30,6 +30,8 @@ def _h2():
 @pytest.mark.parametrize("nuclear", [None, 0.7137539936876182])
 def test_imported_constants_shift_canonical_and_all_root_energies_once(algorithm, nuclear):
     """Active operators/states remain unchanged while electronic and total roots each shift once."""
+    pytest.importorskip("qiskit_nature")
+    pytest.importorskip("qiskit_algorithms")
     data = replace(_h2(), nuclear_repulsion_energy=nuclear)
     controls: dict[str, Any] = {}
     if algorithm == "vqd":
@@ -87,6 +89,8 @@ def test_imported_constants_shift_canonical_and_all_root_energies_once(algorithm
 
 def test_freeze_core_and_active_reduction_cannot_overwrite_named_input_offsets():
     """An exactly diagonal six-electron model supplies independent known reduction constants."""
+    pytest.importorskip("qiskit_nature")
+    pytest.importorskip("qiskit_algorithms")
     data = ElectronicStructureData(
         3,
         3,

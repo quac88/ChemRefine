@@ -6,10 +6,6 @@ from types import SimpleNamespace
 
 import numpy as np
 import pytest
-from qiskit import QuantumCircuit, qpy
-from qiskit.circuit import Parameter
-from qiskit.primitives import StatevectorEstimator
-from qiskit.quantum_info import SparsePauliOp, Statevector
 from scipy.linalg import expm
 
 from chemrefine.engines.qiskit.bundles import read_bundle
@@ -28,6 +24,10 @@ from chemrefine.errors import ConfigError
 
 def _ry():
     """Return the complete real one-qubit state manifold."""
+    pytest.importorskip("qiskit", reason="requires the optional Qiskit SDK")
+    from qiskit import QuantumCircuit
+    from qiskit.circuit import Parameter
+
     circuit = QuantumCircuit(1)
     circuit.ry(Parameter("theta"), 0)
     return circuit
@@ -35,6 +35,9 @@ def _ry():
 
 def test_imaginary_time_tracks_normalized_matrix_exponential():
     """RK4 refinement reduces error for the nonlinear normalized imaginary-time flow."""
+    pytest.importorskip("qiskit", reason="requires the optional Qiskit SDK")
+    from qiskit.quantum_info import SparsePauliOp
+
     errors = []
     for steps in (2, 8):
         result = variational_dynamics(
@@ -54,6 +57,11 @@ def test_imaginary_time_tracks_normalized_matrix_exponential():
 @pytest.mark.parametrize("method", ["varqite", "varqrte"])
 def test_complex_hopping_dynamics_in_one_particle_sector(method):
     """Complex current terms and unrestricted phases retain their physical signs."""
+    pytest.importorskip("qiskit", reason="requires the optional Qiskit SDK")
+    from qiskit import QuantumCircuit
+    from qiskit.circuit import Parameter
+    from qiskit.quantum_info import SparsePauliOp, Statevector
+
     theta, phi = Parameter("theta"), Parameter("phi")
     circuit = QuantumCircuit(2)
     circuit.x(1)
@@ -84,6 +92,10 @@ def test_complex_hopping_dynamics_in_one_particle_sector(method):
 
 def test_selected_estimator_receives_geometry_gradients_and_grants(monkeypatch):
     """All derivative circuits reach the requested resource and are closed on failure."""
+    pytest.importorskip("qiskit", reason="requires the optional Qiskit SDK")
+    from qiskit.primitives import StatevectorEstimator
+    from qiskit.quantum_info import SparsePauliOp
+
     calls, closed, grants = [], [], []
     real = StatevectorEstimator()
 
@@ -127,6 +139,10 @@ def test_selected_estimator_receives_geometry_gradients_and_grants(monkeypatch):
 
 def test_real_aer_estimator_compiles_derivative_ancillas():
     """Provider compilation reaches both base and LCU-ancilla circuits with exact values."""
+    pytest.importorskip("qiskit", reason="requires the optional Qiskit SDK")
+    pytest.importorskip("qiskit_aer", reason="requires the optional Aer provider")
+    from qiskit.quantum_info import SparsePauliOp
+
     result = variational_dynamics(
         _ry(),
         SparsePauliOp("Z"),
@@ -169,6 +185,11 @@ def test_metric_truncation_regularization_and_velocity_guards():
 
 def test_dynamics_rejects_bad_inputs_and_memory_before_provider():
     """No allocation or execution follows an invalid circuit, observable or initial state."""
+    pytest.importorskip("qiskit", reason="requires the optional Qiskit SDK")
+    from qiskit import QuantumCircuit
+    from qiskit.circuit import Parameter
+    from qiskit.quantum_info import SparsePauliOp
+
     circuit, hamiltonian = _ry(), SparsePauliOp("Z")
     for parameters in ([1j], [np.nan], []):
         with pytest.raises(ConfigError):
@@ -187,6 +208,9 @@ def test_dynamics_rejects_bad_inputs_and_memory_before_provider():
 
 def test_invalid_estimator_values_fail_and_close(monkeypatch):
     """Invalid observed quantities cannot be published as a scientific trajectory."""
+    pytest.importorskip("qiskit", reason="requires the optional Qiskit SDK")
+    from qiskit.quantum_info import SparsePauliOp
+
     closed = []
     resource = EstimatorResource(
         SimpleNamespace(
@@ -204,6 +228,10 @@ def test_invalid_estimator_values_fail_and_close(monkeypatch):
 
 def test_logical_estimator_reorders_layout_and_rejects_parameter_loss():
     """Layout expansion maps observables while preserving logical parameter identities."""
+    pytest.importorskip("qiskit", reason="requires the optional Qiskit SDK")
+    from qiskit import QuantumCircuit
+    from qiskit.primitives import StatevectorEstimator
+    from qiskit.quantum_info import SparsePauliOp
     from qiskit.transpiler import CouplingMap
     from qiskit.transpiler.preset_passmanagers import generate_preset_pass_manager
 
@@ -234,6 +262,10 @@ def test_logical_estimator_reorders_layout_and_rejects_parameter_loss():
 @pytest.mark.parametrize("method", ["matrix_product_state", "density_matrix"])
 def test_finite_shot_aer_geometry_uses_declared_simulation_method(method):
     """Non-statevector sampling methods run measured geometry through the same adapter."""
+    pytest.importorskip("qiskit", reason="requires the optional Qiskit SDK")
+    pytest.importorskip("qiskit_aer", reason="requires the optional Aer provider")
+    from qiskit.quantum_info import SparsePauliOp
+
     result = variational_dynamics(
         _ry(),
         SparsePauliOp("Z"),
@@ -255,6 +287,9 @@ def test_finite_shot_aer_geometry_uses_declared_simulation_method(method):
 
 def test_variational_yaml_uses_qpy_and_manifest_contract(tmp_path):
     """The registered experiment persists numeric arrays through the shared artifact engine."""
+    pytest.importorskip("qiskit", reason="requires the optional Qiskit SDK")
+    from qiskit import qpy
+
     path = tmp_path / "state.qpy"
     with path.open("wb") as stream:
         qpy.dump(_ry(), stream)
@@ -279,6 +314,10 @@ def test_variational_yaml_uses_qpy_and_manifest_contract(tmp_path):
     assert bundle.description.kind == "variational_trajectory"
     assert bundle.arrays["times"].tolist() == [0, 0.1]
     assert bundle.arrays["expectations"].shape == (2, 2)
+
+
+def test_variational_experiment_rejects_invalid_observable_labels():
+    """Observable model validation does not need a circuit or optional SDK."""
     from chemrefine.engines.qiskit.experiment_dynamics import VariationalExperimentOptions
 
     with pytest.raises(ValueError, match="Pauli labels"):

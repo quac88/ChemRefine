@@ -185,6 +185,7 @@ validate_experiment_output(
 @pytest.mark.parametrize("grouping", ["none", "qwc", "commuting"])
 def test_actual_complex_state_counts_certify_and_reconstruct(tmp_path, grouping):
     """Actual acquisition agrees with explicit outcome products and independent exact means."""
+    pytest.importorskip("qiskit")
     from qiskit import QuantumCircuit, qpy
     from qiskit.quantum_info import SparsePauliOp, Statevector
 
@@ -240,6 +241,7 @@ def test_actual_complex_state_counts_certify_and_reconstruct(tmp_path, grouping)
 
 def test_group_partition_and_signed_relations_are_independent_of_statistics(tmp_path):
     """A self-consistent covariance cannot make noncommuting labels a valid joint group."""
+    pytest.importorskip("qiskit")
     from qiskit.quantum_info import Clifford, SparsePauliOp
 
     from chemrefine.engines.qiskit.measurement import MeasurementOptions, measurement_groups
@@ -282,6 +284,7 @@ def test_constant_only_reports_keep_exact_constant_and_zero_error(tmp_path):
 
 def test_signed_tableau_phase_algebra_matches_dense_conjugation():
     """Independent dense products check Y phases and entangling Clifford generator order."""
+    pytest.importorskip("qiskit")
     from itertools import product
 
     from qiskit.quantum_info import Operator, Pauli, random_clifford
