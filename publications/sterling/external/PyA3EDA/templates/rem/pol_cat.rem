@@ -1,0 +1,3 @@
+THRESH            = 14
+SCFMI_MODE        = 1
+FRG_LPCORR        = rs_exact_scf

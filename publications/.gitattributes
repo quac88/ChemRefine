@@ -1,0 +1,3 @@
+# The portable project and its mirrors require identical bytes on all platforms.
+sterling/** -text
+sterling-source/** text eol=lf

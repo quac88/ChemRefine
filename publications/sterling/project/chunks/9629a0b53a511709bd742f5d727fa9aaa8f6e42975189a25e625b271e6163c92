@@ -1,0 +1,12 @@
+METHOD            = {method}
+BASIS             = {basis}
+JOBTYPE           = {jobtype}
+DFT_D             = {dispersion}
+SOLVENT_METHOD    = {solvent}
+SCF_CONVERGENCE   = 8
+MAX_SCF_CYCLES    = 200
+SYM_IGNORE        = true
+GEOM_OPT_MAX_CYCLES = 200
+GEOM_OPT_TOL_GRADIENT = 300
+GEOM_OPT_TOL_DISPLACEMENT = 1200
+GEOM_OPT_TOL_ENERGY = 100

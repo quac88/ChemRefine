@@ -1,0 +1,9 @@
+! MD NATIVE-XTB SMD(o-dichlorobenzene)
+%md
+ Timestep 0.5_fs
+ Initvel 298.15_K
+ Thermostat NHC 298.15_K Timecon 10.0_fs
+ Dump Position Stride 1 Filename "trajectory.xyz"
+ Run 10
+end
+* xyzfile 0 1 seed.xyz

@@ -1,0 +1,6098 @@
+{
+  "format": "sterling.study/1",
+  "version": "1.0.0",
+  "root": "2ab4e2723acda86eda57dfc091b01f48359e76798816441a9bfd737d69cfc8cd",
+  "groups": {
+    "C1": {
+      "id": "C1",
+      "title": "Amine oxidation and reduction",
+      "kind": "case",
+      "purpose": "Compare charge-state gaps at matched geometries. Use the eight-molecule panel for the aggregate errors.",
+      "children": [
+        "c1-dma",
+        "c1-dft",
+        "c1-panel-0",
+        "c1-panel-1",
+        "c1-panel-2",
+        "c1-panel-3",
+        "c1-panel-4",
+        "c1-panel-5",
+        "c1-panel-6",
+        "c1-panel-7"
+      ],
+      "paper": "chemrefine",
+      "reference": {
+        "note": "Amine redox sheet, rows 3–26. Reduction uses E(neutral) minus E(anion). Compare individual gaps before aggregating absolute errors over eight molecules.",
+        "quantities": [
+          {
+            "name": "Panel 1 UMA reduction",
+            "unit": "eV",
+            "reference": -1.32155143,
+            "offset": 0.0,
+            "terms": [
+              [
+                "c1-panel-0",
+                "e2",
+                1
+              ],
+              [
+                "c1-panel-0",
+                "e1",
+                -1
+              ]
+            ]
+          },
+          {
+            "name": "Panel 1 UMA oxidation",
+            "unit": "eV",
+            "reference": 7.19895509,
+            "offset": 0.0,
+            "terms": [
+              [
+                "c1-panel-0",
+                "e3",
+                1
+              ],
+              [
+                "c1-panel-0",
+                "e2",
+                -1
+              ]
+            ]
+          },
+          {
+            "name": "Panel 1 DFT reduction",
+            "unit": "eV",
+            "reference": -0.80512527,
+            "offset": 0.0,
+            "terms": [
+              [
+                "c1-panel-0",
+                "e5",
+                1
+              ],
+              [
+                "c1-panel-0",
+                "e4",
+                -1
+              ]
+            ]
+          },
+          {
+            "name": "Panel 1 DFT oxidation",
+            "unit": "eV",
+            "reference": 7.30981854,
+            "offset": 0.0,
+            "terms": [
+              [
+                "c1-panel-0",
+                "e6",
+                1
+              ],
+              [
+                "c1-panel-0",
+                "e5",
+                -1
+              ]
+            ]
+          },
+          {
+            "name": "Panel 2 UMA reduction",
+            "unit": "eV",
+            "reference": -1.55136858,
+            "offset": 0.0,
+            "terms": [
+              [
+                "c1-panel-1",
+                "e2",
+                1
+              ],
+              [
+                "c1-panel-1",
+                "e1",
+                -1
+              ]
+            ]
+          },
+          {
+            "name": "Panel 2 UMA oxidation",
+            "unit": "eV",
+            "reference": 8.4967213,
+            "offset": 0.0,
+            "terms": [
+              [
+                "c1-panel-1",
+                "e3",
+                1
+              ],
+              [
+                "c1-panel-1",
+                "e2",
+                -1
+              ]
+            ]
+          },
+          {
+            "name": "Panel 2 DFT reduction",
+            "unit": "eV",
+            "reference": -1.01251694,
+            "offset": 0.0,
+            "terms": [
+              [
+                "c1-panel-1",
+                "e5",
+                1
+              ],
+              [
+                "c1-panel-1",
+                "e4",
+                -1
+              ]
+            ]
+          },
+          {
+            "name": "Panel 2 DFT oxidation",
+            "unit": "eV",
+            "reference": 8.59354325,
+            "offset": 0.0,
+            "terms": [
+              [
+                "c1-panel-1",
+                "e6",
+                1
+              ],
+              [
+                "c1-panel-1",
+                "e5",
+                -1
+              ]
+            ]
+          },
+          {
+            "name": "Panel 3 UMA reduction",
+            "unit": "eV",
+            "reference": -1.29509929,
+            "offset": 0.0,
+            "terms": [
+              [
+                "c1-panel-2",
+                "e2",
+                1
+              ],
+              [
+                "c1-panel-2",
+                "e1",
+                -1
+              ]
+            ]
+          },
+          {
+            "name": "Panel 3 UMA oxidation",
+            "unit": "eV",
+            "reference": 6.7138272,
+            "offset": 0.0,
+            "terms": [
+              [
+                "c1-panel-2",
+                "e3",
+                1
+              ],
+              [
+                "c1-panel-2",
+                "e2",
+                -1
+              ]
+            ]
+          },
+          {
+            "name": "Panel 3 DFT reduction",
+            "unit": "eV",
+            "reference": -0.87513514,
+            "offset": 0.0,
+            "terms": [
+              [
+                "c1-panel-2",
+                "e5",
+                1
+              ],
+              [
+                "c1-panel-2",
+                "e4",
+                -1
+              ]
+            ]
+          },
+          {
+            "name": "Panel 3 DFT oxidation",
+            "unit": "eV",
+            "reference": 6.78227251,
+            "offset": 0.0,
+            "terms": [
+              [
+                "c1-panel-2",
+                "e6",
+                1
+              ],
+              [
+                "c1-panel-2",
+                "e5",
+                -1
+              ]
+            ]
+          },
+          {
+            "name": "Panel 4 UMA reduction",
+            "unit": "eV",
+            "reference": -1.2316498,
+            "offset": 0.0,
+            "terms": [
+              [
+                "c1-panel-3",
+                "e2",
+                1
+              ],
+              [
+                "c1-panel-3",
+                "e1",
+                -1
+              ]
+            ]
+          },
+          {
+            "name": "Panel 4 UMA oxidation",
+            "unit": "eV",
+            "reference": 7.78911913,
+            "offset": 0.0,
+            "terms": [
+              [
+                "c1-panel-3",
+                "e3",
+                1
+              ],
+              [
+                "c1-panel-3",
+                "e2",
+                -1
+              ]
+            ]
+          },
+          {
+            "name": "Panel 4 DFT reduction",
+            "unit": "eV",
+            "reference": -0.65537372,
+            "offset": 0.0,
+            "terms": [
+              [
+                "c1-panel-3",
+                "e5",
+                1
+              ],
+              [
+                "c1-panel-3",
+                "e4",
+                -1
+              ]
+            ]
+          },
+          {
+            "name": "Panel 4 DFT oxidation",
+            "unit": "eV",
+            "reference": 7.91490336,
+            "offset": 0.0,
+            "terms": [
+              [
+                "c1-panel-3",
+                "e6",
+                1
+              ],
+              [
+                "c1-panel-3",
+                "e5",
+                -1
+              ]
+            ]
+          },
+          {
+            "name": "Panel 5 UMA reduction",
+            "unit": "eV",
+            "reference": -1.48057988,
+            "offset": 0.0,
+            "terms": [
+              [
+                "c1-panel-4",
+                "e2",
+                1
+              ],
+              [
+                "c1-panel-4",
+                "e1",
+                -1
+              ]
+            ]
+          },
+          {
+            "name": "Panel 5 UMA oxidation",
+            "unit": "eV",
+            "reference": 7.8917673,
+            "offset": 0.0,
+            "terms": [
+              [
+                "c1-panel-4",
+                "e3",
+                1
+              ],
+              [
+                "c1-panel-4",
+                "e2",
+                -1
+              ]
+            ]
+          },
+          {
+            "name": "Panel 5 DFT reduction",
+            "unit": "eV",
+            "reference": -0.93753325,
+            "offset": 0.0,
+            "terms": [
+              [
+                "c1-panel-4",
+                "e5",
+                1
+              ],
+              [
+                "c1-panel-4",
+                "e4",
+                -1
+              ]
+            ]
+          },
+          {
+            "name": "Panel 5 DFT oxidation",
+            "unit": "eV",
+            "reference": 7.97723369,
+            "offset": 0.0,
+            "terms": [
+              [
+                "c1-panel-4",
+                "e6",
+                1
+              ],
+              [
+                "c1-panel-4",
+                "e5",
+                -1
+              ]
+            ]
+          },
+          {
+            "name": "Panel 6 UMA reduction",
+            "unit": "eV",
+            "reference": -1.27177251,
+            "offset": 0.0,
+            "terms": [
+              [
+                "c1-panel-5",
+                "e2",
+                1
+              ],
+              [
+                "c1-panel-5",
+                "e1",
+                -1
+              ]
+            ]
+          },
+          {
+            "name": "Panel 6 UMA oxidation",
+            "unit": "eV",
+            "reference": 7.68861085,
+            "offset": 0.0,
+            "terms": [
+              [
+                "c1-panel-5",
+                "e3",
+                1
+              ],
+              [
+                "c1-panel-5",
+                "e2",
+                -1
+              ]
+            ]
+          },
+          {
+            "name": "Panel 6 DFT reduction",
+            "unit": "eV",
+            "reference": -0.72193769,
+            "offset": 0.0,
+            "terms": [
+              [
+                "c1-panel-5",
+                "e5",
+                1
+              ],
+              [
+                "c1-panel-5",
+                "e4",
+                -1
+              ]
+            ]
+          },
+          {
+            "name": "Panel 6 DFT oxidation",
+            "unit": "eV",
+            "reference": 7.803948,
+            "offset": 0.0,
+            "terms": [
+              [
+                "c1-panel-5",
+                "e6",
+                1
+              ],
+              [
+                "c1-panel-5",
+                "e5",
+                -1
+              ]
+            ]
+          },
+          {
+            "name": "Panel 7 UMA reduction",
+            "unit": "eV",
+            "reference": -1.70870287,
+            "offset": 0.0,
+            "terms": [
+              [
+                "c1-panel-6",
+                "e2",
+                1
+              ],
+              [
+                "c1-panel-6",
+                "e1",
+                -1
+              ]
+            ]
+          },
+          {
+            "name": "Panel 7 UMA oxidation",
+            "unit": "eV",
+            "reference": 9.4338766,
+            "offset": 0.0,
+            "terms": [
+              [
+                "c1-panel-6",
+                "e3",
+                1
+              ],
+              [
+                "c1-panel-6",
+                "e2",
+                -1
+              ]
+            ]
+          },
+          {
+            "name": "Panel 7 DFT reduction",
+            "unit": "eV",
+            "reference": -0.75388432,
+            "offset": 0.0,
+            "terms": [
+              [
+                "c1-panel-6",
+                "e5",
+                1
+              ],
+              [
+                "c1-panel-6",
+                "e4",
+                -1
+              ]
+            ]
+          },
+          {
+            "name": "Panel 7 DFT oxidation",
+            "unit": "eV",
+            "reference": 9.51830135,
+            "offset": 0.0,
+            "terms": [
+              [
+                "c1-panel-6",
+                "e6",
+                1
+              ],
+              [
+                "c1-panel-6",
+                "e5",
+                -1
+              ]
+            ]
+          },
+          {
+            "name": "Panel 8 UMA reduction",
+            "unit": "eV",
+            "reference": 0.34300776,
+            "offset": 0.0,
+            "terms": [
+              [
+                "c1-panel-7",
+                "e2",
+                1
+              ],
+              [
+                "c1-panel-7",
+                "e1",
+                -1
+              ]
+            ]
+          },
+          {
+            "name": "Panel 8 UMA oxidation",
+            "unit": "eV",
+            "reference": 7.95636506,
+            "offset": 0.0,
+            "terms": [
+              [
+                "c1-panel-7",
+                "e3",
+                1
+              ],
+              [
+                "c1-panel-7",
+                "e2",
+                -1
+              ]
+            ]
+          },
+          {
+            "name": "Panel 8 DFT reduction",
+            "unit": "eV",
+            "reference": 0.48143866,
+            "offset": 0.0,
+            "terms": [
+              [
+                "c1-panel-7",
+                "e5",
+                1
+              ],
+              [
+                "c1-panel-7",
+                "e4",
+                -1
+              ]
+            ]
+          },
+          {
+            "name": "Panel 8 DFT oxidation",
+            "unit": "eV",
+            "reference": 8.1048955,
+            "offset": 0.0,
+            "terms": [
+              [
+                "c1-panel-7",
+                "e6",
+                1
+              ],
+              [
+                "c1-panel-7",
+                "e5",
+                -1
+              ]
+            ]
+          },
+          {
+            "name": "DFT-only DMA electron affinity",
+            "unit": "eV",
+            "reference": -0.80512527,
+            "offset": 0.0,
+            "terms": [
+              [
+                "c1-dft",
+                "e2",
+                1
+              ],
+              [
+                "c1-dft",
+                "e1",
+                -1
+              ]
+            ]
+          },
+          {
+            "name": "DFT-only DMA ionization energy",
+            "unit": "eV",
+            "reference": 7.30981854,
+            "offset": 0.0,
+            "terms": [
+              [
+                "c1-dft",
+                "e3",
+                1
+              ],
+              [
+                "c1-dft",
+                "e2",
+                -1
+              ]
+            ]
+          }
+        ]
+      },
+      "resources": [],
+      "revision": "2b7219778cb6ef93e2dc96d379c86f53ab56970f1c309ed8886df9cb1542802d"
+    },
+    "C2": {
+      "id": "C2",
+      "title": "Fe(II) heme spin ladder",
+      "kind": "case",
+      "purpose": "At a common quintet geometry compare singlet and triplet energies relative to each method's quintet.",
+      "children": [
+        "c2-heme",
+        "c2-dft"
+      ],
+      "paper": "chemrefine",
+      "reference": {
+        "note": "Spin Heme, rows 2–7. The reported gap column uses the opposite sign. Recalculate positive excited-minus-quintet differences from the raw energies.",
+        "quantities": [
+          {
+            "name": "DFT triplet gap",
+            "unit": "kcal/mol",
+            "reference": 6.423248,
+            "offset": 0.0,
+            "terms": [
+              [
+                "c2-heme",
+                "e3",
+                1
+              ],
+              [
+                "c2-heme",
+                "e2",
+                -1
+              ]
+            ]
+          },
+          {
+            "name": "Fixed triplet gap",
+            "unit": "kcal/mol",
+            "reference": 6.423248,
+            "offset": 0.0,
+            "terms": [
+              [
+                "c2-dft",
+                "e2",
+                1
+              ],
+              [
+                "c2-dft",
+                "e1",
+                -1
+              ]
+            ]
+          },
+          {
+            "name": "DFT singlet gap",
+            "unit": "kcal/mol",
+            "reference": 17.530618,
+            "offset": 0.0,
+            "terms": [
+              [
+                "c2-heme",
+                "e4",
+                1
+              ],
+              [
+                "c2-heme",
+                "e2",
+                -1
+              ]
+            ]
+          },
+          {
+            "name": "Fixed singlet gap",
+            "unit": "kcal/mol",
+            "reference": 17.530618,
+            "offset": 0.0,
+            "terms": [
+              [
+                "c2-dft",
+                "e3",
+                1
+              ],
+              [
+                "c2-dft",
+                "e1",
+                -1
+              ]
+            ]
+          },
+          {
+            "name": "UMA triplet gap",
+            "unit": "kcal/mol",
+            "reference": 3.613836,
+            "offset": 0.0,
+            "terms": [
+              [
+                "c2-heme",
+                "e6",
+                1
+              ],
+              [
+                "c2-heme",
+                "e5",
+                -1
+              ]
+            ]
+          },
+          {
+            "name": "UMA singlet gap",
+            "unit": "kcal/mol",
+            "reference": 2.503149,
+            "offset": 0.0,
+            "terms": [
+              [
+                "c2-heme",
+                "e7",
+                1
+              ],
+              [
+                "c2-heme",
+                "e5",
+                -1
+              ]
+            ]
+          }
+        ]
+      },
+      "resources": [],
+      "revision": "a2921d39cf8e304f15094d0ebd043b569b1829e42aa2ca8f4a8af91ae7a51f4d"
+    },
+    "C3": {
+      "id": "C3",
+      "title": "Benzophenone photophysics",
+      "kind": "case",
+      "purpose": "Retain singlet and triplet energies, TDDFT transitions and oscillator strengths in benzene.",
+      "children": [
+        "c3-benzophenone",
+        "c3-td-diffuse"
+      ],
+      "paper": "chemrefine",
+      "reference": {
+        "note": "Spin Benzophenone, rows 10–12. The spreadsheet has no unambiguous step 5 singlet energy. Report the new vertical gap without assigning a literature value.",
+        "quantities": [
+          {
+            "name": "Triplet electronic energy",
+            "unit": "Eh",
+            "reference": -576.986181782524,
+            "offset": 0.0,
+            "terms": [
+              [
+                "c3-benzophenone",
+                "e6",
+                1
+              ]
+            ]
+          },
+          {
+            "name": "Vertical triplet minus singlet",
+            "unit": "eV",
+            "reference": null,
+            "offset": 0.0,
+            "terms": [
+              [
+                "c3-benzophenone",
+                "e6",
+                1
+              ],
+              [
+                "c3-benzophenone",
+                "e5",
+                -1
+              ]
+            ]
+          }
+        ]
+      },
+      "resources": [],
+      "revision": "d904a9428804f432c9f0e26166886b3387b02bc9e54b72a8b9d2a2848bdfd5f8"
+    },
+    "C4": {
+      "id": "C4",
+      "title": "Phenyl azide and norbornene cycloaddition",
+      "kind": "case",
+      "purpose": "Scan both C–N bonds together and verify that a single imaginary mode changes both distances.",
+      "children": [
+        "c4-click",
+        "c4-si-score",
+        "c4-uma",
+        "c4-esen",
+        "c4-mace-off",
+        "c4-mace-omol"
+      ],
+      "paper": "chemrefine",
+      "reference": {
+        "note": "Transition State, rows 2–3. The two archived stationary points differ by 0.92246 kcal/mol in G. The workflow may converge directly to the good saddle.",
+        "quantities": [
+          {
+            "name": "Verified saddle, lowest G",
+            "unit": "Eh",
+            "reference": -667.48597859,
+            "offset": 0.0,
+            "terms": [
+              [
+                "c4-click",
+                "saddle",
+                1
+              ]
+            ]
+          }
+        ]
+      },
+      "resources": [],
+      "revision": "aea258c88f0fd38557a698d0d709f488e07dfdcad3c660bbde02ac45fa957bf7"
+    },
+    "C5": {
+      "id": "C5",
+      "title": "Pd(PPh3)4 conformer ranking",
+      "kind": "case",
+      "purpose": "Follow each conformer ID from GFN2-xTB through ML and DFT. Reuse the fixed ensemble to compare rankings.",
+      "children": [
+        "c5-pd",
+        "c5-fixed",
+        "c5-double-hybrid"
+      ],
+      "paper": "chemrefine",
+      "reference": {
+        "note": "Conformer Sampling, block 6. Match frame 0 by identity. The workbook contains six energy blocks and the deposited YAML has five stages. Check the assignment before interpreting the last block.",
+        "quantities": [
+          {
+            "name": "Initial winner rank in block 6",
+            "unit": "rank",
+            "reference": 11,
+            "offset": 0.0,
+            "terms": [
+              [
+                "c5-double-hybrid",
+                "rank0",
+                1
+              ]
+            ]
+          },
+          {
+            "name": "Initial winner relative energy in block 6",
+            "unit": "kcal/mol",
+            "reference": 2.240995,
+            "offset": 0.0,
+            "terms": [
+              [
+                "c5-double-hybrid",
+                "rel0",
+                1
+              ]
+            ]
+          }
+        ]
+      },
+      "resources": [],
+      "revision": "253f37bfa5b84fda9e65777af1d0a383044d163e4106b99139866cdffb08ff61"
+    },
+    "C6": {
+      "id": "C6",
+      "title": "Chloride docking and microsolvation",
+      "kind": "case",
+      "purpose": "Check two iodine contacts after DFT refinement. Compare adjacent cluster sizes with an isolated water reference.",
+      "children": [
+        "c6-dock",
+        "c6-shells",
+        "c6-water"
+      ],
+      "paper": "chemrefine",
+      "reference": {
+        "note": "Microsolvation, rows 2–33. Each reported increment subtracts one isolated water. The first sign change is at water 8. Later increments need not be positive.",
+        "quantities": [
+          {
+            "name": "Isolated water",
+            "unit": "Eh",
+            "reference": -76.36829509,
+            "offset": 0.0,
+            "terms": [
+              [
+                "c6-water",
+                "g0",
+                1
+              ]
+            ]
+          },
+          {
+            "name": "Water 1 increment",
+            "unit": "kcal/mol",
+            "reference": -4.60628629,
+            "offset": 0.0,
+            "terms": [
+              [
+                "c6-shells",
+                "g1",
+                1
+              ],
+              [
+                "c6-shells",
+                "g0",
+                -1
+              ],
+              [
+                "c6-water",
+                "g0",
+                -1
+              ]
+            ]
+          },
+          {
+            "name": "Water 2 increment",
+            "unit": "kcal/mol",
+            "reference": -3.86659123,
+            "offset": 0.0,
+            "terms": [
+              [
+                "c6-shells",
+                "g2",
+                1
+              ],
+              [
+                "c6-shells",
+                "g1",
+                -1
+              ],
+              [
+                "c6-water",
+                "g0",
+                -1
+              ]
+            ]
+          },
+          {
+            "name": "Water 3 increment",
+            "unit": "kcal/mol",
+            "reference": -5.91161169,
+            "offset": 0.0,
+            "terms": [
+              [
+                "c6-shells",
+                "g3",
+                1
+              ],
+              [
+                "c6-shells",
+                "g2",
+                -1
+              ],
+              [
+                "c6-water",
+                "g0",
+                -1
+              ]
+            ]
+          },
+          {
+            "name": "Water 4 increment",
+            "unit": "kcal/mol",
+            "reference": -5.53814343,
+            "offset": 0.0,
+            "terms": [
+              [
+                "c6-shells",
+                "g4",
+                1
+              ],
+              [
+                "c6-shells",
+                "g3",
+                -1
+              ],
+              [
+                "c6-water",
+                "g0",
+                -1
+              ]
+            ]
+          },
+          {
+            "name": "Water 5 increment",
+            "unit": "kcal/mol",
+            "reference": -2.77511463,
+            "offset": 0.0,
+            "terms": [
+              [
+                "c6-shells",
+                "g5",
+                1
+              ],
+              [
+                "c6-shells",
+                "g4",
+                -1
+              ],
+              [
+                "c6-water",
+                "g0",
+                -1
+              ]
+            ]
+          },
+          {
+            "name": "Water 6 increment",
+            "unit": "kcal/mol",
+            "reference": -6.4285536,
+            "offset": 0.0,
+            "terms": [
+              [
+                "c6-shells",
+                "g6",
+                1
+              ],
+              [
+                "c6-shells",
+                "g5",
+                -1
+              ],
+              [
+                "c6-water",
+                "g0",
+                -1
+              ]
+            ]
+          },
+          {
+            "name": "Water 7 increment",
+            "unit": "kcal/mol",
+            "reference": -3.2646846,
+            "offset": 0.0,
+            "terms": [
+              [
+                "c6-shells",
+                "g7",
+                1
+              ],
+              [
+                "c6-shells",
+                "g6",
+                -1
+              ],
+              [
+                "c6-water",
+                "g0",
+                -1
+              ]
+            ]
+          },
+          {
+            "name": "Water 8 increment",
+            "unit": "kcal/mol",
+            "reference": 0.10749857,
+            "offset": 0.0,
+            "terms": [
+              [
+                "c6-shells",
+                "g8",
+                1
+              ],
+              [
+                "c6-shells",
+                "g7",
+                -1
+              ],
+              [
+                "c6-water",
+                "g0",
+                -1
+              ]
+            ]
+          },
+          {
+            "name": "Water 9 increment",
+            "unit": "kcal/mol",
+            "reference": -5.34553582,
+            "offset": 0.0,
+            "terms": [
+              [
+                "c6-shells",
+                "g9",
+                1
+              ],
+              [
+                "c6-shells",
+                "g8",
+                -1
+              ],
+              [
+                "c6-water",
+                "g0",
+                -1
+              ]
+            ]
+          },
+          {
+            "name": "Water 10 increment",
+            "unit": "kcal/mol",
+            "reference": -7.76702402,
+            "offset": 0.0,
+            "terms": [
+              [
+                "c6-shells",
+                "g10",
+                1
+              ],
+              [
+                "c6-shells",
+                "g9",
+                -1
+              ],
+              [
+                "c6-water",
+                "g0",
+                -1
+              ]
+            ]
+          },
+          {
+            "name": "Water 11 increment",
+            "unit": "kcal/mol",
+            "reference": 0.96712942,
+            "offset": 0.0,
+            "terms": [
+              [
+                "c6-shells",
+                "g11",
+                1
+              ],
+              [
+                "c6-shells",
+                "g10",
+                -1
+              ],
+              [
+                "c6-water",
+                "g0",
+                -1
+              ]
+            ]
+          },
+          {
+            "name": "Water 12 increment",
+            "unit": "kcal/mol",
+            "reference": -8.49287623,
+            "offset": 0.0,
+            "terms": [
+              [
+                "c6-shells",
+                "g12",
+                1
+              ],
+              [
+                "c6-shells",
+                "g11",
+                -1
+              ],
+              [
+                "c6-water",
+                "g0",
+                -1
+              ]
+            ]
+          },
+          {
+            "name": "Water 13 increment",
+            "unit": "kcal/mol",
+            "reference": -0.09486681,
+            "offset": 0.0,
+            "terms": [
+              [
+                "c6-shells",
+                "g13",
+                1
+              ],
+              [
+                "c6-shells",
+                "g12",
+                -1
+              ],
+              [
+                "c6-water",
+                "g0",
+                -1
+              ]
+            ]
+          },
+          {
+            "name": "Water 14 increment",
+            "unit": "kcal/mol",
+            "reference": -3.89553822,
+            "offset": 0.0,
+            "terms": [
+              [
+                "c6-shells",
+                "g14",
+                1
+              ],
+              [
+                "c6-shells",
+                "g13",
+                -1
+              ],
+              [
+                "c6-water",
+                "g0",
+                -1
+              ]
+            ]
+          },
+          {
+            "name": "Water 15 increment",
+            "unit": "kcal/mol",
+            "reference": -7.82681936,
+            "offset": 0.0,
+            "terms": [
+              [
+                "c6-shells",
+                "g15",
+                1
+              ],
+              [
+                "c6-shells",
+                "g14",
+                -1
+              ],
+              [
+                "c6-water",
+                "g0",
+                -1
+              ]
+            ]
+          },
+          {
+            "name": "Water 16 increment",
+            "unit": "kcal/mol",
+            "reference": -9.80172823,
+            "offset": 0.0,
+            "terms": [
+              [
+                "c6-shells",
+                "g16",
+                1
+              ],
+              [
+                "c6-shells",
+                "g15",
+                -1
+              ],
+              [
+                "c6-water",
+                "g0",
+                -1
+              ]
+            ]
+          },
+          {
+            "name": "Water 17 increment",
+            "unit": "kcal/mol",
+            "reference": 7.73626981,
+            "offset": 0.0,
+            "terms": [
+              [
+                "c6-shells",
+                "g17",
+                1
+              ],
+              [
+                "c6-shells",
+                "g16",
+                -1
+              ],
+              [
+                "c6-water",
+                "g0",
+                -1
+              ]
+            ]
+          },
+          {
+            "name": "Water 18 increment",
+            "unit": "kcal/mol",
+            "reference": -13.3643039,
+            "offset": 0.0,
+            "terms": [
+              [
+                "c6-shells",
+                "g18",
+                1
+              ],
+              [
+                "c6-shells",
+                "g17",
+                -1
+              ],
+              [
+                "c6-water",
+                "g0",
+                -1
+              ]
+            ]
+          },
+          {
+            "name": "Water 19 increment",
+            "unit": "kcal/mol",
+            "reference": -0.58631931,
+            "offset": 0.0,
+            "terms": [
+              [
+                "c6-shells",
+                "g19",
+                1
+              ],
+              [
+                "c6-shells",
+                "g18",
+                -1
+              ],
+              [
+                "c6-water",
+                "g0",
+                -1
+              ]
+            ]
+          },
+          {
+            "name": "Water 20 increment",
+            "unit": "kcal/mol",
+            "reference": -8.85521875,
+            "offset": 0.0,
+            "terms": [
+              [
+                "c6-shells",
+                "g20",
+                1
+              ],
+              [
+                "c6-shells",
+                "g19",
+                -1
+              ],
+              [
+                "c6-water",
+                "g0",
+                -1
+              ]
+            ]
+          },
+          {
+            "name": "Water 21 increment",
+            "unit": "kcal/mol",
+            "reference": 0.08655859,
+            "offset": 0.0,
+            "terms": [
+              [
+                "c6-shells",
+                "g21",
+                1
+              ],
+              [
+                "c6-shells",
+                "g20",
+                -1
+              ],
+              [
+                "c6-water",
+                "g0",
+                -1
+              ]
+            ]
+          },
+          {
+            "name": "Water 22 increment",
+            "unit": "kcal/mol",
+            "reference": -6.67187649,
+            "offset": 0.0,
+            "terms": [
+              [
+                "c6-shells",
+                "g22",
+                1
+              ],
+              [
+                "c6-shells",
+                "g21",
+                -1
+              ],
+              [
+                "c6-water",
+                "g0",
+                -1
+              ]
+            ]
+          },
+          {
+            "name": "Water 23 increment",
+            "unit": "kcal/mol",
+            "reference": -4.04811076,
+            "offset": 0.0,
+            "terms": [
+              [
+                "c6-shells",
+                "g23",
+                1
+              ],
+              [
+                "c6-shells",
+                "g22",
+                -1
+              ],
+              [
+                "c6-water",
+                "g0",
+                -1
+              ]
+            ]
+          },
+          {
+            "name": "Water 24 increment",
+            "unit": "kcal/mol",
+            "reference": -4.45666304,
+            "offset": 0.0,
+            "terms": [
+              [
+                "c6-shells",
+                "g24",
+                1
+              ],
+              [
+                "c6-shells",
+                "g23",
+                -1
+              ],
+              [
+                "c6-water",
+                "g0",
+                -1
+              ]
+            ]
+          },
+          {
+            "name": "Water 25 increment",
+            "unit": "kcal/mol",
+            "reference": -7.68293782,
+            "offset": 0.0,
+            "terms": [
+              [
+                "c6-shells",
+                "g25",
+                1
+              ],
+              [
+                "c6-shells",
+                "g24",
+                -1
+              ],
+              [
+                "c6-water",
+                "g0",
+                -1
+              ]
+            ]
+          },
+          {
+            "name": "Water 26 increment",
+            "unit": "kcal/mol",
+            "reference": -10.92104741,
+            "offset": 0.0,
+            "terms": [
+              [
+                "c6-shells",
+                "g26",
+                1
+              ],
+              [
+                "c6-shells",
+                "g25",
+                -1
+              ],
+              [
+                "c6-water",
+                "g0",
+                -1
+              ]
+            ]
+          },
+          {
+            "name": "Water 27 increment",
+            "unit": "kcal/mol",
+            "reference": -11.18950831,
+            "offset": 0.0,
+            "terms": [
+              [
+                "c6-shells",
+                "g27",
+                1
+              ],
+              [
+                "c6-shells",
+                "g26",
+                -1
+              ],
+              [
+                "c6-water",
+                "g0",
+                -1
+              ]
+            ]
+          },
+          {
+            "name": "Water 28 increment",
+            "unit": "kcal/mol",
+            "reference": 6.03664285,
+            "offset": 0.0,
+            "terms": [
+              [
+                "c6-shells",
+                "g28",
+                1
+              ],
+              [
+                "c6-shells",
+                "g27",
+                -1
+              ],
+              [
+                "c6-water",
+                "g0",
+                -1
+              ]
+            ]
+          },
+          {
+            "name": "Water 29 increment",
+            "unit": "kcal/mol",
+            "reference": -1.1157361,
+            "offset": 0.0,
+            "terms": [
+              [
+                "c6-shells",
+                "g29",
+                1
+              ],
+              [
+                "c6-shells",
+                "g28",
+                -1
+              ],
+              [
+                "c6-water",
+                "g0",
+                -1
+              ]
+            ]
+          },
+          {
+            "name": "Water 30 increment",
+            "unit": "kcal/mol",
+            "reference": -19.33479476,
+            "offset": 0.0,
+            "terms": [
+              [
+                "c6-shells",
+                "g30",
+                1
+              ],
+              [
+                "c6-shells",
+                "g29",
+                -1
+              ],
+              [
+                "c6-water",
+                "g0",
+                -1
+              ]
+            ]
+          }
+        ]
+      },
+      "resources": [],
+      "revision": "dca68159ce91f9102268ac7d5fa3634675d9b190556fa9ffa434f626a4e3203e"
+    },
+    "C7": {
+      "id": "C7",
+      "title": "Decane model training and dynamics",
+      "kind": "case",
+      "purpose": "Fit six MACE variants, then compare held-out energy and force errors and trajectory distributions.",
+      "children": [
+        "c7-prepare",
+        "c7-goat",
+        "c7-equilibrium-scratch",
+        "c7-equilibrium-tune",
+        "c7-nms-scratch",
+        "c7-nms-tune",
+        "c7-quick",
+        "c7-mixed-scratch",
+        "c7-mixed-tune"
+      ],
+      "paper": "chemrefine",
+      "reference": {
+        "note": "Table S3. Scratch and MACE-OFF fits use the same seed within a set. The pilots test the machinery. Historical split membership, fitted weights and MD histories are not deposited.",
+        "quantities": [],
+        "splits": {
+          "equilibrium": [
+            362,
+            40,
+            45
+          ],
+          "nms": [
+            320,
+            35,
+            40
+          ],
+          "mixed": [
+            569,
+            63,
+            158
+          ]
+        },
+        "published_test_rmse": {
+          "columns": [
+            "energy",
+            "forces"
+          ],
+          "as_printed_units": [
+            "eV",
+            "eV/Å"
+          ],
+          "equilibrium": {
+            "scratch": [
+              1.8,
+              3.7
+            ],
+            "tune": [
+              1.1,
+              2.7
+            ]
+          },
+          "nms": {
+            "scratch": [
+              23.1,
+              140.5
+            ],
+            "tune": [
+              5.4,
+              65.8
+            ]
+          },
+          "mixed": {
+            "scratch": [
+              9.3,
+              96.8
+            ],
+            "tune": [
+              4.3,
+              53.3
+            ]
+          }
+        }
+      },
+      "resources": [
+        {
+          "revision": "aee917978b9a856495610fa17de243b024ad2d35c4920606a4e37e75633a0615",
+          "path": "external/decane/dynamics.py"
+        },
+        {
+          "revision": "4ee93364b292310bb61fd5e9a8b3d051bc792be7a1e8d9b0f7297bbbc8822992",
+          "path": "external/decane/seed.xyz"
+        },
+        {
+          "revision": "244dd81282aea621e90e1846e9dfb40d05ecc6109a2ae7dc161d93a6a7f7c570",
+          "path": "external/decane/dft.inp"
+        },
+        {
+          "revision": "807964ac0dccaa66caf82c58eae55fcae539b1517629f5c57e53638dca10592b",
+          "path": "external/decane/xtb.inp"
+        }
+      ],
+      "revision": "a7e8d72d404e1ad0146c6912f563bb318493c080d1d19f95d5e7acb81f9078ef"
+    },
+    "J1": {
+      "id": "J1",
+      "title": "Thiophenol insertion at an iron carbene",
+      "kind": "case",
+      "purpose": "Compare open-shell H transfer with polar addition. Preserve the crossing geometry as an electronic diagnostic.",
+      "children": [
+        "j1-carbene-me",
+        "j1-phsh",
+        "j1-hat",
+        "j1-pair",
+        "j1-rebound",
+        "j1-br-h",
+        "j1-thiyl",
+        "j1-pyridyl",
+        "j1-heme",
+        "j1-sulfide",
+        "j1-polar",
+        "j1-polar-b",
+        "j1-polar-c",
+        "j1-adduct",
+        "j1-ylide-nh",
+        "j1-ylide-sh",
+        "j1-crossing"
+      ],
+      "paper": "sulfur",
+      "reference": {
+        "note": "Wang SI, rows 29, 36 and 37. The 19.7 kcal/mol comparison uses polar conformer B. Keep the 19.6 kcal/mol conformer distinct. Check spin expectation values before projection.",
+        "quantities": [
+          {
+            "name": "Hydrogen atom transfer",
+            "unit": "kcal/mol",
+            "reference": 14.969836,
+            "offset": 0.0,
+            "terms": [
+              [
+                "j1-hat",
+                "composite",
+                1
+              ],
+              [
+                "j1-carbene-me",
+                "composite",
+                -1
+              ],
+              [
+                "j1-phsh",
+                "composite",
+                -1
+              ]
+            ]
+          },
+          {
+            "name": "Polar A",
+            "unit": "kcal/mol",
+            "reference": 19.603605,
+            "offset": 0.0,
+            "terms": [
+              [
+                "j1-polar",
+                "composite",
+                1
+              ],
+              [
+                "j1-carbene-me",
+                "composite",
+                -1
+              ],
+              [
+                "j1-phsh",
+                "composite",
+                -1
+              ]
+            ]
+          },
+          {
+            "name": "Polar B",
+            "unit": "kcal/mol",
+            "reference": 19.736807,
+            "offset": 0.0,
+            "terms": [
+              [
+                "j1-polar-b",
+                "composite",
+                1
+              ],
+              [
+                "j1-carbene-me",
+                "composite",
+                -1
+              ],
+              [
+                "j1-phsh",
+                "composite",
+                -1
+              ]
+            ]
+          },
+          {
+            "name": "Polar C",
+            "unit": "kcal/mol",
+            "reference": 20.96068,
+            "offset": 0.0,
+            "terms": [
+              [
+                "j1-polar-c",
+                "composite",
+                1
+              ],
+              [
+                "j1-carbene-me",
+                "composite",
+                -1
+              ],
+              [
+                "j1-phsh",
+                "composite",
+                -1
+              ]
+            ]
+          },
+          {
+            "name": "HAT minus polar B",
+            "unit": "kcal/mol",
+            "reference": -4.766971,
+            "offset": 0.0,
+            "terms": [
+              [
+                "j1-hat",
+                "composite",
+                1
+              ],
+              [
+                "j1-polar-b",
+                "composite",
+                -1
+              ]
+            ]
+          },
+          {
+            "name": "Thiophenol single point",
+            "unit": "Eh",
+            "reference": -630.666784575101,
+            "offset": 0.0,
+            "terms": [
+              [
+                "j1-phsh",
+                "e2",
+                1
+              ]
+            ]
+          }
+        ]
+      },
+      "resources": [],
+      "revision": "b6e8ac269919ee29f4249bb3ddea59d201f92c3832953e9d84a484501b9104eb"
+    },
+    "J2": {
+      "id": "J2",
+      "title": "Doyle–Kirmse rearrangement",
+      "kind": "case",
+      "purpose": "Compare allyl sulfide addition for H and Me. Reference each [2,3] rearrangement to its own ylide.",
+      "children": [
+        "j1-carbene-me",
+        "j1-heme",
+        "j2-allyl",
+        "j2-carbene-h",
+        "j2-attack-me",
+        "j2-attack-h",
+        "j2-adduct-me",
+        "j2-adduct-h",
+        "j2-ylide-me",
+        "j2-ylide-h",
+        "j2-shift-me",
+        "j2-shift-h",
+        "j2-product-me",
+        "j2-product-h"
+      ],
+      "paper": "sulfur",
+      "reference": {
+        "note": "Wang SI, K43, K46, K65 and K68. Use the individual reaction columns. The H shift is 13.331 in the workbook and 13.4 in the article.",
+        "quantities": [
+          {
+            "name": "H addition",
+            "unit": "kcal/mol",
+            "reference": 11.941972,
+            "offset": 0.0,
+            "terms": [
+              [
+                "j2-attack-h",
+                "composite",
+                1
+              ],
+              [
+                "j2-carbene-h",
+                "composite",
+                -1
+              ],
+              [
+                "j2-allyl",
+                "composite",
+                -1
+              ]
+            ]
+          },
+          {
+            "name": "Me addition",
+            "unit": "kcal/mol",
+            "reference": 22.37339,
+            "offset": 0.0,
+            "terms": [
+              [
+                "j2-attack-me",
+                "composite",
+                1
+              ],
+              [
+                "j1-carbene-me",
+                "composite",
+                -1
+              ],
+              [
+                "j2-allyl",
+                "composite",
+                -1
+              ]
+            ]
+          },
+          {
+            "name": "H ylide rearrangement",
+            "unit": "kcal/mol",
+            "reference": 13.331245,
+            "offset": 0.0,
+            "terms": [
+              [
+                "j2-shift-h",
+                "composite",
+                1
+              ],
+              [
+                "j2-ylide-h",
+                "composite",
+                -1
+              ]
+            ]
+          },
+          {
+            "name": "Me ylide rearrangement",
+            "unit": "kcal/mol",
+            "reference": 14.202552,
+            "offset": 0.0,
+            "terms": [
+              [
+                "j2-shift-me",
+                "composite",
+                1
+              ],
+              [
+                "j2-ylide-me",
+                "composite",
+                -1
+              ]
+            ]
+          }
+        ]
+      },
+      "resources": [],
+      "revision": "0a6d6623ed46a55208af0a19bf01417f8a07fc53e083854a8563d6c7702a0ccd"
+    },
+    "J3": {
+      "id": "J3",
+      "title": "Styrene cyclopropanation",
+      "kind": "case",
+      "purpose": "Compare radical addition, rebound and concerted paths. Verify spin stability and the reaction coordinate.",
+      "children": [
+        "j3-carbene",
+        "j3-carbene-css",
+        "j3-carbene-t",
+        "j3-carbene-q",
+        "j3-styrene",
+        "j3-concert",
+        "j3-addition",
+        "j3-addition-t",
+        "j3-radical",
+        "j3-radical-t",
+        "j3-radical-t-b3",
+        "j3-rebound",
+        "j3-rebound-t",
+        "j3-cis",
+        "j3-trans",
+        "j3-radical-goat"
+      ],
+      "paper": "cyclopropanation",
+      "reference": {
+        "note": "Pal Fig. 5B and SI pp. S49–50. Energies use one common open-shell reference. Restricted carbene and concerted solutions are unstable controls.",
+        "quantities": [
+          {
+            "name": "Triplet carbene gap",
+            "unit": "kcal/mol",
+            "reference": 7.5,
+            "offset": 0.0,
+            "terms": [
+              [
+                "j3-carbene-t",
+                "composite",
+                1
+              ],
+              [
+                "j3-carbene",
+                "composite",
+                -1
+              ]
+            ]
+          },
+          {
+            "name": "Radical addition",
+            "unit": "kcal/mol",
+            "reference": 15.8,
+            "offset": 0.0,
+            "terms": [
+              [
+                "j3-addition",
+                "composite",
+                1
+              ],
+              [
+                "j3-carbene",
+                "composite",
+                -1
+              ],
+              [
+                "j3-styrene",
+                "composite",
+                -1
+              ]
+            ]
+          },
+          {
+            "name": "Restricted control",
+            "unit": "kcal/mol",
+            "reference": 17.7,
+            "offset": 0.0,
+            "terms": [
+              [
+                "j3-concert",
+                "composite",
+                1
+              ],
+              [
+                "j3-carbene",
+                "composite",
+                -1
+              ],
+              [
+                "j3-styrene",
+                "composite",
+                -1
+              ]
+            ]
+          },
+          {
+            "name": "Rebound TS from reactants",
+            "unit": "kcal/mol",
+            "reference": 4.1,
+            "offset": 0.0,
+            "terms": [
+              [
+                "j3-rebound",
+                "composite",
+                1
+              ],
+              [
+                "j3-carbene",
+                "composite",
+                -1
+              ],
+              [
+                "j3-styrene",
+                "composite",
+                -1
+              ]
+            ]
+          },
+          {
+            "name": "Radical intermediate",
+            "unit": "kcal/mol",
+            "reference": -1.2,
+            "offset": 0.0,
+            "terms": [
+              [
+                "j3-radical",
+                "composite",
+                1
+              ],
+              [
+                "j3-carbene",
+                "composite",
+                -1
+              ],
+              [
+                "j3-styrene",
+                "composite",
+                -1
+              ]
+            ]
+          }
+        ]
+      },
+      "resources": [],
+      "revision": "9e600a9a32f8121e1cb352687a161cd1f2b693969343d4d416a28f02aec8e7c6"
+    },
+    "J4": {
+      "id": "J4",
+      "title": "Reductive activation of a gem-dibromide",
+      "kind": "case",
+      "purpose": "Separate XAT and radical capture barriers, Fe reduction potentials and the model SET estimate.",
+      "children": [
+        "j4-dibromide",
+        "j4-radical",
+        "j4-anion",
+        "j4-xat",
+        "j4-xat-t",
+        "j4-capture",
+        "j4-heme-1",
+        "j4-heme-3",
+        "j4-heme-5",
+        "j4-bromide-1",
+        "j4-bromide-3",
+        "j4-bromide-5",
+        "j4-alkyl-1",
+        "j4-alkyl-3",
+        "j4-alkyl-5",
+        "j4-heme-iii-2",
+        "j4-heme-iii-4",
+        "j4-heme-iii-6",
+        "j4-bromide-iii-2",
+        "j4-bromide-iii-4",
+        "j4-bromide-iii-6",
+        "j4-alkyl-iii-2",
+        "j4-alkyl-iii-4",
+        "j4-alkyl-iii-6",
+        "j4-cross-4",
+        "j4-cross-2",
+        "j4-br",
+        "j4-bromide"
+      ],
+      "paper": "cyclopropanation",
+      "reference": {
+        "note": "Pal Fig. 7 and pp. S49–53. The reduction offset is 4.44 + 0.241 V. Check the tabulated sextet capture saddle separately from the article's 5.2 kcal/mol estimate.",
+        "quantities": [
+          {
+            "name": "Halogen transfer",
+            "unit": "kcal/mol",
+            "reference": 18.1,
+            "offset": 0.0,
+            "terms": [
+              [
+                "j4-xat",
+                "composite",
+                1
+              ],
+              [
+                "j4-heme-5",
+                "composite",
+                -1
+              ],
+              [
+                "j4-dibromide",
+                "composite",
+                -1
+              ]
+            ]
+          },
+          {
+            "name": "Sextet capture from separated reactants",
+            "unit": "kcal/mol",
+            "reference": null,
+            "offset": 0.0,
+            "terms": [
+              [
+                "j4-capture",
+                "composite",
+                1
+              ],
+              [
+                "j4-radical",
+                "composite",
+                -1
+              ],
+              [
+                "j4-heme-5",
+                "composite",
+                -1
+              ]
+            ]
+          },
+          {
+            "name": "Fe bromide reduction",
+            "unit": "V vs SCE",
+            "reference": -1.33,
+            "offset": -4.681,
+            "terms": [
+              [
+                "j4-bromide-iii-4",
+                "composite",
+                1
+              ],
+              [
+                "j4-bromide-5",
+                "composite",
+                -1
+              ]
+            ]
+          },
+          {
+            "name": "Fe alkyl reduction",
+            "unit": "V vs SCE",
+            "reference": -1.83,
+            "offset": -4.681,
+            "terms": [
+              [
+                "j4-alkyl-iii-2",
+                "composite",
+                1
+              ],
+              [
+                "j4-alkyl-1",
+                "composite",
+                -1
+              ]
+            ]
+          }
+        ],
+        "set_model": {
+          "BDE": 52.4,
+          "deltaG": 19.7,
+          "interaction": 0.0,
+          "lambda": [
+            16.1,
+            30.0
+          ],
+          "reported_range": [
+            20.0,
+            24.0
+          ],
+          "unit": "kcal/mol"
+        }
+      },
+      "resources": [],
+      "revision": "ca6783a7de96e851b98f78dd2a1089425cf0e5c5071a212f12220374af10f83e"
+    },
+    "J5": {
+      "id": "J5",
+      "title": "Spirocycle 3r circular dichroism",
+      "kind": "case",
+      "purpose": "Calculate signed rotatory strengths for 3r and its mirror. Compare shifted, broadened bands with Fig. S8.",
+      "children": [
+        "j5-3r",
+        "j5-mirror"
+      ],
+      "paper": "cyclopropanation",
+      "reference": {
+        "note": "Pal Fig. S8 and p. S49. Compare signed spectra for the two enantiomers after a −0.40 eV shift and 0.20 eV Gaussian FWHM. No digitized experimental curve was supplied.",
+        "quantities": [],
+        "spectrum": {
+          "roots": 10,
+          "tda": false,
+          "shift_eV": -0.4,
+          "fwhm_eV": 0.2
+        }
+      },
+      "resources": [],
+      "revision": "a12ae866167d3024354b6ad4f0af4def8d5c8f04b3c2e8eac0b30a9b8bfeae2f"
+    },
+    "J6": {
+      "id": "J6",
+      "title": "Branched nickel hydroalkylation",
+      "kind": "case",
+      "purpose": "Reconstruct both sequences to C-1 and compare their turnover-limiting barriers from B-1.",
+      "children": [
+        "j6-aar",
+        "j6-bts-2",
+        "j6-bts-4",
+        "j6-bts-5",
+        "j6-bts-7",
+        "j6-b-1",
+        "j6-b-2",
+        "j6-b-3-plus",
+        "j6-b-3",
+        "j6-b-4",
+        "j6-b-5",
+        "j6-b-6",
+        "j6-b-7",
+        "j6-b-8",
+        "j6-c-1",
+        "j6-dts-1",
+        "j6-d-1",
+        "j6-d-2",
+        "j6-mda",
+        "j6-mecn",
+        "j6-n2",
+        "j6-tfe-anion",
+        "j6-tfe",
+        "j6-propene",
+        "j6-bts-5-tight",
+        "j6-screen"
+      ],
+      "paper": "nickel",
+      "reference": {
+        "note": "Kvasovs SI pp. S82–S86. Both routes start at B-1. Include displaced MeCN, keep N2 at 1 atm and use 1 M for the other species.",
+        "quantities": [
+          {
+            "name": "Acetonitrile solution single point",
+            "unit": "Eh",
+            "reference": -132.866554778586,
+            "offset": 0.0,
+            "terms": [
+              [
+                "j6-mecn",
+                "e2",
+                1
+              ]
+            ]
+          },
+          {
+            "name": "N2 gas single point",
+            "unit": "Eh",
+            "reference": -109.599444177827,
+            "offset": 0.0,
+            "terms": [
+              [
+                "j6-n2",
+                "e3",
+                1
+              ]
+            ]
+          },
+          {
+            "name": "Hydrometalation first",
+            "unit": "kcal/mol",
+            "reference": 26.622756,
+            "offset": 0.0,
+            "terms": [
+              [
+                "j6-bts-2",
+                "composite",
+                1
+              ],
+              [
+                "j6-b-1",
+                "composite",
+                -1
+              ],
+              [
+                "j6-propene",
+                "composite",
+                -1
+              ]
+            ]
+          },
+          {
+            "name": "Carbene first",
+            "unit": "kcal/mol",
+            "reference": 11.525751,
+            "offset": 0.0,
+            "terms": [
+              [
+                "j6-bts-5",
+                "composite",
+                1
+              ],
+              [
+                "j6-mecn",
+                "composite",
+                1
+              ],
+              [
+                "j6-b-1",
+                "composite",
+                -1
+              ],
+              [
+                "j6-mda",
+                "composite",
+                -1
+              ]
+            ]
+          },
+          {
+            "name": "Carbene first, tighter geometry sensitivity",
+            "unit": "kcal/mol",
+            "reference": 11.525751,
+            "offset": 0.0,
+            "terms": [
+              [
+                "j6-bts-5-tight",
+                "composite",
+                1
+              ],
+              [
+                "j6-mecn",
+                "composite",
+                1
+              ],
+              [
+                "j6-b-1",
+                "composite",
+                -1
+              ],
+              [
+                "j6-mda",
+                "composite",
+                -1
+              ]
+            ]
+          },
+          {
+            "name": "Alkene coordination",
+            "unit": "kcal/mol",
+            "reference": 1.214629,
+            "offset": 0.0,
+            "terms": [
+              [
+                "j6-b-2",
+                "composite",
+                1
+              ],
+              [
+                "j6-b-1",
+                "composite",
+                -1
+              ],
+              [
+                "j6-propene",
+                "composite",
+                -1
+              ]
+            ]
+          },
+          {
+            "name": "Hydrometalation from B-2",
+            "unit": "kcal/mol",
+            "reference": 25.408127,
+            "offset": 0.0,
+            "terms": [
+              [
+                "j6-bts-2",
+                "composite",
+                1
+              ],
+              [
+                "j6-b-2",
+                "composite",
+                -1
+              ]
+            ]
+          },
+          {
+            "name": "N2 loss from B-4",
+            "unit": "kcal/mol",
+            "reference": 6.226351,
+            "offset": 0.0,
+            "terms": [
+              [
+                "j6-bts-4",
+                "composite",
+                1
+              ],
+              [
+                "j6-b-4",
+                "composite",
+                -1
+              ]
+            ]
+          },
+          {
+            "name": "MDA substitution",
+            "unit": "kcal/mol",
+            "reference": 6.832587,
+            "offset": 0.0,
+            "terms": [
+              [
+                "j6-b-5",
+                "composite",
+                1
+              ],
+              [
+                "j6-mecn",
+                "composite",
+                1
+              ],
+              [
+                "j6-b-1",
+                "composite",
+                -1
+              ],
+              [
+                "j6-mda",
+                "composite",
+                -1
+              ]
+            ]
+          },
+          {
+            "name": "N2 loss from B-5",
+            "unit": "kcal/mol",
+            "reference": 4.693165,
+            "offset": 0.0,
+            "terms": [
+              [
+                "j6-bts-5",
+                "composite",
+                1
+              ],
+              [
+                "j6-b-5",
+                "composite",
+                -1
+              ]
+            ]
+          },
+          {
+            "name": "Hydrometalation from B-7",
+            "unit": "kcal/mol",
+            "reference": 3.721505,
+            "offset": 0.0,
+            "terms": [
+              [
+                "j6-bts-7",
+                "composite",
+                1
+              ],
+              [
+                "j6-b-7",
+                "composite",
+                -1
+              ]
+            ]
+          },
+          {
+            "name": "Overall conversion to C-1",
+            "unit": "kcal/mol",
+            "reference": null,
+            "offset": 0.0,
+            "terms": [
+              [
+                "j6-c-1",
+                "composite",
+                1
+              ],
+              [
+                "j6-mecn",
+                "composite",
+                1
+              ],
+              [
+                "j6-n2",
+                "composite",
+                1
+              ],
+              [
+                "j6-b-1",
+                "composite",
+                -1
+              ],
+              [
+                "j6-propene",
+                "composite",
+                -1
+              ],
+              [
+                "j6-mda",
+                "composite",
+                -1
+              ]
+            ]
+          },
+          {
+            "name": "D-1 with TFE",
+            "unit": "kcal/mol",
+            "reference": 41.65222,
+            "offset": 0.0,
+            "terms": [
+              [
+                "j6-dts-1",
+                "composite",
+                1
+              ],
+              [
+                "j6-d-1",
+                "composite",
+                -1
+              ],
+              [
+                "j6-tfe",
+                "composite",
+                -1
+              ]
+            ]
+          }
+        ]
+      },
+      "resources": [
+        {
+          "revision": "ae097e4f8d79a5d8de5fdf83f9c26f2d1a20bbbbfee97622b74c936b781c7dfb",
+          "path": "external/nickel/B-1-deposited.xyz"
+        }
+      ],
+      "revision": "f89db99a8b9e286f89ecdc5b465ab6a320fd192cb5f06870e35267e506b5e8cd"
+    },
+    "H3": {
+      "id": "H3",
+      "title": "Collinear H2 + H atom transfer",
+      "kind": "case",
+      "purpose": "Compare neutral doublet surfaces and ionized fixed-orbital profiles. Check correlated energies directly.",
+      "children": [
+        "h3-pyscf",
+        "h3-cas",
+        "h3-dft",
+        "h3-ccsdt",
+        "h3-pino-singlet",
+        "h3-pino-triplet"
+      ],
+      "paper": "hydrogen",
+      "reference": {
+        "note": "Fernando and Sterling SI p. S-5. Barriers reference H + H2 at 100 Å. Check total correlated energies. An SCF energy alone is insufficient for CASSCF or CCSDT.",
+        "quantities": [
+          {
+            "name": "CASSCF(3,3) barrier",
+            "unit": "kJ/mol",
+            "reference": 71.66,
+            "offset": 0.0,
+            "terms": [
+              [
+                "h3-pyscf",
+                "point2",
+                1
+              ],
+              [
+                "h3-pyscf",
+                "point0",
+                -1
+              ]
+            ]
+          },
+          {
+            "name": "Doublet saddle energy",
+            "unit": "Eh",
+            "reference": -1.624132,
+            "offset": 0.0,
+            "terms": [
+              [
+                "h3-pyscf",
+                "point2",
+                1
+              ]
+            ]
+          },
+          {
+            "name": "Doublet asymptote",
+            "unit": "Eh",
+            "reference": -1.651423,
+            "offset": 0.0,
+            "terms": [
+              [
+                "h3-pyscf",
+                "point0",
+                1
+              ]
+            ]
+          }
+        ],
+        "qchem_kjmol": {
+          "CASSCF(3,3)": 71.66,
+          "wB97M-V": 36.26,
+          "CCSDT": 40.55
+        }
+      },
+      "resources": [
+        {
+          "revision": "4ca74fb8e665ea522f923ac09829c8836d547135af10e96d7f73972ba9fd3599",
+          "path": "external/H3/almo-0.in"
+        },
+        {
+          "revision": "1b2ca87cbbbf7c74525ee9c87bf55c47b5bbab06e8091196d049f6095af5dd27",
+          "path": "external/H3/almo-1.in"
+        },
+        {
+          "revision": "0f046cc0545fa536b5e6127e34b8417a34bb23b1fa755a81e62b4f4753b3849c",
+          "path": "external/H3/almo-2.in"
+        }
+      ],
+      "revision": "dec93b326d7b6b3fa8a002506edf96dd86a74cb631675352378c7646442ddf83"
+    },
+    "EDA": {
+      "id": "EDA",
+      "title": "Lewis acid–carbonyl catalysis",
+      "kind": "case",
+      "purpose": "Use the BF3 Diels–Alder teaching example to prepare Q-Chem inputs. Complete the fragment decomposition with PyA3EDA.",
+      "children": [
+        "eda-bf3",
+        "eda-buta13diene",
+        "eda-cyclohex3ene1carbaldehyde",
+        "eda-postts-bf3-cyclohex3ene1carbaldehyde",
+        "eda-prets-bf3-prop2enal",
+        "eda-prop2enal",
+        "eda-ts-bf3-tscomplex",
+        "eda-tscomplex"
+      ],
+      "paper": "lewis",
+      "reference": {
+        "note": "The BF3 example uses independently rebuilt starting structures. Verify the DFT stationary points before interpreting the barrier decomposition.",
+        "quantities": [],
+        "components": [
+          "frozen",
+          "polarization",
+          "charge transfer",
+          "confinement (G only)"
+        ]
+      },
+      "resources": [
+        {
+          "revision": "ae5bcef0e97e5e686579cf73f1f343736d3e152adf91b3ea8854fee0956f2196",
+          "path": "external/PyA3EDA/LICENSE"
+        },
+        {
+          "revision": "ea6b632c89c3d01efb5e36e66b87ae507cf95660a8cba53a6cab48351c0b2fad",
+          "path": "external/PyA3EDA/config.yaml"
+        },
+        {
+          "revision": "9809c6161d2f8149a06644d266c9106261f9718331b316d9fd4572c799423598",
+          "path": "external/PyA3EDA/templates/base_template.in"
+        },
+        {
+          "revision": "b99e4e0786c11b5d25512a9ccfaf4ba7bb1b20f0248c39c172c1a336286ecf3a",
+          "path": "external/PyA3EDA/templates/molecule/bf3.xyz"
+        },
+        {
+          "revision": "4ae8bf4f5db399a07c409c84a150404fc1cc9b6f0051ffcfc2345c62a158a0d9",
+          "path": "external/PyA3EDA/templates/molecule/buta13diene.xyz"
+        },
+        {
+          "revision": "91270f48fdfa4e28128e1bb0075706ad0c02e9e3dc19924c956346a39d8b310d",
+          "path": "external/PyA3EDA/templates/molecule/cyclohex3ene1carbaldehyde.xyz"
+        },
+        {
+          "revision": "2a8328189de37c4029b7c7a646d8b71b51adf11989d9d705bfdcecab8be8b8c4",
+          "path": "external/PyA3EDA/templates/molecule/postTS_bf3-cyclohex3ene1carbaldehyde.xyz"
+        },
+        {
+          "revision": "141f50c57063908553a66805b5513ffd0ee71d0a817c249a79b71a225be788bb",
+          "path": "external/PyA3EDA/templates/molecule/preTS_bf3-prop2enal.xyz"
+        },
+        {
+          "revision": "ca33fcaaee0bfdef9d7f47441720bd868c5bddfc40d85369cf384565c67a6671",
+          "path": "external/PyA3EDA/templates/molecule/prop2enal.xyz"
+        },
+        {
+          "revision": "d671f5c752745b643b8db55d76c64a9d15da6f47fd2d6490665812cf40f05dc8",
+          "path": "external/PyA3EDA/templates/molecule/ts_bf3-tscomplex.xyz"
+        },
+        {
+          "revision": "9991b094758b84939fb7b6dc38edaaad76cd50505e6d3bcfffea5419757a0209",
+          "path": "external/PyA3EDA/templates/molecule/tscomplex.xyz"
+        },
+        {
+          "revision": "90dc24780a92b969582271848c7e22985d7b332f6abfccde5bfc90ca23c1d383",
+          "path": "external/PyA3EDA/templates/rem/frz_cat.rem"
+        },
+        {
+          "revision": "38684bc4b4b6cb1ba026a2026a8c56e6f0344f9a6f553003e06dba7f7a429818",
+          "path": "external/PyA3EDA/templates/rem/full_cat.rem"
+        },
+        {
+          "revision": "4f8103ed948e3af193afda17f7c763018a730157ea3ed2d2753113cdec1f7977",
+          "path": "external/PyA3EDA/templates/rem/geom_opt.rem"
+        },
+        {
+          "revision": "1450b38ba3a5b8ae099420a3b87632321de967e36f5c42b0acfb8642dfffb597",
+          "path": "external/PyA3EDA/templates/rem/opt_base.rem"
+        },
+        {
+          "revision": "a52fd5eda6d2b76c84439839363692e6efe82c98a9ee3cd1ab6eb67bdbedbeee",
+          "path": "external/PyA3EDA/templates/rem/pol_cat.rem"
+        },
+        {
+          "revision": "ff063ea15637db789364bd6448a0affb9c586f858a616f74a459db230ae54f99",
+          "path": "external/PyA3EDA/templates/rem/solvent_smd.rem"
+        },
+        {
+          "revision": "8ec1a2dbfbe4d177236245d545dd3fad9c661a1b338b545c74ae88d1cc61e3f7",
+          "path": "external/PyA3EDA/templates/rem/sp_eda_base.rem"
+        }
+      ],
+      "revision": "7310f92668e32bd65abb6918dadd41e6f492be79d28c2d711abe509418075a74"
+    },
+    "chemrefine": {
+      "id": "chemrefine",
+      "title": "Migliaro, Weiss & Sterling · JCTC 2026",
+      "kind": "paper",
+      "purpose": "Reconstruct the paper's cases in isolated folders.",
+      "children": [
+        "C1",
+        "C2",
+        "C3",
+        "C4",
+        "C5",
+        "C6",
+        "C7"
+      ],
+      "authors": "Migliaro, Weiss & Sterling",
+      "doi": "10.1021/acs.jctc.5c01881",
+      "data_doi": "10.1021/acs.jctc.5c01881.s002",
+      "publication": "JCTC 2026",
+      "revision": "4919e126d8171af334f4ce27cfc27371e577670fd19950f2ec82cef51d79d18b"
+    },
+    "sulfur": {
+      "id": "sulfur",
+      "title": "Wang et al. · JACS 2026",
+      "kind": "paper",
+      "purpose": "Reconstruct the paper's cases in isolated folders.",
+      "children": [
+        "J1",
+        "J2"
+      ],
+      "authors": "Wang et al.",
+      "doi": "10.1021/jacs.6c02960",
+      "data_doi": "10.1021/jacs.6c02960.s001",
+      "publication": "JACS 2026",
+      "revision": "5f4dd6f4026fefc20a3bff730118f83a290ad6b050540049208bd0edb514562e"
+    },
+    "cyclopropanation": {
+      "id": "cyclopropanation",
+      "title": "Pal et al. · JACS 2026",
+      "kind": "paper",
+      "purpose": "Reconstruct the paper's cases in isolated folders.",
+      "children": [
+        "J3",
+        "J4",
+        "J5"
+      ],
+      "authors": "Pal et al.",
+      "doi": "10.1021/jacs.6c16304",
+      "data_doi": "10.1021/jacs.6c16304.s001",
+      "publication": "JACS 2026",
+      "revision": "24cc1b8fd1bab41f6475e448622cc6af901b65fe212d8a6d793e07bf7260b3fb"
+    },
+    "nickel": {
+      "id": "nickel",
+      "title": "Kvasovs et al. · JACS 2025",
+      "kind": "paper",
+      "purpose": "Reconstruct the paper's cases in isolated folders.",
+      "children": [
+        "J6"
+      ],
+      "authors": "Kvasovs et al.",
+      "doi": "10.1021/jacs.4c17586",
+      "data_doi": "10.1021/jacs.4c17586.s002",
+      "publication": "JACS 2025",
+      "revision": "b554b028a74b5d9baa536dfa48ad23bd5a4d46dd9bc3315108d1db7e782565df"
+    },
+    "hydrogen": {
+      "id": "hydrogen",
+      "title": "Fernando & Sterling · arXiv preprint 2026",
+      "kind": "paper",
+      "purpose": "Reconstruct the paper's cases in isolated folders.",
+      "children": [
+        "H3"
+      ],
+      "authors": "Fernando & Sterling",
+      "doi": "10.48550/arXiv.2609.28711",
+      "data_doi": "10.48550/arXiv.2609.28711",
+      "publication": "arXiv preprint 2026",
+      "revision": "3b015cfdbb2e351fc64f4d82bbffd641f64b594d0f49857320a8dba8079b773a"
+    },
+    "lewis": {
+      "id": "lewis",
+      "title": "Weiss & Sterling · ChemRxiv preprint 2026",
+      "kind": "paper",
+      "purpose": "Reconstruct the paper's cases in isolated folders.",
+      "children": [
+        "EDA"
+      ],
+      "authors": "Weiss & Sterling",
+      "doi": "10.26434/chemrxiv.15013226/v1",
+      "data_doi": "10.5281/zenodo.22738497",
+      "publication": "ChemRxiv preprint 2026",
+      "revision": "729f8a7f5c84163bddc16e8608e4a9d6ba69e5489a9f9b5eee364cde654c1111"
+    },
+    "sterling": {
+      "id": "sterling",
+      "title": "Sterling Lab publication workflows",
+      "kind": "collection",
+      "purpose": "Six papers, including two preprints. Compare observables within each case.",
+      "children": [
+        "chemrefine",
+        "sulfur",
+        "cyclopropanation",
+        "nickel",
+        "hydrogen",
+        "lewis"
+      ],
+      "format": "sterling.study/1",
+      "version": "1.0.0",
+      "revision": "2ab4e2723acda86eda57dfc091b01f48359e76798816441a9bfd737d69cfc8cd"
+    }
+  },
+  "workflows": {
+    "c1-dma": {
+      "id": "c1-dma",
+      "case": "C1",
+      "paper": "chemrefine",
+      "title": "Dimethylaniline redox ladder",
+      "version": "1.0.0",
+      "revision": "e4afdd5365ef33a41365c145f6188d28d333e1175e6b438160a79734aae04c3e",
+      "seed": "N,N-dimethylaniline",
+      "frames": 1,
+      "formula": "C8H11N",
+      "charge": 0,
+      "multiplicity": 1,
+      "steps": 8,
+      "engines": [
+        "orca",
+        "mlip"
+      ],
+      "cuda": true,
+      "mode": "adapted",
+      "description": "Six fixed-geometry energies per retained conformer. Compare oxidation E(+) minus E(0) and reduction E(0) minus E(−) in eV.",
+      "doi": "10.1021/acs.jctc.5c01881"
+    },
+    "c1-dft": {
+      "id": "c1-dft",
+      "case": "C1",
+      "paper": "chemrefine",
+      "title": "Dimethylaniline · DFT only",
+      "version": "1.0.0",
+      "revision": "ba346c4a3ddb7c3e05db3c5566f257cda26b9f6f7340736e68601aefd1e94e2f",
+      "seed": "N,N-dimethylaniline, panel frame 0-0",
+      "frames": 1,
+      "formula": "C8H11N",
+      "charge": 0,
+      "multiplicity": 1,
+      "steps": 3,
+      "engines": [
+        "orca"
+      ],
+      "cuda": false,
+      "mode": "fixed geometry",
+      "description": "CPU-only redox check. Score the anion, neutral and cation on the same input geometry.",
+      "doi": "10.1021/acs.jctc.5c01881"
+    },
+    "c1-panel-0": {
+      "id": "c1-panel-0",
+      "case": "C1",
+      "paper": "chemrefine",
+      "title": "Redox panel 1 · Dimethylaniline",
+      "version": "1.0.0",
+      "revision": "391c785f05ac4e6924680181e395c4c41c21011296d0df4dbbdbb1f7a402183e",
+      "seed": "CN(C)C1=CC=CC=C1",
+      "frames": 1,
+      "formula": "C8H11N",
+      "charge": 0,
+      "multiplicity": 1,
+      "steps": 6,
+      "engines": [
+        "mlip",
+        "orca"
+      ],
+      "cuda": true,
+      "mode": "fixed geometry",
+      "description": "Rescore the deposited frame 0-0 on both surfaces. Use AutoAux as in the panel archive.",
+      "doi": "10.1021/acs.jctc.5c01881"
+    },
+    "c1-panel-1": {
+      "id": "c1-panel-1",
+      "case": "C1",
+      "paper": "chemrefine",
+      "title": "Redox panel 2 · Piperidine",
+      "version": "1.0.0",
+      "revision": "0567d4050b41552dd0bab46dbb23aed4739ac6f4384b204af419f0004b1530a0",
+      "seed": "C1CNCCC1",
+      "frames": 1,
+      "formula": "C5H11N",
+      "charge": 0,
+      "multiplicity": 1,
+      "steps": 6,
+      "engines": [
+        "mlip",
+        "orca"
+      ],
+      "cuda": true,
+      "mode": "fixed geometry",
+      "description": "Rescore the deposited frame 1-0 on both surfaces. Use AutoAux as in the panel archive.",
+      "doi": "10.1021/acs.jctc.5c01881"
+    },
+    "c1-panel-2": {
+      "id": "c1-panel-2",
+      "case": "C1",
+      "paper": "chemrefine",
+      "title": "Redox panel 3 · Pyrrolidinylcyclohexene",
+      "version": "1.0.0",
+      "revision": "bed3929021a5eb88ec6728063c703484096515feb39c8a44412913cedd84add0",
+      "seed": "C1(N2CCCC2)=CCCCC1",
+      "frames": 1,
+      "formula": "C10H17N",
+      "charge": 0,
+      "multiplicity": 1,
+      "steps": 6,
+      "engines": [
+        "mlip",
+        "orca"
+      ],
+      "cuda": true,
+      "mode": "fixed geometry",
+      "description": "Rescore the deposited frame 2-0 on both surfaces. Use AutoAux as in the panel archive.",
+      "doi": "10.1021/acs.jctc.5c01881"
+    },
+    "c1-panel-3": {
+      "id": "c1-panel-3",
+      "case": "C1",
+      "paper": "chemrefine",
+      "title": "Redox panel 4 · Indole",
+      "version": "1.0.0",
+      "revision": "8f000e64a942fbc593ecdfc3d04feaab77eb8c7eb2777bfd9ad8bbbfaeff2fde",
+      "seed": "C12=CC=CC=C1NC=C2",
+      "frames": 1,
+      "formula": "C8H7N",
+      "charge": 0,
+      "multiplicity": 1,
+      "steps": 6,
+      "engines": [
+        "mlip",
+        "orca"
+      ],
+      "cuda": true,
+      "mode": "fixed geometry",
+      "description": "Rescore the deposited frame 3-0 on both surfaces. Use AutoAux as in the panel archive.",
+      "doi": "10.1021/acs.jctc.5c01881"
+    },
+    "c1-panel-4": {
+      "id": "c1-panel-4",
+      "case": "C1",
+      "paper": "chemrefine",
+      "title": "Redox panel 5 · Triethylamine",
+      "version": "1.0.0",
+      "revision": "2a30243765b3cb004785a1d664e968426fcc9b5d15f50e87cc1b30d768e86531",
+      "seed": "CCN(CC)CC",
+      "frames": 1,
+      "formula": "C6H15N",
+      "charge": 0,
+      "multiplicity": 1,
+      "steps": 6,
+      "engines": [
+        "mlip",
+        "orca"
+      ],
+      "cuda": true,
+      "mode": "fixed geometry",
+      "description": "Rescore the deposited frame 4-0 on both surfaces. Use AutoAux as in the panel archive.",
+      "doi": "10.1021/acs.jctc.5c01881"
+    },
+    "c1-panel-5": {
+      "id": "c1-panel-5",
+      "case": "C1",
+      "paper": "chemrefine",
+      "title": "Redox panel 6 · DBU",
+      "version": "1.0.0",
+      "revision": "e85355627d2d8f64c1610a91d2e3892e89282f8b28d0f4f3e23468fb836f1abf",
+      "seed": "N12CCCN=C1CCCCC2",
+      "frames": 1,
+      "formula": "C9H16N2",
+      "charge": 0,
+      "multiplicity": 1,
+      "steps": 6,
+      "engines": [
+        "mlip",
+        "orca"
+      ],
+      "cuda": true,
+      "mode": "fixed geometry",
+      "description": "Rescore the deposited frame 5-0 on both surfaces. Use AutoAux as in the panel archive.",
+      "doi": "10.1021/acs.jctc.5c01881"
+    },
+    "c1-panel-6": {
+      "id": "c1-panel-6",
+      "case": "C1",
+      "paper": "chemrefine",
+      "title": "Redox panel 7 · Pyrazole",
+      "version": "1.0.0",
+      "revision": "aef51f42b0dbbbf376471f53fa5fc87b222f44533f8b29eaecc8515131a59e24",
+      "seed": "C1=CC=NN1",
+      "frames": 1,
+      "formula": "C3H4N2",
+      "charge": 0,
+      "multiplicity": 1,
+      "steps": 6,
+      "engines": [
+        "mlip",
+        "orca"
+      ],
+      "cuda": true,
+      "mode": "fixed geometry",
+      "description": "Rescore the deposited frame 6-0 on both surfaces. Use AutoAux as in the panel archive.",
+      "doi": "10.1021/acs.jctc.5c01881"
+    },
+    "c1-panel-7": {
+      "id": "c1-panel-7",
+      "case": "C1",
+      "paper": "chemrefine",
+      "title": "Redox panel 8 · N-Benzylideneaniline",
+      "version": "1.0.0",
+      "revision": "85d925e6da40127d89565daeca1d4b2f8321d7651977773f40fa71ef68f33e23",
+      "seed": "C1(/C=N/C2=CC=CC=C2)=CC=CC=C1",
+      "frames": 1,
+      "formula": "C13H11N",
+      "charge": 0,
+      "multiplicity": 1,
+      "steps": 6,
+      "engines": [
+        "mlip",
+        "orca"
+      ],
+      "cuda": true,
+      "mode": "fixed geometry",
+      "description": "Rescore the deposited frame 7-0 on both surfaces. Use AutoAux as in the panel archive.",
+      "doi": "10.1021/acs.jctc.5c01881"
+    },
+    "c2-heme": {
+      "id": "c2-heme",
+      "case": "C2",
+      "paper": "chemrefine",
+      "title": "Heme spin gaps after quintet optimization",
+      "version": "1.0.0",
+      "revision": "65321a5539ef05b062af1a58d7123034ebc93213f716d76222f88ceb29160667",
+      "seed": "Fe(II) porphyrin, 49 atoms",
+      "frames": 1,
+      "formula": "C24H18FeN6",
+      "charge": 0,
+      "multiplicity": 5,
+      "steps": 7,
+      "engines": [
+        "orca",
+        "mlip"
+      ],
+      "cuda": true,
+      "mode": "adapted",
+      "description": "Compare each method to its quintet at one geometry. Keep all spin states.",
+      "doi": "10.1021/acs.jctc.5c01881"
+    },
+    "c2-dft": {
+      "id": "c2-dft",
+      "case": "C2",
+      "paper": "chemrefine",
+      "title": "Heme DFT reference",
+      "version": "1.0.0",
+      "revision": "b52b06cd73b7b5e3d6757c353798b81b6d9e1b021ef61a4d97dafb87728a2940",
+      "seed": "Heme_spin/step7_structure_0.xyz",
+      "frames": 1,
+      "formula": "C24H18FeN6",
+      "charge": 0,
+      "multiplicity": 5,
+      "steps": 3,
+      "engines": [
+        "orca"
+      ],
+      "cuda": false,
+      "mode": "fixed geometry",
+      "description": "CPU-only ladder on the final deposited coordinates. Use E(state) minus E(quintet).",
+      "doi": "10.1021/acs.jctc.5c01881"
+    },
+    "c3-benzophenone": {
+      "id": "c3-benzophenone",
+      "case": "C3",
+      "paper": "chemrefine",
+      "title": "Benzophenone vertical gap and UV–visible spectrum",
+      "version": "1.0.0",
+      "revision": "347d6ae5bf92b991277baf190601c8d2c23a03b40e212c1ae9d4fbd0157262a6",
+      "seed": "Benzophenone",
+      "frames": 1,
+      "formula": "C13H10O",
+      "charge": 0,
+      "multiplicity": 1,
+      "steps": 7,
+      "engines": [
+        "orca",
+        "mlip-extopt"
+      ],
+      "cuda": true,
+      "mode": "adapted",
+      "description": "Uses the ma-def2-TZVPP TDDFT basis stated on S18. Retain absorption energies and oscillator strengths.",
+      "doi": "10.1021/acs.jctc.5c01881"
+    },
+    "c3-td-diffuse": {
+      "id": "c3-td-diffuse",
+      "case": "C3",
+      "paper": "chemrefine",
+      "title": "Benzophenone TDDFT basis comparison",
+      "version": "1.0.0",
+      "revision": "f1e3e6831a8746a84de96d876e8d764a577f032ea65f0c7290f5040cdeb9ff5d",
+      "seed": "Benzophenone, deposited DFT minimum",
+      "frames": 1,
+      "formula": "C13H10O",
+      "charge": 0,
+      "multiplicity": 1,
+      "steps": 1,
+      "engines": [
+        "orca"
+      ],
+      "cuda": false,
+      "mode": "fixed geometry",
+      "description": "Uses def2-TZVPPD from the deposited input template as a separate basis check.",
+      "doi": "10.1021/acs.jctc.5c01881"
+    },
+    "c4-click": {
+      "id": "c4-click",
+      "case": "C4",
+      "paper": "chemrefine",
+      "title": "Two-coordinate cycloaddition saddle search",
+      "version": "1.0.0",
+      "revision": "5b6d3b8566e168b1dc6a450709900c0ea74cb2a3a78986bc8899e5f0c2fe970d",
+      "seed": "Phenyl azide + norbornene, deposited saddle",
+      "frames": 1,
+      "formula": "C13H15N3",
+      "charge": 0,
+      "multiplicity": 1,
+      "steps": 4,
+      "engines": [
+        "orca"
+      ],
+      "cuda": false,
+      "mode": "adapted",
+      "description": "Relax the five highest points. Reoptimize and check three candidates. Inspect both C–N distances in the imaginary mode. Final energy follows the manuscript.",
+      "doi": "10.1021/acs.jctc.5c01881"
+    },
+    "c4-si-score": {
+      "id": "c4-si-score",
+      "case": "C4",
+      "paper": "chemrefine",
+      "title": "Cycloaddition single point from the archive",
+      "version": "1.0.0",
+      "revision": "ddb39847b5c4bfafd72662b52ef963503f6369e7a0a67f3997e618d19322554b",
+      "seed": "Huisgen_TS/step4_structure_0.xyz",
+      "frames": 1,
+      "formula": "C13H15N3",
+      "charge": 0,
+      "multiplicity": 1,
+      "steps": 1,
+      "engines": [
+        "orca"
+      ],
+      "cuda": false,
+      "mode": "fixed geometry",
+      "description": "Preserve the distinct supporting-file CPCM and functional choices for comparison.",
+      "doi": "10.1021/acs.jctc.5c01881"
+    },
+    "c4-uma": {
+      "id": "c4-uma",
+      "case": "C4",
+      "paper": "chemrefine",
+      "title": "Cycloaddition scan · uma-s-1",
+      "version": "1.0.0",
+      "revision": "bcdeebb8bb0415ce210d7cb32e9351694bd91749cb22dda3b40130cb5da0ea11",
+      "seed": "Phenyl azide + norbornene",
+      "frames": 1,
+      "formula": "C13H15N3",
+      "charge": 0,
+      "multiplicity": 1,
+      "steps": 1,
+      "engines": [
+        "mlip-extopt"
+      ],
+      "cuda": true,
+      "mode": "adapted",
+      "description": "Save all points of the simultaneous scan. Verify the selected checkpoint against the publication.",
+      "doi": "10.1021/acs.jctc.5c01881"
+    },
+    "c4-esen": {
+      "id": "c4-esen",
+      "case": "C4",
+      "paper": "chemrefine",
+      "title": "Cycloaddition scan · esen-md-direct-all-omol",
+      "version": "1.0.0",
+      "revision": "aa3f78901a2f70678e268f4a510b290d17a30ce6b84050e8d31608572f54a98b",
+      "seed": "Phenyl azide + norbornene",
+      "frames": 1,
+      "formula": "C13H15N3",
+      "charge": 0,
+      "multiplicity": 1,
+      "steps": 1,
+      "engines": [
+        "mlip-extopt"
+      ],
+      "cuda": true,
+      "mode": "adapted",
+      "description": "Save all points of the simultaneous scan. Verify the selected checkpoint against the publication.",
+      "doi": "10.1021/acs.jctc.5c01881"
+    },
+    "c4-mace-off": {
+      "id": "c4-mace-off",
+      "case": "C4",
+      "paper": "chemrefine",
+      "title": "Cycloaddition scan · medium",
+      "version": "1.0.0",
+      "revision": "8841eecfa4869db92ff418919882852b7c87b11d211441d91038a7aef58e43b6",
+      "seed": "Phenyl azide + norbornene",
+      "frames": 1,
+      "formula": "C13H15N3",
+      "charge": 0,
+      "multiplicity": 1,
+      "steps": 1,
+      "engines": [
+        "mlip-extopt"
+      ],
+      "cuda": true,
+      "mode": "adapted",
+      "description": "Save all points of the simultaneous scan. Verify the selected checkpoint against the publication.",
+      "doi": "10.1021/acs.jctc.5c01881"
+    },
+    "c4-mace-omol": {
+      "id": "c4-mace-omol",
+      "case": "C4",
+      "paper": "chemrefine",
+      "title": "Cycloaddition scan · extra_large",
+      "version": "1.0.0",
+      "revision": "a8cad394dfb242e593a28219e98aa9d0a43dec346b0ffa62c3f45f944f989ee1",
+      "seed": "Phenyl azide + norbornene",
+      "frames": 1,
+      "formula": "C13H15N3",
+      "charge": 0,
+      "multiplicity": 1,
+      "steps": 1,
+      "engines": [
+        "mlip-extopt"
+      ],
+      "cuda": true,
+      "mode": "adapted",
+      "description": "Save all points of the simultaneous scan. Verify the selected checkpoint against the publication.",
+      "doi": "10.1021/acs.jctc.5c01881"
+    },
+    "c5-pd": {
+      "id": "c5-pd",
+      "case": "C5",
+      "paper": "chemrefine",
+      "title": "Palladium conformer search and ranking",
+      "version": "1.0.0",
+      "revision": "ab88873d5deda98737130864a46f3c3fd0481ab880612c656b7f0a8f5b1af8a3",
+      "seed": "Pd(PPh3)4",
+      "frames": 1,
+      "formula": "C72H60P4Pd",
+      "charge": 0,
+      "multiplicity": 1,
+      "steps": 5,
+      "engines": [
+        "orca",
+        "mlip-extopt"
+      ],
+      "cuda": true,
+      "mode": "adapted",
+      "description": "Run a fresh GOAT search. The archive uses PBE without an explicit D4 keyword at step 3.",
+      "doi": "10.1021/acs.jctc.5c01881"
+    },
+    "c5-fixed": {
+      "id": "c5-fixed",
+      "case": "C5",
+      "paper": "chemrefine",
+      "title": "Rerank 15 deposited palladium structures",
+      "version": "1.0.0",
+      "revision": "635942f6dc965b27c0f0a44233898ff204d982da375e8a781eaa0d397af45c3d",
+      "seed": "GOAT frames 0 to 14",
+      "frames": 15,
+      "formula": "C72H60P4Pd",
+      "charge": 0,
+      "multiplicity": 1,
+      "steps": 4,
+      "engines": [
+        "mlip-extopt",
+        "orca"
+      ],
+      "cuda": true,
+      "mode": "fixed ensemble",
+      "description": "Uses PBE-D4 from the manuscript. Match the rank of conformer 0 across methods.",
+      "doi": "10.1021/acs.jctc.5c01881"
+    },
+    "c5-double-hybrid": {
+      "id": "c5-double-hybrid",
+      "case": "C5",
+      "paper": "chemrefine",
+      "title": "Palladium double-hybrid energies",
+      "version": "1.0.0",
+      "revision": "d97276d0a98bf95102408717425e997dc2061bcc78e60c82ef82b408956cbf02",
+      "seed": "DFT structures 0 to 14",
+      "frames": 15,
+      "formula": "C72H60P4Pd",
+      "charge": 0,
+      "multiplicity": 1,
+      "steps": 1,
+      "engines": [
+        "orca"
+      ],
+      "cuda": false,
+      "mode": "fixed geometry",
+      "description": "CPU-only single points on the published optimized conformers. Match by ID.",
+      "doi": "10.1021/acs.jctc.5c01881"
+    },
+    "c6-dock": {
+      "id": "c6-dock",
+      "case": "C6",
+      "paper": "chemrefine",
+      "title": "Chloride docking and stepwise hydration",
+      "version": "1.0.0",
+      "revision": "3d0e465ac22fca25e53ebe32f7b304669234ce9bec64c44ec2a6d83377b8bc08",
+      "seed": "Iodinated host and chloride",
+      "frames": 1,
+      "formula": "C21H2F10I2N8O2",
+      "charge": 0,
+      "multiplicity": 1,
+      "steps": 5,
+      "engines": [
+        "orca",
+        "mlip-extopt"
+      ],
+      "cuda": true,
+      "mode": "adapted",
+      "description": "Keep the host neutral during docking. All complexes are anionic. Keep every hydration size and analyze successive free energies.",
+      "doi": "10.1021/acs.jctc.5c01881"
+    },
+    "c6-shells": {
+      "id": "c6-shells",
+      "case": "C6",
+      "paper": "chemrefine",
+      "title": "Hydration series from zero to 30 waters",
+      "version": "1.0.0",
+      "revision": "9736976ec9aa71489afa7517219d503f7d0cc7e6fd24c6332ad78c2b30bf5709",
+      "seed": "Published docked complex and SOLVATOR frames",
+      "frames": 31,
+      "formula": "C21H2ClF10I2N8O2",
+      "charge": -1,
+      "multiplicity": 1,
+      "steps": 1,
+      "engines": [
+        "orca"
+      ],
+      "cuda": false,
+      "mode": "fixed ensemble",
+      "description": "All sizes are distinct compositions. Retain every frame. Compare incremental G using c6-water.",
+      "doi": "10.1021/acs.jctc.5c01881"
+    },
+    "c6-water": {
+      "id": "c6-water",
+      "case": "C6",
+      "paper": "chemrefine",
+      "title": "Water reference for cluster free energies",
+      "version": "1.0.0",
+      "revision": "9367540520dd678fa1e1f4bbb3515e61f0bd3b0c9f379f6930e4f592254750e3",
+      "seed": "Isolated water from ASE",
+      "frames": 1,
+      "formula": "H2O",
+      "charge": 0,
+      "multiplicity": 1,
+      "steps": 1,
+      "engines": [
+        "orca"
+      ],
+      "cuda": false,
+      "mode": "adapted",
+      "description": "Use the same thermochemistry convention as the cluster series.",
+      "doi": "10.1021/acs.jctc.5c01881"
+    },
+    "c7-prepare": {
+      "id": "c7-prepare",
+      "case": "C7",
+      "paper": "chemrefine",
+      "title": "Decane equilibrium geometries and normal modes",
+      "version": "1.0.0",
+      "revision": "a4bcaad0554e40f66ecdb0ff3d349071a0a25b695fc1c36bd442f6f562d51a6f",
+      "seed": "470 deposited decane conformers",
+      "frames": 470,
+      "formula": "C10H22",
+      "charge": 0,
+      "multiplicity": 1,
+      "steps": 1,
+      "engines": [
+        "orca"
+      ],
+      "cuda": false,
+      "mode": "full input",
+      "description": "Retain all optimized modes. Use the preparation command to form the three datasets from these DFT results.",
+      "doi": "10.1021/acs.jctc.5c01881"
+    },
+    "c7-goat": {
+      "id": "c7-goat",
+      "case": "C7",
+      "paper": "chemrefine",
+      "title": "Regenerate the decane ensemble",
+      "version": "1.0.0",
+      "revision": "2ff0b60f05f855366c87b49a8c601989155bddf0dd4244f151cad41879f3e76b",
+      "seed": "Decane",
+      "frames": 1,
+      "formula": "C10H22",
+      "charge": 0,
+      "multiplicity": 1,
+      "steps": 1,
+      "engines": [
+        "orca"
+      ],
+      "cuda": false,
+      "mode": "alternative",
+      "description": "Optional fresh stochastic search. Use the deposited ensemble for the shared preparation.",
+      "doi": "10.1021/acs.jctc.5c01881"
+    },
+    "c7-equilibrium-scratch": {
+      "id": "c7-equilibrium-scratch",
+      "case": "C7",
+      "paper": "chemrefine",
+      "title": "Train MACE from scratch · equilibrium",
+      "version": "1.0.0",
+      "revision": "61b757a140bc4f7f7e4302120ae951871b5fc4bda4a96f22ffd65610798edb9d",
+      "seed": "Decane equilibrium pilot",
+      "frames": 16,
+      "formula": "C10H22",
+      "charge": 0,
+      "multiplicity": 1,
+      "steps": 2,
+      "engines": [
+        "orca",
+        "mlip-train"
+      ],
+      "cuda": true,
+      "mode": "training pilot",
+      "description": "16-frame native-xTB pilot. Relabel with DFT before fitting. For production replace with the DFT-derived set and review the update budget.",
+      "doi": "10.1021/acs.jctc.5c01881"
+    },
+    "c7-equilibrium-tune": {
+      "id": "c7-equilibrium-tune",
+      "case": "C7",
+      "paper": "chemrefine",
+      "title": "Fine-tune MACE-OFF · equilibrium",
+      "version": "1.0.0",
+      "revision": "6c1ecada5878b50b4f1d718b4cc08f80a4c3db2d5afdcf5e40b974189f2c533d",
+      "seed": "Decane equilibrium pilot",
+      "frames": 16,
+      "formula": "C10H22",
+      "charge": 0,
+      "multiplicity": 1,
+      "steps": 2,
+      "engines": [
+        "orca",
+        "mlip-train"
+      ],
+      "cuda": true,
+      "mode": "training pilot",
+      "description": "16-frame native-xTB pilot. Relabel with DFT before fitting. For production replace with the DFT-derived set and review the update budget.",
+      "doi": "10.1021/acs.jctc.5c01881"
+    },
+    "c7-nms-scratch": {
+      "id": "c7-nms-scratch",
+      "case": "C7",
+      "paper": "chemrefine",
+      "title": "Train MACE from scratch · nms",
+      "version": "1.0.0",
+      "revision": "7001a07082736ec694aa39f3600d8b49f29e22c8a819ac3d60066dc6bfa48048",
+      "seed": "Decane nms pilot",
+      "frames": 16,
+      "formula": "C10H22",
+      "charge": 0,
+      "multiplicity": 1,
+      "steps": 2,
+      "engines": [
+        "orca",
+        "mlip-train"
+      ],
+      "cuda": true,
+      "mode": "training pilot",
+      "description": "16-frame native-xTB pilot. Relabel with DFT before fitting. For production replace with the DFT-derived set and review the update budget.",
+      "doi": "10.1021/acs.jctc.5c01881"
+    },
+    "c7-nms-tune": {
+      "id": "c7-nms-tune",
+      "case": "C7",
+      "paper": "chemrefine",
+      "title": "Fine-tune MACE-OFF · nms",
+      "version": "1.0.0",
+      "revision": "58a84f65857a871a1d474c3e0974b0821acaa52bdefc2a43f3df25e0de2db13f",
+      "seed": "Decane nms pilot",
+      "frames": 16,
+      "formula": "C10H22",
+      "charge": 0,
+      "multiplicity": 1,
+      "steps": 2,
+      "engines": [
+        "orca",
+        "mlip-train"
+      ],
+      "cuda": true,
+      "mode": "training pilot",
+      "description": "16-frame native-xTB pilot. Relabel with DFT before fitting. For production replace with the DFT-derived set and review the update budget.",
+      "doi": "10.1021/acs.jctc.5c01881"
+    },
+    "c7-quick": {
+      "id": "c7-quick",
+      "case": "C7",
+      "paper": "chemrefine",
+      "title": "CPU check · decane to MACE",
+      "version": "1.0.0",
+      "revision": "a2bba2e64dafef7e9e1843508906e657d4ec99170d46dd1f9fb430d151c77b1f",
+      "seed": "Mixed decane pilot",
+      "frames": 16,
+      "formula": "C10H22",
+      "charge": 0,
+      "multiplicity": 1,
+      "steps": 2,
+      "engines": [
+        "orca",
+        "mlip-train"
+      ],
+      "cuda": false,
+      "mode": "software check",
+      "description": "CPU check with xTB labels and one epoch. Verify the model handoff only.",
+      "doi": "10.1021/acs.jctc.5c01881"
+    },
+    "c7-mixed-scratch": {
+      "id": "c7-mixed-scratch",
+      "case": "C7",
+      "paper": "chemrefine",
+      "title": "Train MACE from scratch · mixed",
+      "version": "1.0.0",
+      "revision": "745357831a066093d29c21b67ca8221179c732489d546a7da81df9447010393f",
+      "seed": "Decane mixed pilot",
+      "frames": 16,
+      "formula": "C10H22",
+      "charge": 0,
+      "multiplicity": 1,
+      "steps": 2,
+      "engines": [
+        "orca",
+        "mlip-train"
+      ],
+      "cuda": true,
+      "mode": "training pilot",
+      "description": "16-frame native-xTB pilot. Relabel with DFT before fitting. For production replace with the DFT-derived set and review the update budget.",
+      "doi": "10.1021/acs.jctc.5c01881"
+    },
+    "c7-mixed-tune": {
+      "id": "c7-mixed-tune",
+      "case": "C7",
+      "paper": "chemrefine",
+      "title": "Fine-tune MACE-OFF · mixed",
+      "version": "1.0.0",
+      "revision": "53c7db49d8b99859af3808be0dd0f4c8fca096eb2750896a11d287b29dabad44",
+      "seed": "Decane mixed pilot",
+      "frames": 16,
+      "formula": "C10H22",
+      "charge": 0,
+      "multiplicity": 1,
+      "steps": 2,
+      "engines": [
+        "orca",
+        "mlip-train"
+      ],
+      "cuda": true,
+      "mode": "training pilot",
+      "description": "16-frame native-xTB pilot. Relabel with DFT before fitting. For production replace with the DFT-derived set and review the update budget.",
+      "doi": "10.1021/acs.jctc.5c01881"
+    },
+    "j1-carbene-me": {
+      "id": "j1-carbene-me",
+      "case": "J1",
+      "paper": "sulfur",
+      "title": "Me carbene, broken-symmetry singlet",
+      "version": "1.0.0",
+      "revision": "c3e83e879a579ca52538fc4dfca97b8fb23d5b8ccfa398c0fc36db09227449fe",
+      "seed": "R1-Br_OSS.xyz",
+      "frames": 1,
+      "formula": "C31H24BrFeN7",
+      "charge": 0,
+      "multiplicity": 1,
+      "steps": 3,
+      "engines": [
+        "orca"
+      ],
+      "cuda": false,
+      "mode": "adapted",
+      "description": "Verify zero imaginary modes. Use both spin expectations for Yamaguchi projection at the singlet geometry.",
+      "doi": "10.1021/jacs.6c02960"
+    },
+    "j1-phsh": {
+      "id": "j1-phsh",
+      "case": "J1",
+      "paper": "sulfur",
+      "title": "Thiophenol",
+      "version": "1.0.0",
+      "revision": "0b6c9c7fc647ff5bc3bdfd95e23741c61f190d8b1f5add98c37966790c819571",
+      "seed": "PhSH.xyz",
+      "frames": 1,
+      "formula": "C6H6S",
+      "charge": 0,
+      "multiplicity": 1,
+      "steps": 2,
+      "engines": [
+        "orca"
+      ],
+      "cuda": false,
+      "mode": "adapted",
+      "description": "Verify zero imaginary modes.",
+      "doi": "10.1021/jacs.6c02960"
+    },
+    "j1-hat": {
+      "id": "j1-hat",
+      "case": "J1",
+      "paper": "sulfur",
+      "title": "Hydrogen transfer saddle",
+      "version": "1.0.0",
+      "revision": "2efa5bb7c593bcd778430188b710dc9f74e7ef1fda4ed3063a3d4e1e166591d5",
+      "seed": "TS-R1-Br-H-SPh_OSS.xyz",
+      "frames": 1,
+      "formula": "C37H30BrFeN7S",
+      "charge": 0,
+      "multiplicity": 1,
+      "steps": 3,
+      "engines": [
+        "orca"
+      ],
+      "cuda": false,
+      "mode": "adapted",
+      "description": "Check one imaginary mode against the reaction coordinate. Use both spin expectations for Yamaguchi projection at the singlet geometry.",
+      "doi": "10.1021/jacs.6c02960"
+    },
+    "j1-pair": {
+      "id": "j1-pair",
+      "case": "J1",
+      "paper": "sulfur",
+      "title": "Triplet radical pair",
+      "version": "1.0.0",
+      "revision": "26a4bcd3c5d819f9aceeec911f6e4c360bf438325e6e23bebee64ca3a7cfd4c8",
+      "seed": "R1-Br-H_SPh_complex_T.xyz",
+      "frames": 1,
+      "formula": "C37H30BrFeN7S",
+      "charge": 0,
+      "multiplicity": 3,
+      "steps": 2,
+      "engines": [
+        "orca"
+      ],
+      "cuda": false,
+      "mode": "adapted",
+      "description": "Verify zero imaginary modes.",
+      "doi": "10.1021/jacs.6c02960"
+    },
+    "j1-rebound": {
+      "id": "j1-rebound",
+      "case": "J1",
+      "paper": "sulfur",
+      "title": "Radical rebound saddle",
+      "version": "1.0.0",
+      "revision": "19016ca1482cfe6db0f6c618027a4e7d4729388c263f5a025fbc18ffa47aa9e8",
+      "seed": "TS-R1-Br-H-rebound.xyz",
+      "frames": 1,
+      "formula": "C37H30BrFeN7S",
+      "charge": 0,
+      "multiplicity": 3,
+      "steps": 2,
+      "engines": [
+        "orca"
+      ],
+      "cuda": false,
+      "mode": "adapted",
+      "description": "Check one imaginary mode against the reaction coordinate.",
+      "doi": "10.1021/jacs.6c02960"
+    },
+    "j1-br-h": {
+      "id": "j1-br-h",
+      "case": "J1",
+      "paper": "sulfur",
+      "title": "Doublet hydrogenated carbene fragment",
+      "version": "1.0.0",
+      "revision": "513d56daf08a82c32b82302a5fd982df5c6038f00fad5dc1d3f8baa2d3748609",
+      "seed": "R1-Br-H_D.xyz",
+      "frames": 1,
+      "formula": "C31H25BrFeN7",
+      "charge": 0,
+      "multiplicity": 2,
+      "steps": 2,
+      "engines": [
+        "orca"
+      ],
+      "cuda": false,
+      "mode": "adapted",
+      "description": "Verify zero imaginary modes.",
+      "doi": "10.1021/jacs.6c02960"
+    },
+    "j1-thiyl": {
+      "id": "j1-thiyl",
+      "case": "J1",
+      "paper": "sulfur",
+      "title": "Phenylthiyl radical",
+      "version": "1.0.0",
+      "revision": "5aece1e0335fd970e0539e24441213b929a31daf2a0b7694e34bece7da6f3bd8",
+      "seed": "PhS_radical.xyz",
+      "frames": 1,
+      "formula": "C6H5S",
+      "charge": 0,
+      "multiplicity": 2,
+      "steps": 2,
+      "engines": [
+        "orca"
+      ],
+      "cuda": false,
+      "mode": "adapted",
+      "description": "Verify zero imaginary modes.",
+      "doi": "10.1021/jacs.6c02960"
+    },
+    "j1-pyridyl": {
+      "id": "j1-pyridyl",
+      "case": "J1",
+      "paper": "sulfur",
+      "title": "Pyridylalkyl radical",
+      "version": "1.0.0",
+      "revision": "742ed28eb8d879ba723e164f8bd51d05a817f30631b179449fc8e60a2003c3b3",
+      "seed": "py_radical.xyz",
+      "frames": 1,
+      "formula": "C7H7BrN",
+      "charge": 0,
+      "multiplicity": 2,
+      "steps": 2,
+      "engines": [
+        "orca"
+      ],
+      "cuda": false,
+      "mode": "adapted",
+      "description": "Verify zero imaginary modes.",
+      "doi": "10.1021/jacs.6c02960"
+    },
+    "j1-heme": {
+      "id": "j1-heme",
+      "case": "J1",
+      "paper": "sulfur",
+      "title": "Quintet 5P1 porphyrin",
+      "version": "1.0.0",
+      "revision": "0629ada297d8f2f1ab76f675c9733f29235f6b78cc6515e23af00d2d3a0de00a",
+      "seed": "5P1.xyz",
+      "frames": 1,
+      "formula": "C24H18FeN6",
+      "charge": 0,
+      "multiplicity": 5,
+      "steps": 2,
+      "engines": [
+        "orca"
+      ],
+      "cuda": false,
+      "mode": "adapted",
+      "description": "Verify zero imaginary modes.",
+      "doi": "10.1021/jacs.6c02960"
+    },
+    "j1-sulfide": {
+      "id": "j1-sulfide",
+      "case": "J1",
+      "paper": "sulfur",
+      "title": "Insertion product",
+      "version": "1.0.0",
+      "revision": "6637e7de6b1daa5297f38c12df5b100ee3c54e2d284a86d0110e182c43ef2b83",
+      "seed": "py-SPh.xyz",
+      "frames": 1,
+      "formula": "C13H12BrNS",
+      "charge": 0,
+      "multiplicity": 1,
+      "steps": 2,
+      "engines": [
+        "orca"
+      ],
+      "cuda": false,
+      "mode": "adapted",
+      "description": "Verify zero imaginary modes.",
+      "doi": "10.1021/jacs.6c02960"
+    },
+    "j1-polar": {
+      "id": "j1-polar",
+      "case": "J1",
+      "paper": "sulfur",
+      "title": "Polar addition saddle A",
+      "version": "1.0.0",
+      "revision": "e874aaf26ddfbde50768a0399eae4fd1c676c209b34cf1c4aecfde5005eaf2f5",
+      "seed": "TS-R1-Br-PhSH_CSS.xyz",
+      "frames": 1,
+      "formula": "C37H30BrFeN7S",
+      "charge": 0,
+      "multiplicity": 1,
+      "steps": 2,
+      "engines": [
+        "orca"
+      ],
+      "cuda": false,
+      "mode": "adapted",
+      "description": "Check one imaginary mode against the reaction coordinate.",
+      "doi": "10.1021/jacs.6c02960"
+    },
+    "j1-polar-b": {
+      "id": "j1-polar-b",
+      "case": "J1",
+      "paper": "sulfur",
+      "title": "Polar addition saddle B",
+      "version": "1.0.0",
+      "revision": "976704ccdadc135c9e610013b43671aa9bfd9ae9bce86d717a67a1c1b9754cae",
+      "seed": "TSb-R1-Br-PhSH_CSS.xyz",
+      "frames": 1,
+      "formula": "C37H30BrFeN7S",
+      "charge": 0,
+      "multiplicity": 1,
+      "steps": 2,
+      "engines": [
+        "orca"
+      ],
+      "cuda": false,
+      "mode": "adapted",
+      "description": "Check one imaginary mode against the reaction coordinate.",
+      "doi": "10.1021/jacs.6c02960"
+    },
+    "j1-polar-c": {
+      "id": "j1-polar-c",
+      "case": "J1",
+      "paper": "sulfur",
+      "title": "Polar addition saddle C",
+      "version": "1.0.0",
+      "revision": "7bc4af6a92742c66bf3b29f81f0962b1822529fe48c5783c863b465b7d0d80f4",
+      "seed": "TSc-R1-Br-PhSH_CSS.xyz",
+      "frames": 1,
+      "formula": "C37H30BrFeN7S",
+      "charge": 0,
+      "multiplicity": 1,
+      "steps": 2,
+      "engines": [
+        "orca"
+      ],
+      "cuda": false,
+      "mode": "adapted",
+      "description": "Check one imaginary mode against the reaction coordinate.",
+      "doi": "10.1021/jacs.6c02960"
+    },
+    "j1-adduct": {
+      "id": "j1-adduct",
+      "case": "J1",
+      "paper": "sulfur",
+      "title": "Polar adduct",
+      "version": "1.0.0",
+      "revision": "af9d8e77b26d0729e64da2854e01db78e91f41fb1859d41bfdb8785a9f6c7fc0",
+      "seed": "R1-Br-PhSH_CSS.xyz",
+      "frames": 1,
+      "formula": "C37H30BrFeN7S",
+      "charge": 0,
+      "multiplicity": 1,
+      "steps": 2,
+      "engines": [
+        "orca"
+      ],
+      "cuda": false,
+      "mode": "adapted",
+      "description": "Verify zero imaginary modes.",
+      "doi": "10.1021/jacs.6c02960"
+    },
+    "j1-ylide-nh": {
+      "id": "j1-ylide-nh",
+      "case": "J1",
+      "paper": "sulfur",
+      "title": "N–H zwitterion",
+      "version": "1.0.0",
+      "revision": "6d4a3ec71a97206a04c18dcf5da270ca80e406a6a8b942a9dedf76bcd117b78d",
+      "seed": "py-SPh_zwitterion-NH.xyz",
+      "frames": 1,
+      "formula": "C13H12BrNS",
+      "charge": 0,
+      "multiplicity": 1,
+      "steps": 2,
+      "engines": [
+        "orca"
+      ],
+      "cuda": false,
+      "mode": "adapted",
+      "description": "Verify zero imaginary modes.",
+      "doi": "10.1021/jacs.6c02960"
+    },
+    "j1-ylide-sh": {
+      "id": "j1-ylide-sh",
+      "case": "J1",
+      "paper": "sulfur",
+      "title": "S–H zwitterion",
+      "version": "1.0.0",
+      "revision": "8e518eb81fc35ded2059a435a56f90634847f8fb0a9b2a6225fbc936fa942064",
+      "seed": "py-SPh_zwitterion-SH.xyz",
+      "frames": 1,
+      "formula": "C13H12BrNS",
+      "charge": 0,
+      "multiplicity": 1,
+      "steps": 2,
+      "engines": [
+        "orca"
+      ],
+      "cuda": false,
+      "mode": "adapted",
+      "description": "Verify zero imaginary modes.",
+      "doi": "10.1021/jacs.6c02960"
+    },
+    "j2-allyl": {
+      "id": "j2-allyl",
+      "case": "J2",
+      "paper": "sulfur",
+      "title": "Allyl phenyl sulfide",
+      "version": "1.0.0",
+      "revision": "e7229907115e39e2a96db063d8a1e1c2e293ccd6ba904de00de23f071fd9a359",
+      "seed": "PhS-allyl.xyz",
+      "frames": 1,
+      "formula": "C9H10S",
+      "charge": 0,
+      "multiplicity": 1,
+      "steps": 2,
+      "engines": [
+        "orca"
+      ],
+      "cuda": false,
+      "mode": "adapted",
+      "description": "Verify zero imaginary modes.",
+      "doi": "10.1021/jacs.6c02960"
+    },
+    "j2-carbene-h": {
+      "id": "j2-carbene-h",
+      "case": "J2",
+      "paper": "sulfur",
+      "title": "H carbene, broken-symmetry singlet",
+      "version": "1.0.0",
+      "revision": "b62df3c041a3cde592781b2f8441833a238b3eeca426866a22731e8ad73eb8b1",
+      "seed": "R1-H-Br_OSS.xyz",
+      "frames": 1,
+      "formula": "C30H22BrFeN7",
+      "charge": 0,
+      "multiplicity": 1,
+      "steps": 3,
+      "engines": [
+        "orca"
+      ],
+      "cuda": false,
+      "mode": "adapted",
+      "description": "Verify zero imaginary modes. Use both spin expectations for Yamaguchi projection at the singlet geometry.",
+      "doi": "10.1021/jacs.6c02960"
+    },
+    "j2-attack-me": {
+      "id": "j2-attack-me",
+      "case": "J2",
+      "paper": "sulfur",
+      "title": "Me sulfide addition saddle",
+      "version": "1.0.0",
+      "revision": "591b37acb80a15d4f3dcb2d33f802448bebc666c281ef497a177b5150d2cd164",
+      "seed": "TS-R1-Br-PhS-allyl_CSS.xyz",
+      "frames": 1,
+      "formula": "C40H34BrFeN7S",
+      "charge": 0,
+      "multiplicity": 1,
+      "steps": 2,
+      "engines": [
+        "orca"
+      ],
+      "cuda": false,
+      "mode": "adapted",
+      "description": "Check one imaginary mode against the reaction coordinate.",
+      "doi": "10.1021/jacs.6c02960"
+    },
+    "j2-attack-h": {
+      "id": "j2-attack-h",
+      "case": "J2",
+      "paper": "sulfur",
+      "title": "H sulfide addition saddle",
+      "version": "1.0.0",
+      "revision": "04cf51549c13f59bbe6a67869dbd6de7a82719c57e1ce7e674329378127e4166",
+      "seed": "TS-R1-H-Br-PhS-allyl_CSS.xyz",
+      "frames": 1,
+      "formula": "C39H32BrFeN7S",
+      "charge": 0,
+      "multiplicity": 1,
+      "steps": 2,
+      "engines": [
+        "orca"
+      ],
+      "cuda": false,
+      "mode": "adapted",
+      "description": "Check one imaginary mode against the reaction coordinate.",
+      "doi": "10.1021/jacs.6c02960"
+    },
+    "j2-adduct-me": {
+      "id": "j2-adduct-me",
+      "case": "J2",
+      "paper": "sulfur",
+      "title": "Me sulfide adduct",
+      "version": "1.0.0",
+      "revision": "e298dc681e06f8836cfb078f7f00aadc923dd634d6b0e66dac15a438717eb2d6",
+      "seed": "R1-Br-PhS-allyl_CSS.xyz",
+      "frames": 1,
+      "formula": "C40H34BrFeN7S",
+      "charge": 0,
+      "multiplicity": 1,
+      "steps": 2,
+      "engines": [
+        "orca"
+      ],
+      "cuda": false,
+      "mode": "adapted",
+      "description": "Verify zero imaginary modes.",
+      "doi": "10.1021/jacs.6c02960"
+    },
+    "j2-adduct-h": {
+      "id": "j2-adduct-h",
+      "case": "J2",
+      "paper": "sulfur",
+      "title": "H sulfide adduct",
+      "version": "1.0.0",
+      "revision": "8b7731f27755f22dd588eefaf6cabf20dcbf47cc7e2b71d0938992494178c82b",
+      "seed": "R1-H-Br-PhS-allyl_CSS_opt.xyz",
+      "frames": 1,
+      "formula": "C39H32BrFeN7S",
+      "charge": 0,
+      "multiplicity": 1,
+      "steps": 2,
+      "engines": [
+        "orca"
+      ],
+      "cuda": false,
+      "mode": "adapted",
+      "description": "Verify zero imaginary modes.",
+      "doi": "10.1021/jacs.6c02960"
+    },
+    "j2-ylide-me": {
+      "id": "j2-ylide-me",
+      "case": "J2",
+      "paper": "sulfur",
+      "title": "Me sulfonium ylide",
+      "version": "1.0.0",
+      "revision": "aec08bc6dbca2cdb24133bc0aca916086124789359c51d83b91c28bd7ce112d2",
+      "seed": "py-SPh-allyl_zwitterion.xyz",
+      "frames": 1,
+      "formula": "C16H16BrNS",
+      "charge": 0,
+      "multiplicity": 1,
+      "steps": 2,
+      "engines": [
+        "orca"
+      ],
+      "cuda": false,
+      "mode": "adapted",
+      "description": "Verify zero imaginary modes.",
+      "doi": "10.1021/jacs.6c02960"
+    },
+    "j2-ylide-h": {
+      "id": "j2-ylide-h",
+      "case": "J2",
+      "paper": "sulfur",
+      "title": "H sulfonium ylide",
+      "version": "1.0.0",
+      "revision": "17e31f02e904f04567855c3192b6eb685a201c103f6313986215292461222acb",
+      "seed": "H-py-SPh-allyl_zwitterion.xyz",
+      "frames": 1,
+      "formula": "C15H14BrNS",
+      "charge": 0,
+      "multiplicity": 1,
+      "steps": 2,
+      "engines": [
+        "orca"
+      ],
+      "cuda": false,
+      "mode": "adapted",
+      "description": "Verify zero imaginary modes.",
+      "doi": "10.1021/jacs.6c02960"
+    },
+    "j2-shift-me": {
+      "id": "j2-shift-me",
+      "case": "J2",
+      "paper": "sulfur",
+      "title": "Me rearrangement saddle",
+      "version": "1.0.0",
+      "revision": "fc20aaa12091f8b0ee303f0e8c5fb75bb8d99fb81a2a18212315cb708ba25c7c",
+      "seed": "TS-sigmatropic.xyz",
+      "frames": 1,
+      "formula": "C16H16BrNS",
+      "charge": 0,
+      "multiplicity": 1,
+      "steps": 2,
+      "engines": [
+        "orca"
+      ],
+      "cuda": false,
+      "mode": "adapted",
+      "description": "Check one imaginary mode against the reaction coordinate.",
+      "doi": "10.1021/jacs.6c02960"
+    },
+    "j2-shift-h": {
+      "id": "j2-shift-h",
+      "case": "J2",
+      "paper": "sulfur",
+      "title": "H rearrangement saddle",
+      "version": "1.0.0",
+      "revision": "6d15fa808f2fa913a749a8fd2e97a402f8c566e409aa1682cc56a85b9727b130",
+      "seed": "TS_H-sigmatropic.xyz",
+      "frames": 1,
+      "formula": "C15H14BrNS",
+      "charge": 0,
+      "multiplicity": 1,
+      "steps": 2,
+      "engines": [
+        "orca"
+      ],
+      "cuda": false,
+      "mode": "adapted",
+      "description": "Check one imaginary mode against the reaction coordinate.",
+      "doi": "10.1021/jacs.6c02960"
+    },
+    "j2-product-me": {
+      "id": "j2-product-me",
+      "case": "J2",
+      "paper": "sulfur",
+      "title": "Me rearrangement product",
+      "version": "1.0.0",
+      "revision": "de0abf48fb8c17bf25806da91d8b8462751411802b08dd139653892a9217f017",
+      "seed": "py-allyl-SPh.xyz",
+      "frames": 1,
+      "formula": "C16H16BrNS",
+      "charge": 0,
+      "multiplicity": 1,
+      "steps": 2,
+      "engines": [
+        "orca"
+      ],
+      "cuda": false,
+      "mode": "adapted",
+      "description": "Verify zero imaginary modes.",
+      "doi": "10.1021/jacs.6c02960"
+    },
+    "j2-product-h": {
+      "id": "j2-product-h",
+      "case": "J2",
+      "paper": "sulfur",
+      "title": "H rearrangement product",
+      "version": "1.0.0",
+      "revision": "0d816cdcc5597844c72c647caf851617b2ad448d1e126576636366656a8df58d",
+      "seed": "H-py-allyl-SPh.xyz",
+      "frames": 1,
+      "formula": "C15H14BrNS",
+      "charge": 0,
+      "multiplicity": 1,
+      "steps": 2,
+      "engines": [
+        "orca"
+      ],
+      "cuda": false,
+      "mode": "adapted",
+      "description": "Verify zero imaginary modes.",
+      "doi": "10.1021/jacs.6c02960"
+    },
+    "j1-crossing": {
+      "id": "j1-crossing",
+      "case": "J1",
+      "paper": "sulfur",
+      "title": "Dissociation crossing check",
+      "version": "1.0.0",
+      "revision": "e5038a68cf0ad4e94be666aa34d8c0820a57045ef51512643f2695dd48ca15da",
+      "seed": "MECP-R1-Br-PhSH-dissoc.xyz",
+      "frames": 1,
+      "formula": "C37H30BrFeN7S",
+      "charge": 0,
+      "multiplicity": 1,
+      "steps": 2,
+      "engines": [
+        "orca"
+      ],
+      "cuda": false,
+      "mode": "crossing diagnostic",
+      "description": "Evaluate two energies at a deposited crossing. A new crossing optimization and a thermal barrier require separate treatment.",
+      "doi": "10.1021/jacs.6c02960"
+    },
+    "j3-carbene": {
+      "id": "j3-carbene",
+      "case": "J3",
+      "paper": "cyclopropanation",
+      "title": "Transfer · carbene",
+      "version": "1.0.0",
+      "revision": "4e8d334d1098fe3483f1130c3c0dd13d83f5c61e873c6a6c548e875c31ee6368",
+      "seed": "Fe4_carbene--OSS.xyz",
+      "frames": 1,
+      "formula": "C31H24FeN6",
+      "charge": 0,
+      "multiplicity": 1,
+      "steps": 4,
+      "engines": [
+        "orca"
+      ],
+      "cuda": false,
+      "mode": "adapted",
+      "description": "Check for a minimum. Compare table and prose basis choices separately. Confirm broken symmetry using spin and orbital overlap.",
+      "doi": "10.1021/jacs.6c16304"
+    },
+    "j3-carbene-css": {
+      "id": "j3-carbene-css",
+      "case": "J3",
+      "paper": "cyclopropanation",
+      "title": "Transfer · carbene css",
+      "version": "1.0.0",
+      "revision": "7eb63dd74a2c8fd1450c54378b664d5d4a49a750c3a787cc320b69088577ec32",
+      "seed": "Fe4_carbene-singlet.xyz",
+      "frames": 1,
+      "formula": "C31H24FeN6",
+      "charge": 0,
+      "multiplicity": 1,
+      "steps": 4,
+      "engines": [
+        "orca"
+      ],
+      "cuda": false,
+      "mode": "adapted",
+      "description": "Check for a minimum. Compare table and prose basis choices separately. Restricted solution reported unstable. Use as a control only.",
+      "doi": "10.1021/jacs.6c16304"
+    },
+    "j3-carbene-t": {
+      "id": "j3-carbene-t",
+      "case": "J3",
+      "paper": "cyclopropanation",
+      "title": "Transfer · carbene t",
+      "version": "1.0.0",
+      "revision": "c62658e812a83b62306aaf29c7c37be4db08bee08576c788a92e5eb0195c29eb",
+      "seed": "Fe4_carbene-triplet.xyz",
+      "frames": 1,
+      "formula": "C31H24FeN6",
+      "charge": 0,
+      "multiplicity": 3,
+      "steps": 3,
+      "engines": [
+        "orca"
+      ],
+      "cuda": false,
+      "mode": "adapted",
+      "description": "Check for a minimum. Compare table and prose basis choices separately.",
+      "doi": "10.1021/jacs.6c16304"
+    },
+    "j3-carbene-q": {
+      "id": "j3-carbene-q",
+      "case": "J3",
+      "paper": "cyclopropanation",
+      "title": "Transfer · carbene q",
+      "version": "1.0.0",
+      "revision": "f5249739d3836539719e125e3fe045eb7710eeca9cb246f0aa1054c519f92996",
+      "seed": "Fe4_carbene-quintet.xyz",
+      "frames": 1,
+      "formula": "C31H24FeN6",
+      "charge": 0,
+      "multiplicity": 5,
+      "steps": 3,
+      "engines": [
+        "orca"
+      ],
+      "cuda": false,
+      "mode": "adapted",
+      "description": "Check for a minimum. Compare table and prose basis choices separately.",
+      "doi": "10.1021/jacs.6c16304"
+    },
+    "j3-styrene": {
+      "id": "j3-styrene",
+      "case": "J3",
+      "paper": "cyclopropanation",
+      "title": "Transfer · styrene",
+      "version": "1.0.0",
+      "revision": "3b3ad9908ea35418dc147cc8f21e5c48e91f4778944dea2efdfe806c571a84d7",
+      "seed": "sm-styrene.xyz",
+      "frames": 1,
+      "formula": "C8H8",
+      "charge": 0,
+      "multiplicity": 1,
+      "steps": 2,
+      "engines": [
+        "orca"
+      ],
+      "cuda": false,
+      "mode": "adapted",
+      "description": "Check for a minimum.",
+      "doi": "10.1021/jacs.6c16304"
+    },
+    "j3-concert": {
+      "id": "j3-concert",
+      "case": "J3",
+      "paper": "cyclopropanation",
+      "title": "Transfer · concert",
+      "version": "1.0.0",
+      "revision": "7e95465fe2a55c5ad7d023be130c431895222901c858138ccf5018e4857d144f",
+      "seed": "TS-CyPConcert-singlet.xyz",
+      "frames": 1,
+      "formula": "C39H32FeN6",
+      "charge": 0,
+      "multiplicity": 1,
+      "steps": 4,
+      "engines": [
+        "orca"
+      ],
+      "cuda": false,
+      "mode": "adapted",
+      "description": "Check saddle displacement and endpoints. Compare table and prose basis choices separately. Restricted solution reported unstable. Use as a control only.",
+      "doi": "10.1021/jacs.6c16304"
+    },
+    "j3-addition": {
+      "id": "j3-addition",
+      "case": "J3",
+      "paper": "cyclopropanation",
+      "title": "Transfer · addition",
+      "version": "1.0.0",
+      "revision": "8365699628e2289a27b9ffaf2661d88aea419b36aee57013238723987bc9dae7",
+      "seed": "TS-CyPRadAdd-OSS.xyz",
+      "frames": 1,
+      "formula": "C39H32FeN6",
+      "charge": 0,
+      "multiplicity": 1,
+      "steps": 4,
+      "engines": [
+        "orca"
+      ],
+      "cuda": false,
+      "mode": "adapted",
+      "description": "Check saddle displacement and endpoints. Compare table and prose basis choices separately. Confirm broken symmetry using spin and orbital overlap.",
+      "doi": "10.1021/jacs.6c16304"
+    },
+    "j3-addition-t": {
+      "id": "j3-addition-t",
+      "case": "J3",
+      "paper": "cyclopropanation",
+      "title": "Transfer · addition t",
+      "version": "1.0.0",
+      "revision": "cfc49c0667e9cce008007ed584584867caba40bc25f8dabee3545df7a8521ac6",
+      "seed": "TS-CyPRadAdd-triplet.xyz",
+      "frames": 1,
+      "formula": "C39H32FeN6",
+      "charge": 0,
+      "multiplicity": 3,
+      "steps": 3,
+      "engines": [
+        "orca"
+      ],
+      "cuda": false,
+      "mode": "adapted",
+      "description": "Check saddle displacement and endpoints. Compare table and prose basis choices separately.",
+      "doi": "10.1021/jacs.6c16304"
+    },
+    "j3-radical": {
+      "id": "j3-radical",
+      "case": "J3",
+      "paper": "cyclopropanation",
+      "title": "Transfer · radical",
+      "version": "1.0.0",
+      "revision": "c58a1bfefd86e85034fe4262c44b26c1d39fcff4fcc7940c9d55f8361b2d822c",
+      "seed": "Int-Fe3_RadAdd-OSS.xyz",
+      "frames": 1,
+      "formula": "C39H32FeN6",
+      "charge": 0,
+      "multiplicity": 1,
+      "steps": 4,
+      "engines": [
+        "orca"
+      ],
+      "cuda": false,
+      "mode": "adapted",
+      "description": "Check for a minimum. Compare table and prose basis choices separately. Confirm broken symmetry using spin and orbital overlap.",
+      "doi": "10.1021/jacs.6c16304"
+    },
+    "j3-radical-t": {
+      "id": "j3-radical-t",
+      "case": "J3",
+      "paper": "cyclopropanation",
+      "title": "Transfer · radical t",
+      "version": "1.0.0",
+      "revision": "8c8e273922bf6adb8a538b43583b38f729014237efae0a10dd8bd9caacb1be85",
+      "seed": "INT-Fe3_alkyl_BnRad-triplet.xyz",
+      "frames": 1,
+      "formula": "C39H32FeN6",
+      "charge": 0,
+      "multiplicity": 3,
+      "steps": 3,
+      "engines": [
+        "orca"
+      ],
+      "cuda": false,
+      "mode": "adapted",
+      "description": "Check for a minimum. Compare table and prose basis choices separately.",
+      "doi": "10.1021/jacs.6c16304"
+    },
+    "j3-radical-t-b3": {
+      "id": "j3-radical-t-b3",
+      "case": "J3",
+      "paper": "cyclopropanation",
+      "title": "Transfer · radical t b3",
+      "version": "1.0.0",
+      "revision": "2d3677e2f080453f46976e0abc3f173a2897a8498d0966007e76b8792c8c0e70",
+      "seed": "INT-Fe3_alkyl_BnRad-triplet-B3LYP.xyz",
+      "frames": 1,
+      "formula": "C39H32FeN6",
+      "charge": 0,
+      "multiplicity": 3,
+      "steps": 3,
+      "engines": [
+        "orca"
+      ],
+      "cuda": false,
+      "mode": "adapted",
+      "description": "Check for a minimum. Compare table and prose basis choices separately.",
+      "doi": "10.1021/jacs.6c16304"
+    },
+    "j3-rebound": {
+      "id": "j3-rebound",
+      "case": "J3",
+      "paper": "cyclopropanation",
+      "title": "Transfer · rebound",
+      "version": "1.0.0",
+      "revision": "2be510a09d2eec5d31638f5f80d305f0b80b94447aaaa79fd349fa43dbe02492",
+      "seed": "TS-CyPRebound-OSS.xyz",
+      "frames": 1,
+      "formula": "C39H32FeN6",
+      "charge": 0,
+      "multiplicity": 1,
+      "steps": 4,
+      "engines": [
+        "orca"
+      ],
+      "cuda": false,
+      "mode": "adapted",
+      "description": "Check saddle displacement and endpoints. Compare table and prose basis choices separately. Confirm broken symmetry using spin and orbital overlap.",
+      "doi": "10.1021/jacs.6c16304"
+    },
+    "j3-rebound-t": {
+      "id": "j3-rebound-t",
+      "case": "J3",
+      "paper": "cyclopropanation",
+      "title": "Transfer · rebound t",
+      "version": "1.0.0",
+      "revision": "4184b5960f1d939bb2a4b89b40961058700aa29bcbff8f2174192d4c0ce260ba",
+      "seed": "TS-CyPRebound-triplet.xyz",
+      "frames": 1,
+      "formula": "C39H32FeN6",
+      "charge": 0,
+      "multiplicity": 3,
+      "steps": 3,
+      "engines": [
+        "orca"
+      ],
+      "cuda": false,
+      "mode": "adapted",
+      "description": "Check saddle displacement and endpoints. Compare table and prose basis choices separately.",
+      "doi": "10.1021/jacs.6c16304"
+    },
+    "j3-cis": {
+      "id": "j3-cis",
+      "case": "J3",
+      "paper": "cyclopropanation",
+      "title": "Transfer · cis",
+      "version": "1.0.0",
+      "revision": "d848fd30bc1a47c4c69a379c24bb7b14595d9ae16fc56074833db1aa9363148e",
+      "seed": "pdt-cis.xyz",
+      "frames": 1,
+      "formula": "C15H14",
+      "charge": 0,
+      "multiplicity": 1,
+      "steps": 2,
+      "engines": [
+        "orca"
+      ],
+      "cuda": false,
+      "mode": "adapted",
+      "description": "Check for a minimum.",
+      "doi": "10.1021/jacs.6c16304"
+    },
+    "j3-trans": {
+      "id": "j3-trans",
+      "case": "J3",
+      "paper": "cyclopropanation",
+      "title": "Transfer · trans",
+      "version": "1.0.0",
+      "revision": "84949a272eed4ba4e3420ccd244e1ca6cfdf5c55cda7666d7caa9ad5cd6b897c",
+      "seed": "pdt-trans.xyz",
+      "frames": 1,
+      "formula": "C15H14",
+      "charge": 0,
+      "multiplicity": 1,
+      "steps": 2,
+      "engines": [
+        "orca"
+      ],
+      "cuda": false,
+      "mode": "adapted",
+      "description": "Check for a minimum.",
+      "doi": "10.1021/jacs.6c16304"
+    },
+    "j4-dibromide": {
+      "id": "j4-dibromide",
+      "case": "J4",
+      "paper": "cyclopropanation",
+      "title": "Activation · dibromide",
+      "version": "1.0.0",
+      "revision": "3f781d499b7fdf829f3fdfd2089050d495ce3116b018000d03ee9d822527677e",
+      "seed": "BnBr2.xyz",
+      "frames": 1,
+      "formula": "C7H6Br2",
+      "charge": 0,
+      "multiplicity": 1,
+      "steps": 2,
+      "engines": [
+        "orca"
+      ],
+      "cuda": false,
+      "mode": "adapted",
+      "description": "Check for a minimum.",
+      "doi": "10.1021/jacs.6c16304"
+    },
+    "j4-radical": {
+      "id": "j4-radical",
+      "case": "J4",
+      "paper": "cyclopropanation",
+      "title": "Activation · radical",
+      "version": "1.0.0",
+      "revision": "69c691a4c083d3ba40465e217b3485f4458458e15b0c9f1a72607e4fbab8e4f0",
+      "seed": "BnBr_rad.xyz",
+      "frames": 1,
+      "formula": "C7H6Br",
+      "charge": 0,
+      "multiplicity": 2,
+      "steps": 2,
+      "engines": [
+        "orca"
+      ],
+      "cuda": false,
+      "mode": "adapted",
+      "description": "Check for a minimum.",
+      "doi": "10.1021/jacs.6c16304"
+    },
+    "j4-anion": {
+      "id": "j4-anion",
+      "case": "J4",
+      "paper": "cyclopropanation",
+      "title": "Activation · anion",
+      "version": "1.0.0",
+      "revision": "d9a158edf2d8c27cd322905ea55e0bc2ff70256ee0ef58c433f11f04e1a3837a",
+      "seed": "BnBr_anion-opt.xyz",
+      "frames": 1,
+      "formula": "C7H6Br",
+      "charge": -1,
+      "multiplicity": 1,
+      "steps": 2,
+      "engines": [
+        "orca"
+      ],
+      "cuda": false,
+      "mode": "adapted",
+      "description": "Check for a minimum.",
+      "doi": "10.1021/jacs.6c16304"
+    },
+    "j4-xat": {
+      "id": "j4-xat",
+      "case": "J4",
+      "paper": "cyclopropanation",
+      "title": "Activation · xat",
+      "version": "1.0.0",
+      "revision": "249abf3c7e65ef115165d0c19febb0a3602d2792b67af19be6ea360110a75945",
+      "seed": "TS-Fe_BnBr2_OptTS_XAT_quintet.xyz",
+      "frames": 1,
+      "formula": "C31H24Br2FeN6",
+      "charge": 0,
+      "multiplicity": 5,
+      "steps": 3,
+      "engines": [
+        "orca"
+      ],
+      "cuda": false,
+      "mode": "adapted",
+      "description": "Check saddle displacement and endpoints. Compare table and prose basis choices separately.",
+      "doi": "10.1021/jacs.6c16304"
+    },
+    "j4-xat-t": {
+      "id": "j4-xat-t",
+      "case": "J4",
+      "paper": "cyclopropanation",
+      "title": "Activation · xat t",
+      "version": "1.0.0",
+      "revision": "af67f00a8ea9947ed91718a47bfb5fa3f3b7fa6978af3f4011e1bfd93a1ba52c",
+      "seed": "Fe_BnBr2_OptTS_XAT_Triplet.xyz",
+      "frames": 1,
+      "formula": "C31H24Br2FeN6",
+      "charge": 0,
+      "multiplicity": 3,
+      "steps": 3,
+      "engines": [
+        "orca"
+      ],
+      "cuda": false,
+      "mode": "adapted",
+      "description": "Check saddle displacement and endpoints. Compare table and prose basis choices separately.",
+      "doi": "10.1021/jacs.6c16304"
+    },
+    "j4-capture": {
+      "id": "j4-capture",
+      "case": "J4",
+      "paper": "cyclopropanation",
+      "title": "Activation · capture",
+      "version": "1.0.0",
+      "revision": "7f7fa030b89348d7e3518e2c35d742eede5a0252c19e1de02b16b3355df578f1",
+      "seed": "TS-Radical_Addition_ScanTS_hextet_opt.xyz",
+      "frames": 1,
+      "formula": "C31H24BrFeN6",
+      "charge": 0,
+      "multiplicity": 6,
+      "steps": 3,
+      "engines": [
+        "orca"
+      ],
+      "cuda": false,
+      "mode": "adapted",
+      "description": "Check saddle displacement and endpoints. Compare table and prose basis choices separately.",
+      "doi": "10.1021/jacs.6c16304"
+    },
+    "j4-heme-1": {
+      "id": "j4-heme-1",
+      "case": "J4",
+      "paper": "cyclopropanation",
+      "title": "Activation · heme 1",
+      "version": "1.0.0",
+      "revision": "9fa1e2ef39eaad65ef352befe8c60abc7cae860314ce1bcccaa45e49d86e9e47",
+      "seed": "Fe2_heme-singlet.xyz",
+      "frames": 1,
+      "formula": "C24H18FeN6",
+      "charge": 0,
+      "multiplicity": 1,
+      "steps": 4,
+      "engines": [
+        "orca"
+      ],
+      "cuda": false,
+      "mode": "adapted",
+      "description": "Check for a minimum. Compare table and prose basis choices separately.",
+      "doi": "10.1021/jacs.6c16304"
+    },
+    "j4-heme-3": {
+      "id": "j4-heme-3",
+      "case": "J4",
+      "paper": "cyclopropanation",
+      "title": "Activation · heme 3",
+      "version": "1.0.0",
+      "revision": "c9a61c533288579ec81893085002598c27d4c0ae34074bf1db8680785afd00df",
+      "seed": "Fe2_heme-triplet.xyz",
+      "frames": 1,
+      "formula": "C24H18FeN6",
+      "charge": 0,
+      "multiplicity": 3,
+      "steps": 3,
+      "engines": [
+        "orca"
+      ],
+      "cuda": false,
+      "mode": "adapted",
+      "description": "Check for a minimum. Compare table and prose basis choices separately.",
+      "doi": "10.1021/jacs.6c16304"
+    },
+    "j4-heme-5": {
+      "id": "j4-heme-5",
+      "case": "J4",
+      "paper": "cyclopropanation",
+      "title": "Activation · heme 5",
+      "version": "1.0.0",
+      "revision": "865882e18b99c7572ecbc98d110c98d24baa9d74a17b537b802eaf4ac61eb46a",
+      "seed": "Fe2_heme-quintet.xyz",
+      "frames": 1,
+      "formula": "C24H18FeN6",
+      "charge": 0,
+      "multiplicity": 5,
+      "steps": 3,
+      "engines": [
+        "orca"
+      ],
+      "cuda": false,
+      "mode": "adapted",
+      "description": "Check for a minimum. Compare table and prose basis choices separately.",
+      "doi": "10.1021/jacs.6c16304"
+    },
+    "j4-bromide-1": {
+      "id": "j4-bromide-1",
+      "case": "J4",
+      "paper": "cyclopropanation",
+      "title": "Activation · bromide 1",
+      "version": "1.0.0",
+      "revision": "1d6c87b266255be060c3153cce432afc9b9b6066b12f9576ec641cb30035a3ac",
+      "seed": "Fe2Br-singlet.xyz",
+      "frames": 1,
+      "formula": "C24H18BrFeN6",
+      "charge": -1,
+      "multiplicity": 1,
+      "steps": 4,
+      "engines": [
+        "orca"
+      ],
+      "cuda": false,
+      "mode": "adapted",
+      "description": "Check for a minimum. Compare table and prose basis choices separately.",
+      "doi": "10.1021/jacs.6c16304"
+    },
+    "j4-bromide-3": {
+      "id": "j4-bromide-3",
+      "case": "J4",
+      "paper": "cyclopropanation",
+      "title": "Activation · bromide 3",
+      "version": "1.0.0",
+      "revision": "a224831368f55efb5c86abcd6eff7ac10a554f43ee35cfa95d5e4a795e12a987",
+      "seed": "Fe2Br-triplet.xyz",
+      "frames": 1,
+      "formula": "C24H18BrFeN6",
+      "charge": -1,
+      "multiplicity": 3,
+      "steps": 3,
+      "engines": [
+        "orca"
+      ],
+      "cuda": false,
+      "mode": "adapted",
+      "description": "Check for a minimum. Compare table and prose basis choices separately.",
+      "doi": "10.1021/jacs.6c16304"
+    },
+    "j4-bromide-5": {
+      "id": "j4-bromide-5",
+      "case": "J4",
+      "paper": "cyclopropanation",
+      "title": "Activation · bromide 5",
+      "version": "1.0.0",
+      "revision": "1dad758f91645720fc3dca8abfa58458a5a86b9aadaf6b267466136e18cc4058",
+      "seed": "Fe2Br-quintet.xyz",
+      "frames": 1,
+      "formula": "C24H18BrFeN6",
+      "charge": -1,
+      "multiplicity": 5,
+      "steps": 3,
+      "engines": [
+        "orca"
+      ],
+      "cuda": false,
+      "mode": "adapted",
+      "description": "Check for a minimum. Compare table and prose basis choices separately.",
+      "doi": "10.1021/jacs.6c16304"
+    },
+    "j4-alkyl-1": {
+      "id": "j4-alkyl-1",
+      "case": "J4",
+      "paper": "cyclopropanation",
+      "title": "Activation · alkyl 1",
+      "version": "1.0.0",
+      "revision": "2edcacfa168e19a41fed66ade91706c7e4000deba98ed1bca26155acd44ee602",
+      "seed": "Fe2_alkylBr-singlet.xyz",
+      "frames": 1,
+      "formula": "C31H24BrFeN6",
+      "charge": -1,
+      "multiplicity": 1,
+      "steps": 4,
+      "engines": [
+        "orca"
+      ],
+      "cuda": false,
+      "mode": "adapted",
+      "description": "Check for a minimum. Compare table and prose basis choices separately.",
+      "doi": "10.1021/jacs.6c16304"
+    },
+    "j4-alkyl-3": {
+      "id": "j4-alkyl-3",
+      "case": "J4",
+      "paper": "cyclopropanation",
+      "title": "Activation · alkyl 3",
+      "version": "1.0.0",
+      "revision": "46f01047b11694e517a591ad6a54438faad0a42e48fe0d92b8e383bfc80cc1c4",
+      "seed": "Fe2_alkylBr-triplet.xyz",
+      "frames": 1,
+      "formula": "C31H24BrFeN6",
+      "charge": -1,
+      "multiplicity": 3,
+      "steps": 3,
+      "engines": [
+        "orca"
+      ],
+      "cuda": false,
+      "mode": "adapted",
+      "description": "Check for a minimum. Compare table and prose basis choices separately.",
+      "doi": "10.1021/jacs.6c16304"
+    },
+    "j4-alkyl-5": {
+      "id": "j4-alkyl-5",
+      "case": "J4",
+      "paper": "cyclopropanation",
+      "title": "Activation · alkyl 5",
+      "version": "1.0.0",
+      "revision": "54bad092ab17e31060cb3cebb11987d31eb4c1fefbabdf2c700f1d4e512bb507",
+      "seed": "Fe2_alkylBr-quintet.xyz",
+      "frames": 1,
+      "formula": "C31H24BrFeN6",
+      "charge": -1,
+      "multiplicity": 5,
+      "steps": 3,
+      "engines": [
+        "orca"
+      ],
+      "cuda": false,
+      "mode": "adapted",
+      "description": "Check for a minimum. Compare table and prose basis choices separately.",
+      "doi": "10.1021/jacs.6c16304"
+    },
+    "j4-heme-iii-2": {
+      "id": "j4-heme-iii-2",
+      "case": "J4",
+      "paper": "cyclopropanation",
+      "title": "Activation · heme iii 2",
+      "version": "1.0.0",
+      "revision": "f9675fcbe17fd400d7783afb4211618fc9458b3c54f3faa7fce4eb6055b709ea",
+      "seed": "Fe3_heme-doublet.xyz",
+      "frames": 1,
+      "formula": "C24H18FeN6",
+      "charge": 1,
+      "multiplicity": 2,
+      "steps": 3,
+      "engines": [
+        "orca"
+      ],
+      "cuda": false,
+      "mode": "adapted",
+      "description": "Check for a minimum. Compare table and prose basis choices separately.",
+      "doi": "10.1021/jacs.6c16304"
+    },
+    "j4-heme-iii-4": {
+      "id": "j4-heme-iii-4",
+      "case": "J4",
+      "paper": "cyclopropanation",
+      "title": "Activation · heme iii 4",
+      "version": "1.0.0",
+      "revision": "401ee3fdef39e87524b7850994b0948913b004f9e259586ea5f839454adf948f",
+      "seed": "Fe3_heme-quartet.xyz",
+      "frames": 1,
+      "formula": "C24H18FeN6",
+      "charge": 1,
+      "multiplicity": 4,
+      "steps": 3,
+      "engines": [
+        "orca"
+      ],
+      "cuda": false,
+      "mode": "adapted",
+      "description": "Check for a minimum. Compare table and prose basis choices separately.",
+      "doi": "10.1021/jacs.6c16304"
+    },
+    "j4-heme-iii-6": {
+      "id": "j4-heme-iii-6",
+      "case": "J4",
+      "paper": "cyclopropanation",
+      "title": "Activation · heme iii 6",
+      "version": "1.0.0",
+      "revision": "b6a77ea8b1b4343fddd7b216b7a52f076d33d6a2233c74901e1534d348db889c",
+      "seed": "Fe3_heme-hextet.xyz",
+      "frames": 1,
+      "formula": "C24H18FeN6",
+      "charge": 1,
+      "multiplicity": 6,
+      "steps": 3,
+      "engines": [
+        "orca"
+      ],
+      "cuda": false,
+      "mode": "adapted",
+      "description": "Check for a minimum. Compare table and prose basis choices separately.",
+      "doi": "10.1021/jacs.6c16304"
+    },
+    "j4-bromide-iii-2": {
+      "id": "j4-bromide-iii-2",
+      "case": "J4",
+      "paper": "cyclopropanation",
+      "title": "Activation · bromide iii 2",
+      "version": "1.0.0",
+      "revision": "6e1afe1bab51a3fb6af8d98097344fb61894c23d9f9cbd1af5aac5a5f87fc77f",
+      "seed": "Fe3Br-singlet.xyz",
+      "frames": 1,
+      "formula": "C24H18BrFeN6",
+      "charge": 0,
+      "multiplicity": 2,
+      "steps": 3,
+      "engines": [
+        "orca"
+      ],
+      "cuda": false,
+      "mode": "adapted",
+      "description": "Check for a minimum. Compare table and prose basis choices separately. The deposited filename says singlet. The table and odd electron count require the doublet.",
+      "doi": "10.1021/jacs.6c16304"
+    },
+    "j4-bromide-iii-4": {
+      "id": "j4-bromide-iii-4",
+      "case": "J4",
+      "paper": "cyclopropanation",
+      "title": "Activation · bromide iii 4",
+      "version": "1.0.0",
+      "revision": "bc31c56c5ffb7478a54184d81e65f3347b1d84a36f0117bb2a91d6dede8c4487",
+      "seed": "Fe3Br-quartet.xyz",
+      "frames": 1,
+      "formula": "C24H18BrFeN6",
+      "charge": 0,
+      "multiplicity": 4,
+      "steps": 3,
+      "engines": [
+        "orca"
+      ],
+      "cuda": false,
+      "mode": "adapted",
+      "description": "Check for a minimum. Compare table and prose basis choices separately.",
+      "doi": "10.1021/jacs.6c16304"
+    },
+    "j4-bromide-iii-6": {
+      "id": "j4-bromide-iii-6",
+      "case": "J4",
+      "paper": "cyclopropanation",
+      "title": "Activation · bromide iii 6",
+      "version": "1.0.0",
+      "revision": "a3fc1fd0a96884844b49b5c8efa0b0e49607b37b1c6dd34ca3e6aa7ec1498d50",
+      "seed": "Fe3Br-sextet.xyz",
+      "frames": 1,
+      "formula": "C24H18BrFeN6",
+      "charge": 0,
+      "multiplicity": 6,
+      "steps": 3,
+      "engines": [
+        "orca"
+      ],
+      "cuda": false,
+      "mode": "adapted",
+      "description": "Check for a minimum. Compare table and prose basis choices separately.",
+      "doi": "10.1021/jacs.6c16304"
+    },
+    "j4-alkyl-iii-2": {
+      "id": "j4-alkyl-iii-2",
+      "case": "J4",
+      "paper": "cyclopropanation",
+      "title": "Activation · alkyl iii 2",
+      "version": "1.0.0",
+      "revision": "ad92703b9ddcc56d857651b4f4c85cb21ac511a9d9628923c267a2cd171f8736",
+      "seed": "Fe3_alkylBr-doublet.xyz",
+      "frames": 1,
+      "formula": "C31H24BrFeN6",
+      "charge": 0,
+      "multiplicity": 2,
+      "steps": 3,
+      "engines": [
+        "orca"
+      ],
+      "cuda": false,
+      "mode": "adapted",
+      "description": "Check for a minimum. Compare table and prose basis choices separately.",
+      "doi": "10.1021/jacs.6c16304"
+    },
+    "j4-alkyl-iii-4": {
+      "id": "j4-alkyl-iii-4",
+      "case": "J4",
+      "paper": "cyclopropanation",
+      "title": "Activation · alkyl iii 4",
+      "version": "1.0.0",
+      "revision": "49c7bd170317aaee5fe7630dd1c2f30b51833c5b4b8e3d31d24f856dc54ac256",
+      "seed": "Fe3_alkylBr-quartet.xyz",
+      "frames": 1,
+      "formula": "C31H24BrFeN6",
+      "charge": 0,
+      "multiplicity": 4,
+      "steps": 3,
+      "engines": [
+        "orca"
+      ],
+      "cuda": false,
+      "mode": "adapted",
+      "description": "Check for a minimum. Compare table and prose basis choices separately.",
+      "doi": "10.1021/jacs.6c16304"
+    },
+    "j4-alkyl-iii-6": {
+      "id": "j4-alkyl-iii-6",
+      "case": "J4",
+      "paper": "cyclopropanation",
+      "title": "Activation · alkyl iii 6",
+      "version": "1.0.0",
+      "revision": "f5788b226eb74cb0b6f9662f0b2ca739ea1f59945f6eb37c04afa1af9171d081",
+      "seed": "Fe3_alkylBr-sextet.xyz",
+      "frames": 1,
+      "formula": "C31H24BrFeN6",
+      "charge": 0,
+      "multiplicity": 6,
+      "steps": 3,
+      "engines": [
+        "orca"
+      ],
+      "cuda": false,
+      "mode": "adapted",
+      "description": "Check for a minimum. Compare table and prose basis choices separately.",
+      "doi": "10.1021/jacs.6c16304"
+    },
+    "j3-radical-goat": {
+      "id": "j3-radical-goat",
+      "case": "J3",
+      "paper": "cyclopropanation",
+      "title": "Search the styrene addition intermediate",
+      "version": "1.0.0",
+      "revision": "7c81ea68d12da8db9f96b11dfd684e1417257a70baa052cd09e9d7271e0b5c2d",
+      "seed": "Int-Fe3_RadAdd-OSS.xyz",
+      "frames": 1,
+      "formula": "C39H32FeN6",
+      "charge": 0,
+      "multiplicity": 1,
+      "steps": 2,
+      "engines": [
+        "orca"
+      ],
+      "cuda": false,
+      "mode": "adapted",
+      "description": "The five-structure cap is a practical screening choice. Verify connectivity after xTB.",
+      "doi": "10.1021/jacs.6c16304"
+    },
+    "j4-cross-4": {
+      "id": "j4-cross-4",
+      "case": "J4",
+      "paper": "cyclopropanation",
+      "title": "Capture crossing · sextet to quartet",
+      "version": "1.0.0",
+      "revision": "a8230267188ac666e54f8f82283112c2b53feee5a93f8934e57bb006f9ba7b88",
+      "seed": "MECP-Fe3_alkylBr_rad_add-opt-toQuartet.xyz",
+      "frames": 1,
+      "formula": "C31H24BrFeN6",
+      "charge": 0,
+      "multiplicity": 6,
+      "steps": 2,
+      "engines": [
+        "orca"
+      ],
+      "cuda": false,
+      "mode": "crossing diagnostic",
+      "description": "Check the two spin surfaces at the archived crossing geometry.",
+      "doi": "10.1021/jacs.6c16304"
+    },
+    "j4-cross-2": {
+      "id": "j4-cross-2",
+      "case": "J4",
+      "paper": "cyclopropanation",
+      "title": "Capture crossing · sextet to doublet",
+      "version": "1.0.0",
+      "revision": "eae3b98010ef4f0d77a94902b007ab7b002332b4aed2c74178f39bc2c7cddddd",
+      "seed": "MECP-Fe3_alkylBr_rad_add-toDoublet.xyz",
+      "frames": 1,
+      "formula": "C31H24BrFeN6",
+      "charge": 0,
+      "multiplicity": 6,
+      "steps": 2,
+      "engines": [
+        "orca"
+      ],
+      "cuda": false,
+      "mode": "crossing diagnostic",
+      "description": "Check the two spin surfaces at the archived crossing geometry.",
+      "doi": "10.1021/jacs.6c16304"
+    },
+    "j4-br": {
+      "id": "j4-br",
+      "case": "J4",
+      "paper": "cyclopropanation",
+      "title": "Bromine atom",
+      "version": "1.0.0",
+      "revision": "5e9a4e952af4087d54038ebd74d9a8223ed153a221a038211533f67b31498d6b",
+      "seed": "Atomic bromine reference",
+      "frames": 1,
+      "formula": "Br",
+      "charge": 0,
+      "multiplicity": 2,
+      "steps": 2,
+      "engines": [
+        "orca"
+      ],
+      "cuda": false,
+      "mode": "adapted",
+      "description": "Atomic electronic reference. Use the atomic thermal correction for free-energy cycles.",
+      "doi": "10.1021/jacs.6c16304"
+    },
+    "j4-bromide": {
+      "id": "j4-bromide",
+      "case": "J4",
+      "paper": "cyclopropanation",
+      "title": "Bromide ion",
+      "version": "1.0.0",
+      "revision": "92f6f2bd43928d15ec55a6773c283faae40cc3afb8bc7d91ce77579eee819575",
+      "seed": "Atomic bromine reference",
+      "frames": 1,
+      "formula": "Br",
+      "charge": -1,
+      "multiplicity": 1,
+      "steps": 2,
+      "engines": [
+        "orca"
+      ],
+      "cuda": false,
+      "mode": "adapted",
+      "description": "Atomic electronic reference. Use the atomic thermal correction for free-energy cycles.",
+      "doi": "10.1021/jacs.6c16304"
+    },
+    "j5-3r": {
+      "id": "j5-3r",
+      "case": "J5",
+      "paper": "cyclopropanation",
+      "title": "Spirocycle 3r ECD",
+      "version": "1.0.0",
+      "revision": "afac75470060aeca4a4f704dae4ad083057fbe97aa46317259b4c8c3a17768bc",
+      "seed": "3r.xyz",
+      "frames": 1,
+      "formula": "C17H15Br",
+      "charge": 0,
+      "multiplicity": 1,
+      "steps": 3,
+      "engines": [
+        "orca"
+      ],
+      "cuda": false,
+      "mode": "method adaptation",
+      "description": "S49 prints r2scan-2c. This runnable version assumes r2SCAN-3c. Apply a −0.40 eV shift and 0.20 eV Gaussian FWHM.",
+      "doi": "10.1021/jacs.6c16304"
+    },
+    "j5-mirror": {
+      "id": "j5-mirror",
+      "case": "J5",
+      "paper": "cyclopropanation",
+      "title": "3r mirror control",
+      "version": "1.0.0",
+      "revision": "f3996eb4077fce3d587b685ff2aa17f3f736a8081ab8eed4af12ca70f2449ecb",
+      "seed": "3r.xyz reflected through x=0",
+      "frames": 1,
+      "formula": "C17H15Br",
+      "charge": 0,
+      "multiplicity": 1,
+      "steps": 3,
+      "engines": [
+        "orca"
+      ],
+      "cuda": false,
+      "mode": "method adaptation",
+      "description": "S49 prints r2scan-2c. This runnable version assumes r2SCAN-3c. Apply a −0.40 eV shift and 0.20 eV Gaussian FWHM.",
+      "doi": "10.1021/jacs.6c16304"
+    },
+    "j6-aar": {
+      "id": "j6-aar",
+      "case": "J6",
+      "paper": "nickel",
+      "title": "Nickel cycle · AAR",
+      "version": "1.0.0",
+      "revision": "675668a69e74abb6d8256918132054eb7cb9897075eb6ac8e55e1510f9d0676c",
+      "seed": "AAR.xyz",
+      "frames": 1,
+      "formula": "C3H5O2",
+      "charge": 0,
+      "multiplicity": 2,
+      "steps": 2,
+      "engines": [
+        "orca"
+      ],
+      "cuda": false,
+      "mode": "adapted",
+      "description": "Reoptimize the deposited structure. Apply the 298.15 K, 1 M correction.",
+      "doi": "10.1021/jacs.4c17586"
+    },
+    "j6-bts-2": {
+      "id": "j6-bts-2",
+      "case": "J6",
+      "paper": "nickel",
+      "title": "Nickel cycle · B*-2",
+      "version": "1.0.0",
+      "revision": "7f08be4f5bbfeef80f38c69633c912eadf412540a47337c08082c8dccd779260",
+      "seed": "B*-2.xyz",
+      "frames": 1,
+      "formula": "C7H13N2Ni",
+      "charge": 0,
+      "multiplicity": 2,
+      "steps": 2,
+      "engines": [
+        "orca"
+      ],
+      "cuda": false,
+      "mode": "adapted",
+      "description": "Verify the saddle mode. Apply the 298.15 K, 1 M correction.",
+      "doi": "10.1021/jacs.4c17586"
+    },
+    "j6-bts-4": {
+      "id": "j6-bts-4",
+      "case": "J6",
+      "paper": "nickel",
+      "title": "Nickel cycle · B*-4",
+      "version": "1.0.0",
+      "revision": "18a24bc88d772cb63908e41d351447ef1ae71d9fdb8f0d3152b1ef68542dc48b",
+      "seed": "B*-4.xyz",
+      "frames": 1,
+      "formula": "C8H14N3NiO2",
+      "charge": 0,
+      "multiplicity": 2,
+      "steps": 2,
+      "engines": [
+        "orca"
+      ],
+      "cuda": false,
+      "mode": "adapted",
+      "description": "Verify the saddle mode. Apply the 298.15 K, 1 M correction.",
+      "doi": "10.1021/jacs.4c17586"
+    },
+    "j6-bts-5": {
+      "id": "j6-bts-5",
+      "case": "J6",
+      "paper": "nickel",
+      "title": "Nickel cycle · B*-5",
+      "version": "1.0.0",
+      "revision": "69c73c9ec8cc90f35b1fe578ef2e5bd0586290ad0a76957da674c0d9fd469d50",
+      "seed": "B*-5.xyz",
+      "frames": 1,
+      "formula": "C5H8N3NiO2",
+      "charge": 0,
+      "multiplicity": 2,
+      "steps": 2,
+      "engines": [
+        "orca"
+      ],
+      "cuda": false,
+      "mode": "adapted",
+      "description": "Verify the saddle mode. Apply the 298.15 K, 1 M correction.",
+      "doi": "10.1021/jacs.4c17586"
+    },
+    "j6-bts-7": {
+      "id": "j6-bts-7",
+      "case": "J6",
+      "paper": "nickel",
+      "title": "Nickel cycle · B*-7",
+      "version": "1.0.0",
+      "revision": "08bd5ecaadb0c62695f7a2a65735480eca29b6d79d303deac996fefffe430c56",
+      "seed": "B*-7.xyz",
+      "frames": 1,
+      "formula": "C6H11NiO2",
+      "charge": 0,
+      "multiplicity": 2,
+      "steps": 2,
+      "engines": [
+        "orca"
+      ],
+      "cuda": false,
+      "mode": "adapted",
+      "description": "Verify the saddle mode. Apply the 298.15 K, 1 M correction.",
+      "doi": "10.1021/jacs.4c17586"
+    },
+    "j6-b-1": {
+      "id": "j6-b-1",
+      "case": "J6",
+      "paper": "nickel",
+      "title": "Nickel cycle · B-1",
+      "version": "1.0.0",
+      "revision": "d3a1be92065a5da89651520c95115a41fb35e569a8c91678facaf9c4a8643eb5",
+      "seed": "B-1, preoptimized with rotated methyl groups",
+      "frames": 1,
+      "formula": "C4H7N2Ni",
+      "charge": 0,
+      "multiplicity": 2,
+      "steps": 2,
+      "engines": [
+        "orca"
+      ],
+      "cuda": false,
+      "mode": "adapted",
+      "description": "Use tighter convergence to resolve both methyl rotors. Apply the 298.15 K, 1 M correction.",
+      "doi": "10.1021/jacs.4c17586"
+    },
+    "j6-b-2": {
+      "id": "j6-b-2",
+      "case": "J6",
+      "paper": "nickel",
+      "title": "Nickel cycle · B-2",
+      "version": "1.0.0",
+      "revision": "5fac166c5ac4fb81efc24f6a21abd837a0918785370b7157252234126d479533",
+      "seed": "B-2.xyz",
+      "frames": 1,
+      "formula": "C7H13N2Ni",
+      "charge": 0,
+      "multiplicity": 2,
+      "steps": 2,
+      "engines": [
+        "orca"
+      ],
+      "cuda": false,
+      "mode": "adapted",
+      "description": "Reoptimize the deposited structure. Apply the 298.15 K, 1 M correction.",
+      "doi": "10.1021/jacs.4c17586"
+    },
+    "j6-b-3-plus": {
+      "id": "j6-b-3-plus",
+      "case": "J6",
+      "paper": "nickel",
+      "title": "Nickel cycle · B-3+",
+      "version": "1.0.0",
+      "revision": "1610a988ddd4699a3b4a5caf71b791e8d8fc5f3ad5f47202411f190e16043a82",
+      "seed": "B-3+.xyz",
+      "frames": 1,
+      "formula": "C7H13N2Ni",
+      "charge": 1,
+      "multiplicity": 1,
+      "steps": 2,
+      "engines": [
+        "orca"
+      ],
+      "cuda": false,
+      "mode": "adapted",
+      "description": "Reoptimize the deposited structure. Apply the 298.15 K, 1 M correction.",
+      "doi": "10.1021/jacs.4c17586"
+    },
+    "j6-b-3": {
+      "id": "j6-b-3",
+      "case": "J6",
+      "paper": "nickel",
+      "title": "Nickel cycle · B-3",
+      "version": "1.0.0",
+      "revision": "fb00c0d953dae5ab03d75c030a1cc44f47b6df734a92afb137fa93111f281b50",
+      "seed": "B-3.xyz",
+      "frames": 1,
+      "formula": "C7H13N2Ni",
+      "charge": 0,
+      "multiplicity": 2,
+      "steps": 2,
+      "engines": [
+        "orca"
+      ],
+      "cuda": false,
+      "mode": "adapted",
+      "description": "Reoptimize the deposited structure. Apply the 298.15 K, 1 M correction.",
+      "doi": "10.1021/jacs.4c17586"
+    },
+    "j6-b-4": {
+      "id": "j6-b-4",
+      "case": "J6",
+      "paper": "nickel",
+      "title": "Nickel cycle · B-4",
+      "version": "1.0.0",
+      "revision": "bed100ef20a6a4575616e02fd61162e30121433398df275a8f58f578ebcff436",
+      "seed": "B-4.xyz",
+      "frames": 1,
+      "formula": "C8H14N3NiO2",
+      "charge": 0,
+      "multiplicity": 2,
+      "steps": 2,
+      "engines": [
+        "orca"
+      ],
+      "cuda": false,
+      "mode": "adapted",
+      "description": "Reoptimize the deposited structure. Apply the 298.15 K, 1 M correction.",
+      "doi": "10.1021/jacs.4c17586"
+    },
+    "j6-b-5": {
+      "id": "j6-b-5",
+      "case": "J6",
+      "paper": "nickel",
+      "title": "Nickel cycle · B-5",
+      "version": "1.0.0",
+      "revision": "200b68850537149942b9802e802619333bd9674dcd61ca2fd52bfa35e04a4c54",
+      "seed": "B-5.xyz",
+      "frames": 1,
+      "formula": "C5H8N3NiO2",
+      "charge": 0,
+      "multiplicity": 2,
+      "steps": 2,
+      "engines": [
+        "orca"
+      ],
+      "cuda": false,
+      "mode": "adapted",
+      "description": "Reoptimize the deposited structure. Apply the 298.15 K, 1 M correction.",
+      "doi": "10.1021/jacs.4c17586"
+    },
+    "j6-b-6": {
+      "id": "j6-b-6",
+      "case": "J6",
+      "paper": "nickel",
+      "title": "Nickel cycle · B-6",
+      "version": "1.0.0",
+      "revision": "f6bd84af51b5ab932a2744245ecbae778ff820b95204cb6a475859a7c63f3ac0",
+      "seed": "B-6.xyz",
+      "frames": 1,
+      "formula": "C5H8NNiO2",
+      "charge": 0,
+      "multiplicity": 2,
+      "steps": 2,
+      "engines": [
+        "orca"
+      ],
+      "cuda": false,
+      "mode": "adapted",
+      "description": "Reoptimize the deposited structure. Apply the 298.15 K, 1 M correction.",
+      "doi": "10.1021/jacs.4c17586"
+    },
+    "j6-b-7": {
+      "id": "j6-b-7",
+      "case": "J6",
+      "paper": "nickel",
+      "title": "Nickel cycle · B-7",
+      "version": "1.0.0",
+      "revision": "9b59d713e244131a1e53fed07476f92f476667286bcde8413c903c14a179af56",
+      "seed": "B-7.xyz",
+      "frames": 1,
+      "formula": "C6H11NiO2",
+      "charge": 0,
+      "multiplicity": 2,
+      "steps": 2,
+      "engines": [
+        "orca"
+      ],
+      "cuda": false,
+      "mode": "adapted",
+      "description": "Reoptimize the deposited structure. Apply the 298.15 K, 1 M correction.",
+      "doi": "10.1021/jacs.4c17586"
+    },
+    "j6-b-8": {
+      "id": "j6-b-8",
+      "case": "J6",
+      "paper": "nickel",
+      "title": "Nickel cycle · B-8",
+      "version": "1.0.0",
+      "revision": "360e2279bb459e72a5029787e1fd1245d8b65592199a4ade61806e0521d4f80a",
+      "seed": "B-8.xyz",
+      "frames": 1,
+      "formula": "C6H11NiO2",
+      "charge": 0,
+      "multiplicity": 2,
+      "steps": 2,
+      "engines": [
+        "orca"
+      ],
+      "cuda": false,
+      "mode": "adapted",
+      "description": "Reoptimize the deposited structure. Apply the 298.15 K, 1 M correction.",
+      "doi": "10.1021/jacs.4c17586"
+    },
+    "j6-c-1": {
+      "id": "j6-c-1",
+      "case": "J6",
+      "paper": "nickel",
+      "title": "Nickel cycle · C-1",
+      "version": "1.0.0",
+      "revision": "2d55dc0e7db24efa646d81fd96cfdee4c43937f5642e9083205a51cfdd6d011f",
+      "seed": "C-1.xyz",
+      "frames": 1,
+      "formula": "C8H14NNiO2",
+      "charge": 0,
+      "multiplicity": 2,
+      "steps": 2,
+      "engines": [
+        "orca"
+      ],
+      "cuda": false,
+      "mode": "adapted",
+      "description": "Reoptimize the deposited structure. Apply the 298.15 K, 1 M correction.",
+      "doi": "10.1021/jacs.4c17586"
+    },
+    "j6-dts-1": {
+      "id": "j6-dts-1",
+      "case": "J6",
+      "paper": "nickel",
+      "title": "Nickel cycle · D*-1",
+      "version": "1.0.0",
+      "revision": "f8a2a90b9d07344fb6b4e8b5e48bcd873a78918cccd780f56a74e7a381926af2",
+      "seed": "D*-1.xyz",
+      "frames": 1,
+      "formula": "C10H16F3N2NiO3",
+      "charge": 0,
+      "multiplicity": 2,
+      "steps": 2,
+      "engines": [
+        "orca"
+      ],
+      "cuda": false,
+      "mode": "adapted",
+      "description": "Verify the saddle mode. Apply the 298.15 K, 1 M correction.",
+      "doi": "10.1021/jacs.4c17586"
+    },
+    "j6-d-1": {
+      "id": "j6-d-1",
+      "case": "J6",
+      "paper": "nickel",
+      "title": "Nickel cycle · D-1",
+      "version": "1.0.0",
+      "revision": "0a3331b563e5f132d1ccd672e850c4eb7fd8f6cd341b60e53deaca42f2a4bca0",
+      "seed": "D-1.xyz",
+      "frames": 1,
+      "formula": "C8H13N2NiO2",
+      "charge": 0,
+      "multiplicity": 2,
+      "steps": 2,
+      "engines": [
+        "orca"
+      ],
+      "cuda": false,
+      "mode": "adapted",
+      "description": "Reoptimize the deposited structure. Apply the 298.15 K, 1 M correction.",
+      "doi": "10.1021/jacs.4c17586"
+    },
+    "j6-d-2": {
+      "id": "j6-d-2",
+      "case": "J6",
+      "paper": "nickel",
+      "title": "Nickel cycle · D-2",
+      "version": "1.0.0",
+      "revision": "7f398f8760d14db39352625052417ca9f6484e205ddaefacd13377218aba0df0",
+      "seed": "D-2.xyz",
+      "frames": 1,
+      "formula": "C10H16F3N2NiO3",
+      "charge": 0,
+      "multiplicity": 2,
+      "steps": 2,
+      "engines": [
+        "orca"
+      ],
+      "cuda": false,
+      "mode": "adapted",
+      "description": "Reoptimize the deposited structure. Apply the 298.15 K, 1 M correction.",
+      "doi": "10.1021/jacs.4c17586"
+    },
+    "j6-mda": {
+      "id": "j6-mda",
+      "case": "J6",
+      "paper": "nickel",
+      "title": "Nickel cycle · MDA",
+      "version": "1.0.0",
+      "revision": "6fb7021e13aacad30f30a3bf1c781720ad6623b3f8e488c14e00e3ea49641d92",
+      "seed": "MDA.xyz",
+      "frames": 1,
+      "formula": "C3H4N2O2",
+      "charge": 0,
+      "multiplicity": 1,
+      "steps": 2,
+      "engines": [
+        "orca"
+      ],
+      "cuda": false,
+      "mode": "adapted",
+      "description": "Reoptimize the deposited structure. Apply the 298.15 K, 1 M correction.",
+      "doi": "10.1021/jacs.4c17586"
+    },
+    "j6-mecn": {
+      "id": "j6-mecn",
+      "case": "J6",
+      "paper": "nickel",
+      "title": "Nickel cycle · MeCN",
+      "version": "1.0.0",
+      "revision": "73885ed2537177752e67c98474e112ed7248c472a8835528149903067d9f27f4",
+      "seed": "MeCN.xyz",
+      "frames": 1,
+      "formula": "C2H3N",
+      "charge": 0,
+      "multiplicity": 1,
+      "steps": 2,
+      "engines": [
+        "orca"
+      ],
+      "cuda": false,
+      "mode": "adapted",
+      "description": "Reoptimize the deposited structure. Apply the 298.15 K, 1 M correction.",
+      "doi": "10.1021/jacs.4c17586"
+    },
+    "j6-n2": {
+      "id": "j6-n2",
+      "case": "J6",
+      "paper": "nickel",
+      "title": "Nickel cycle · N2",
+      "version": "1.0.0",
+      "revision": "d5d188672750d11051b0da9decb823a36e4841e0e086d8742dbbc61271c4ec38",
+      "seed": "N2.xyz",
+      "frames": 1,
+      "formula": "N2",
+      "charge": 0,
+      "multiplicity": 1,
+      "steps": 3,
+      "engines": [
+        "orca"
+      ],
+      "cuda": false,
+      "mode": "adapted",
+      "description": "Reoptimize the deposited structure. Compare SMD and gas single points. Use the 1 atm gas reference in cycles.",
+      "doi": "10.1021/jacs.4c17586"
+    },
+    "j6-tfe-anion": {
+      "id": "j6-tfe-anion",
+      "case": "J6",
+      "paper": "nickel",
+      "title": "Nickel cycle · TFE-",
+      "version": "1.0.0",
+      "revision": "13553c8d2386daecf3911a282c682322e6dbeadb89cf551128d3c956f57bd964",
+      "seed": "TFE-.xyz",
+      "frames": 1,
+      "formula": "C2H2F3O",
+      "charge": -1,
+      "multiplicity": 1,
+      "steps": 2,
+      "engines": [
+        "orca"
+      ],
+      "cuda": false,
+      "mode": "adapted",
+      "description": "Reoptimize the deposited structure. Apply the 298.15 K, 1 M correction.",
+      "doi": "10.1021/jacs.4c17586"
+    },
+    "j6-tfe": {
+      "id": "j6-tfe",
+      "case": "J6",
+      "paper": "nickel",
+      "title": "Nickel cycle · TFE",
+      "version": "1.0.0",
+      "revision": "cf08edd95bab81a4cf130e2c2797a55d24120cb7271bd6bbf68bb3454ad2dfe0",
+      "seed": "TFE.xyz",
+      "frames": 1,
+      "formula": "C2H3F3O",
+      "charge": 0,
+      "multiplicity": 1,
+      "steps": 2,
+      "engines": [
+        "orca"
+      ],
+      "cuda": false,
+      "mode": "adapted",
+      "description": "Reoptimize the deposited structure. Apply the 298.15 K, 1 M correction.",
+      "doi": "10.1021/jacs.4c17586"
+    },
+    "j6-propene": {
+      "id": "j6-propene",
+      "case": "J6",
+      "paper": "nickel",
+      "title": "Nickel cycle · propene",
+      "version": "1.0.0",
+      "revision": "2525bd9bfb35b0dd3dc605e4f58721c86a1170cabf14892bd3ea4755f68cae4f",
+      "seed": "propene.xyz",
+      "frames": 1,
+      "formula": "C3H6",
+      "charge": 0,
+      "multiplicity": 1,
+      "steps": 2,
+      "engines": [
+        "orca"
+      ],
+      "cuda": false,
+      "mode": "adapted",
+      "description": "Reoptimize the deposited structure. Apply the 298.15 K, 1 M correction.",
+      "doi": "10.1021/jacs.4c17586"
+    },
+    "j6-bts-5-tight": {
+      "id": "j6-bts-5-tight",
+      "case": "J6",
+      "paper": "nickel",
+      "title": "Carbene-first saddle · tighter geometry",
+      "version": "1.0.0",
+      "revision": "7d4be47af313489fd4a0fdfeb72335aa1427c5d07f014342a12aa95f97a2f7c6",
+      "seed": "B*-5 with the acetonitrile methyl rotated 37 degrees",
+      "frames": 1,
+      "formula": "C5H8N3NiO2",
+      "charge": 0,
+      "multiplicity": 2,
+      "steps": 2,
+      "engines": [
+        "orca"
+      ],
+      "cuda": false,
+      "mode": "sensitivity check",
+      "description": "Test sensitivity to a low-frequency rotor with an alternate starting torsion, tighter optimization and a finer integration grid.",
+      "doi": "10.1021/jacs.4c17586"
+    },
+    "j6-screen": {
+      "id": "j6-screen",
+      "case": "J6",
+      "paper": "nickel",
+      "title": "Nickel conformer search · B-4",
+      "version": "1.0.0",
+      "revision": "c86d20969e018c17eb7ec9f71de67b1452bd409928f55179e95a3b35407fc7bb",
+      "seed": "B-4.xyz",
+      "frames": 1,
+      "formula": "C8H14N3NiO2",
+      "charge": 0,
+      "multiplicity": 2,
+      "steps": 4,
+      "engines": [
+        "orca"
+      ],
+      "cuda": false,
+      "mode": "adapted",
+      "description": "Flexible-species template. Retain five after the PBE screen. Inspect convergence before reuse.",
+      "doi": "10.1021/jacs.4c17586"
+    },
+    "h3-pyscf": {
+      "id": "h3-pyscf",
+      "case": "H3",
+      "paper": "hydrogen",
+      "title": "Doublet CASSCF and both fixed-orbital cations",
+      "version": "1.0.0",
+      "revision": "4cef5596ceb25ba2ff814e5538e4097e3b534478ece4d13ee2d324b766ff569e",
+      "seed": "Five collinear H3 geometries",
+      "frames": 5,
+      "formula": "H3",
+      "charge": 0,
+      "multiplicity": 2,
+      "steps": 1,
+      "engines": [
+        "pyscf"
+      ],
+      "cuda": false,
+      "mode": "independent implementation",
+      "description": "PySCF ROHF reference and CASSCF(3,3). Singlet and triplet H3+ CASCI(2,3) share each neutral orbital set. Read pino.json.",
+      "doi": "10.48550/arXiv.2609.28711"
+    },
+    "h3-cas": {
+      "id": "h3-cas",
+      "case": "H3",
+      "paper": "hydrogen",
+      "title": "Doublet surface · CASSCF(3,3)",
+      "version": "1.0.0",
+      "revision": "246c1e98e003ceb43b4cb47ef413c044cd68a84c8cb5b7baddf1c5839e51dfdc",
+      "seed": "Five symmetric-path samples",
+      "frames": 5,
+      "formula": "H3",
+      "charge": 0,
+      "multiplicity": 2,
+      "steps": 1,
+      "engines": [
+        "qchem"
+      ],
+      "cuda": false,
+      "mode": "surface samples",
+      "description": "Use the method-specific final energy in the raw output. The generic Q-Chem energy may be the SCF reference. Refine both the asymptote and saddle.",
+      "doi": "10.48550/arXiv.2609.28711"
+    },
+    "h3-dft": {
+      "id": "h3-dft",
+      "case": "H3",
+      "paper": "hydrogen",
+      "title": "Doublet surface · wB97M-V",
+      "version": "1.0.0",
+      "revision": "085ac6e7dfc40a8c6de18be4ca2a2794b6bf4b3da12215eeda5ad7c4ef62fcdb",
+      "seed": "Five symmetric-path samples",
+      "frames": 5,
+      "formula": "H3",
+      "charge": 0,
+      "multiplicity": 2,
+      "steps": 1,
+      "engines": [
+        "qchem"
+      ],
+      "cuda": false,
+      "mode": "surface samples",
+      "description": "Use the method-specific final energy in the raw output. The generic Q-Chem energy may be the SCF reference. Refine both the asymptote and saddle.",
+      "doi": "10.48550/arXiv.2609.28711"
+    },
+    "h3-ccsdt": {
+      "id": "h3-ccsdt",
+      "case": "H3",
+      "paper": "hydrogen",
+      "title": "Doublet surface · CCSDT",
+      "version": "1.0.0",
+      "revision": "6cd3d77e7e5b70ccbfaba21747e938156e64e3010fc8d914caa72af2c8d78181",
+      "seed": "Five symmetric-path samples",
+      "frames": 5,
+      "formula": "H3",
+      "charge": 0,
+      "multiplicity": 2,
+      "steps": 1,
+      "engines": [
+        "qchem"
+      ],
+      "cuda": false,
+      "mode": "surface samples",
+      "description": "Use the method-specific final energy in the raw output. The generic Q-Chem energy may be the SCF reference. Refine both the asymptote and saddle.",
+      "doi": "10.48550/arXiv.2609.28711"
+    },
+    "h3-pino-singlet": {
+      "id": "h3-pino-singlet",
+      "case": "H3",
+      "paper": "hydrogen",
+      "title": "PINO ionization · singlet",
+      "version": "1.0.0",
+      "revision": "3828aed76619192aabf595c3353e785b31d13bdf6bb18260e19a6c759651d8ae",
+      "seed": "Neutral-path H3 geometries",
+      "frames": 5,
+      "formula": "H3",
+      "charge": 0,
+      "multiplicity": 2,
+      "steps": 1,
+      "engines": [
+        "qchem"
+      ],
+      "cuda": false,
+      "mode": "fixed-orbital protocol",
+      "description": "Keep both linked jobs together. Audit the read orbitals and extract neutral and ionic energies separately from Q-Chem.",
+      "doi": "10.48550/arXiv.2609.28711"
+    },
+    "h3-pino-triplet": {
+      "id": "h3-pino-triplet",
+      "case": "H3",
+      "paper": "hydrogen",
+      "title": "PINO ionization · triplet",
+      "version": "1.0.0",
+      "revision": "b72303213bbde405e8ffa4652fd13503caea52e4a6f195afc2753e8d7baaafca",
+      "seed": "Neutral-path H3 geometries",
+      "frames": 5,
+      "formula": "H3",
+      "charge": 0,
+      "multiplicity": 2,
+      "steps": 1,
+      "engines": [
+        "qchem"
+      ],
+      "cuda": false,
+      "mode": "fixed-orbital protocol",
+      "description": "Keep both linked jobs together. Audit the read orbitals and extract neutral and ionic energies separately from Q-Chem.",
+      "doi": "10.48550/arXiv.2609.28711"
+    },
+    "eda-bf3": {
+      "id": "eda-bf3",
+      "case": "EDA",
+      "paper": "lewis",
+      "title": "BF3 example · bf3",
+      "version": "1.0.0",
+      "revision": "3642fac1981f345fab375ee8fa2cb2269504cbb041fcb7dd393cf02db7035991",
+      "seed": "bf3.xyz",
+      "frames": 1,
+      "formula": "BF3",
+      "charge": 0,
+      "multiplicity": 1,
+      "steps": 3,
+      "engines": [
+        "qchem"
+      ],
+      "cuda": false,
+      "mode": "reconstructed example",
+      "description": "New Diels–Alder seed. Verify the Q-Chem stationary point and use PyA3EDA for the fragment decomposition.",
+      "doi": "10.26434/chemrxiv.15013226/v1"
+    },
+    "eda-buta13diene": {
+      "id": "eda-buta13diene",
+      "case": "EDA",
+      "paper": "lewis",
+      "title": "BF3 example · buta13diene",
+      "version": "1.0.0",
+      "revision": "9b0a2c8c45ab8db2d0a4b0733847c0b9c9c6c3ae5d9377fbf0b3f9b4dfd650e8",
+      "seed": "buta13diene.xyz",
+      "frames": 1,
+      "formula": "C4H6",
+      "charge": 0,
+      "multiplicity": 1,
+      "steps": 3,
+      "engines": [
+        "qchem"
+      ],
+      "cuda": false,
+      "mode": "reconstructed example",
+      "description": "New Diels–Alder seed. Verify the Q-Chem stationary point and use PyA3EDA for the fragment decomposition.",
+      "doi": "10.26434/chemrxiv.15013226/v1"
+    },
+    "eda-cyclohex3ene1carbaldehyde": {
+      "id": "eda-cyclohex3ene1carbaldehyde",
+      "case": "EDA",
+      "paper": "lewis",
+      "title": "BF3 example · cyclohex3ene1carbaldehyde",
+      "version": "1.0.0",
+      "revision": "a81ba9fcb98e0b9682f8e0b4ea6f8649ed3c6435631b0351a20ca879ac91831b",
+      "seed": "cyclohex3ene1carbaldehyde.xyz",
+      "frames": 1,
+      "formula": "C7H10O",
+      "charge": 0,
+      "multiplicity": 1,
+      "steps": 3,
+      "engines": [
+        "qchem"
+      ],
+      "cuda": false,
+      "mode": "reconstructed example",
+      "description": "New Diels–Alder seed. Verify the Q-Chem stationary point and use PyA3EDA for the fragment decomposition.",
+      "doi": "10.26434/chemrxiv.15013226/v1"
+    },
+    "eda-postts-bf3-cyclohex3ene1carbaldehyde": {
+      "id": "eda-postts-bf3-cyclohex3ene1carbaldehyde",
+      "case": "EDA",
+      "paper": "lewis",
+      "title": "BF3 example · postTS_bf3-cyclohex3ene1carbaldehyde",
+      "version": "1.0.0",
+      "revision": "784bc02779e5434583f63807f39cb6dd7559030e687f4dbd719facbbe54bf3e7",
+      "seed": "postTS_bf3-cyclohex3ene1carbaldehyde.xyz",
+      "frames": 1,
+      "formula": "C7H10BF3O",
+      "charge": 0,
+      "multiplicity": 1,
+      "steps": 3,
+      "engines": [
+        "qchem"
+      ],
+      "cuda": false,
+      "mode": "reconstructed example",
+      "description": "New Diels–Alder seed. Verify the Q-Chem stationary point and use PyA3EDA for the fragment decomposition.",
+      "doi": "10.26434/chemrxiv.15013226/v1"
+    },
+    "eda-prets-bf3-prop2enal": {
+      "id": "eda-prets-bf3-prop2enal",
+      "case": "EDA",
+      "paper": "lewis",
+      "title": "BF3 example · preTS_bf3-prop2enal",
+      "version": "1.0.0",
+      "revision": "e4c26612e82ec53c1986857e6af8b0c75232f971cb7ccdcfd7825fef78bc9421",
+      "seed": "preTS_bf3-prop2enal.xyz",
+      "frames": 1,
+      "formula": "C3H4BF3O",
+      "charge": 0,
+      "multiplicity": 1,
+      "steps": 3,
+      "engines": [
+        "qchem"
+      ],
+      "cuda": false,
+      "mode": "reconstructed example",
+      "description": "New Diels–Alder seed. Verify the Q-Chem stationary point and use PyA3EDA for the fragment decomposition.",
+      "doi": "10.26434/chemrxiv.15013226/v1"
+    },
+    "eda-prop2enal": {
+      "id": "eda-prop2enal",
+      "case": "EDA",
+      "paper": "lewis",
+      "title": "BF3 example · prop2enal",
+      "version": "1.0.0",
+      "revision": "8dc0347486d02ecf38b3ea2c89bc66a164c87af42a78158ca6730e355f0f0443",
+      "seed": "prop2enal.xyz",
+      "frames": 1,
+      "formula": "C3H4O",
+      "charge": 0,
+      "multiplicity": 1,
+      "steps": 3,
+      "engines": [
+        "qchem"
+      ],
+      "cuda": false,
+      "mode": "reconstructed example",
+      "description": "New Diels–Alder seed. Verify the Q-Chem stationary point and use PyA3EDA for the fragment decomposition.",
+      "doi": "10.26434/chemrxiv.15013226/v1"
+    },
+    "eda-ts-bf3-tscomplex": {
+      "id": "eda-ts-bf3-tscomplex",
+      "case": "EDA",
+      "paper": "lewis",
+      "title": "BF3 example · ts_bf3-tscomplex",
+      "version": "1.0.0",
+      "revision": "65adef08fff7d5709ccc6a912a6c7dad91ae2e81e80ae8a4e81e365e1aadb783",
+      "seed": "ts_bf3-tscomplex.xyz",
+      "frames": 1,
+      "formula": "C7H10BF3O",
+      "charge": 0,
+      "multiplicity": 1,
+      "steps": 3,
+      "engines": [
+        "qchem"
+      ],
+      "cuda": false,
+      "mode": "reconstructed example",
+      "description": "New Diels–Alder seed. Verify the Q-Chem stationary point and use PyA3EDA for the fragment decomposition.",
+      "doi": "10.26434/chemrxiv.15013226/v1"
+    },
+    "eda-tscomplex": {
+      "id": "eda-tscomplex",
+      "case": "EDA",
+      "paper": "lewis",
+      "title": "BF3 example · tscomplex",
+      "version": "1.0.0",
+      "revision": "398e9994dfe08d2ca0cb6f5dd0512bcb6b7498b24e86ef01b78127840c4c932a",
+      "seed": "tscomplex.xyz",
+      "frames": 1,
+      "formula": "C7H10O",
+      "charge": 0,
+      "multiplicity": 1,
+      "steps": 3,
+      "engines": [
+        "qchem"
+      ],
+      "cuda": false,
+      "mode": "reconstructed example",
+      "description": "New Diels–Alder seed. Verify the Q-Chem stationary point and use PyA3EDA for the fragment decomposition.",
+      "doi": "10.26434/chemrxiv.15013226/v1"
+    }
+  }
+}

@@ -1,0 +1,242 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<title>Sterling Lab · ChemRefine workflow library</title>
+<style>
+*{box-sizing:border-box}
+:root{--ink:#122d3e;--deep:#123747;--slate:#495f71;--accent:#057563;--line:#d4dfdf;--off:#f2f6f5;--paper:#fff;--muted:#58717b}
+body{margin:0;font:15px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif;color:var(--ink);background:var(--off)}
+button,select,input{font:inherit;color:inherit}
+button,a.btn,select,input{border:1px solid #acbfc4;border-radius:8px;background:white;padding:9px 13px;text-decoration:none;cursor:pointer}
+input{cursor:text}
+button:hover,a.btn:hover{background:#e7f6ef;border-color:#6c998e}
+:focus-visible{outline:3px solid #f0af45;outline-offset:3px}
+a{color:#006b65;text-underline-offset:3px}
+header{background:var(--deep);color:#f8fcff}
+nav,.wrapper,.intro,footer{max-width:1480px;margin:0 auto;padding:20px clamp(16px,4vw,66px)}
+nav,.actions,.row,.brand{display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+nav,.row{justify-content:space-between}
+nav{padding-bottom:12px}
+.brand{font-weight:680;font-size:18px;letter-spacing:-.5px}
+.brand svg{width:32px;height:32px}
+.brand span{color:#b4d6de;padding-left:13px;border-left:1px solid #527481;font-size:14px;font-weight:500;letter-spacing:0}
+nav a{color:#e4f5ef;text-decoration:none;font-size:14px;font-weight:600}
+nav a:hover{text-decoration:underline}
+.intro{padding-top:8px;padding-bottom:25px}
+h1{font-size:clamp(28px,3.6vw,47px);letter-spacing:-1.6px;font-weight:560;margin:0}
+.intro p{margin:3px 0;color:#c7dde2;font-size:16px}
+.wrapper{padding-top:22px}
+.tools{display:grid;grid-template-columns:2fr 1fr 1fr;gap:12px;margin-bottom:19px}
+.tools input,.tools select{width:100%;height:45px;min-width:0}
+.columns{display:grid;grid-template-columns:minmax(355px,0.89fr) minmax(428px,1.35fr);align-items:start;gap:20px}
+aside,article{border:1px solid var(--line);border-radius:12px;background:var(--paper);min-width:0;overflow:hidden}
+.titlebar{padding:15px 18px;border-bottom:1px solid var(--line);font-weight:650;font-size:16px}
+#count,#kind,.dim,small{color:var(--slate);font-size:13px;font-weight:450}
+#entries{overflow:auto;max-height:max(460px,calc(100vh - 365px));overscroll-behavior:contain}
+.entry{display:flex;align-items:center;gap:13px;text-align:left;width:100%;padding:15px 14px;border:0;border-bottom:1px solid #e6eded;border-radius:0;line-height:1.32}
+.entry[aria-current=true]{background:#e4f4ee;box-shadow:inset 4px 0 var(--accent)}
+.entry>span:first-child{flex:0 0 41px;text-align:center;padding:8px 3px;border:1px solid #c1d8d3;background:#f6fbf9;color:var(--accent);border-radius:8px;font-weight:700;font-size:13px}
+.entry b{display:block;font-size:14px;font-weight:650}
+.entry small{display:block;margin-top:4px}
+.entry .arrow{margin-left:auto;color:var(--accent);font-size:22px}
+#detail{padding:22px 25px 24px}
+#kind{text-transform:uppercase;letter-spacing:1.4px;font-size:11.5px;font-weight:710;color:var(--accent)}
+h2{font-size:clamp(23px,2.1vw,32px);letter-spacing:-0.8px;line-height:1.17;margin:10px 0 12px;font-weight:630}
+h3{font-size:16px;font-weight:670;margin:22px 0 9px}
+p{margin:8px 0 12px}
+#citation a{font-size:13px;display:inline-block;margin:0 14px 3px 0}
+#summary,#method{font-size:14px;color:var(--slate)}
+button.primary{background:var(--accent);border:1px solid var(--accent);color:white;font-weight:650}
+button.primary:hover{background:#03594c}
+.actions{margin-top:16px;gap:9px}
+.actions button{font-size:14px}
+#back{border:none;font-size:13px;padding:4px 0;color:#006b65}
+#command{margin-top:17px;display:flex;gap:9px;align-items:center;background:#f0f5f5;border-radius:8px;padding:11px;flex-wrap:wrap}
+code,pre{font-family:ui-monospace,Consolas,monospace}
+code{overflow-wrap:anywhere;font-size:13px}
+#command button{margin-left:auto;padding:5px 8px;font-size:12px}
+#note{border-left:3px solid #c89652;padding:8px 14px;color:#58452b;background:#fdf8ee;font-size:14px;line-height:1.55;margin-top:20px}
+#members{border-top:1px solid var(--line)}
+.member{background:white;border:0;border-bottom:1px solid var(--line);border-radius:0;text-align:left;padding:12px 3px;display:flex;gap:9px;justify-content:space-between;align-items:center;width:100%}
+.member span{font-weight:600;font-size:14px}
+.member small{flex:0 0 auto;text-align:right}
+#preview select{max-width:100%;font-size:13px}
+pre{background:#f2f6f7;padding:14px 18px;max-height:440px;overflow:auto;font-size:12.5px;line-height:1.65;border-radius:8px;white-space:pre-wrap;overflow-wrap:anywhere}
+details{margin-top:16px;font-size:13px}
+summary{color:var(--accent);font-size:14px;font-weight:650;cursor:pointer}
+table{width:100%;border-collapse:collapse;margin:10px 0}
+th,td{text-align:left;border-bottom:1px solid var(--line);padding:8px 5px;vertical-align:top}
+th{color:var(--muted)}
+td:nth-child(2),th:nth-child(2){text-align:right;font-variant-numeric:tabular-nums}
+footer{padding-top:0;font-size:13px;color:var(--slate)}
+footer details{max-width:1000px}
+[hidden]{display:none!important}
+.pills{display:flex;gap:6px}
+.pills button{border-radius:7px;padding:6px 9px;font-size:13px;font-weight:540}
+.pills [aria-pressed=true]{color:white;background:var(--deep);border-color:var(--deep)}
+#problem{padding:15px}
+@media(max-width:880px){.columns{grid-template-columns:1fr}.tools{grid-template-columns:1fr 1fr}.tools input{grid-column:span 2}#entries{max-height:270px}.titlebar{padding:12px}#detail{padding:16px}.intro p{font-size:14px}.member small{max-width:40%}}
+@media(max-width:450px){.tools{grid-template-columns:1fr}.tools input{grid-column:auto}.tools input,.tools select{height:41px}.wrapper{padding:12px}.intro{padding-bottom:16px}nav a{font-size:12px}.entry{padding:12px}.titlebar{gap:6px}.pills button{font-size:12px;padding:5px 7px}.entry small{font-size:12px}#entries{max-height:220px}h1{letter-spacing:-1px}.member{flex-wrap:wrap}.member small{text-align:left;max-width:100%}.actions button{font-size:13px}}
+</style></head>
+<body>
+<header>
+<nav><div class="brand"><svg viewBox="0 0 36 36" fill="none" stroke="#7fe4c9" stroke-width="2.6" aria-hidden="true"><path d="M17 4 5 11v14l12 7 12-7V11L17 4ZM5 11l12 7 12-7M17 18v14"/><circle cx="17" cy="18" r="4" fill="#123747"/><circle cx="29" cy="11" r="3.5" fill="#eafff7"/></svg>ChemRefine <span>Workflow library</span></div>
+<a href="https://github.com/quac88/ChemRefine/tree/sterling-lab/publications/sterling" target="_blank" rel="noopener noreferrer">Public project ↗</a></nav>
+<div class="intro"><h1>Sterling Lab workflows</h1><p id="totals">Loading the offline collection…</p></div></header>
+<main class="wrapper">
+<div class="tools">
+<input type="search" id="search" aria-label="Search workflows" placeholder="Search by molecule, method, ID or DOI">
+<select id="paper" aria-label="Filter by paper"><option value="">All publications</option></select>
+<select id="engine" aria-label="Filter by engine"><option value="">All engines</option></select>
+</div>
+<p id="problem" role="alert" hidden></p>
+<div class="columns">
+<aside>
+<div class="row titlebar"><div class="pills"><button id="cases" aria-pressed="true">Cases</button><button id="papers" aria-pressed="false">Papers</button><button id="jobs" aria-pressed="false">Individual</button></div><span id="count" role="status"></span></div>
+<div id="entries" aria-label="Matching studies"></div>
+</aside>
+<article id="detail" aria-live="polite">
+<div class="row"><span id="kind"></span><button id="back" hidden>Back to case</button></div>
+<h2 id="name"></h2><p id="summary"></p>
+<div id="citation"></div>
+<div class="actions"><button class="primary" id="download">Download inputs</button><button id="bundle">Full database ZIP ↗</button></div>
+<div id="command"><code id="cli"></code><button id="copy">Copy command</button></div>
+<p id="note" hidden></p>
+<p id="method"></p>
+<details id="metrics" hidden><summary id="refTitle"></summary><table><thead><tr><th>Observable</th><th>Reference</th><th>Unit</th></tr></thead><tbody id="targets"></tbody></table></details>
+<div id="children"><h3>Included workflows</h3><div id="members"></div></div>
+<div id="preview" hidden><div class="row"><h3>Input files</h3><select id="asset" aria-label="Choose input file"></select></div>
+<pre id="text"></pre></div>
+</article>
+</div>
+</main>
+<footer><p>Downloads contain original workflow definitions and attributed research data. ACS-derived data carry CC BY-NC 4.0. Preprints and teaching examples are marked. No jobs run here.</p><details><summary>How to use the collection</summary><p>Open one input.yaml in ChemRefine 2.0.0.dev4 or use the selected ZIP as a ready working directory with the included runner. The full project ZIP includes the database. Review templates, choose installed engines, and set local executable paths before running. Results depend on method and geometry. See METHODS.md and NOTICE.md in each archive.</p></details></footer>
+<noscript>For the interactive view, enable JavaScript or read WORKFLOWS.md in the downloadable study.</noscript>
+<script id="packed" type="application/octet-stream">__DATA__</script>
+<script>
+"use strict";
+const el=id=>document.getElementById(id);
+const enc=new TextEncoder();
+const node=(tag,text,klass="")=>{const x=document.createElement(tag);x.textContent=text;if(klass)x.className=klass;return x};
+const num=(n,width)=>Array.from({length:width},(_,k)=>(n>>>(8*k))&255);
+const crcTable=Array.from({length:256},(_,i)=>{let c=i; for(let n=0;n<8;n++)c=(c>>>1)^((c&1)?0xedb88320:0);return c>>>0});
+function zip(files){
+  // UTF-8 STORE entries, fixed DOS date, new Blob per request.
+  let count=0, pos=0, length=0;
+  const parts=[],central=[];
+  for(const [k,txt] of Object.entries(files)){
+    const data=enc.encode(txt), name=enc.encode(k);
+    let crc=0xffffffff;
+    for(const v of data)crc=(crc>>>8)^crcTable[(crc^v)&255];
+    const shared=[20,0,0,8,0,0,0,0,33,0,...num(crc^0xffffffff,4),...num(data.length,4),...num(data.length,4),...num(name.length,2),0,0];
+    const h=new Uint8Array([80,75,3,4,...shared,...name]);
+    const c=new Uint8Array([80,75,1,2,20,0,...shared,...Array(10).fill(0),...num(pos,4),...name]);
+    parts.push(h,data);central.push(c);length+=c.length;pos+=h.length+data.length;count++;
+  }
+  return new Blob([...parts,...central,new Uint8Array([80,75,5,6,0,0,0,0,...num(count,2),...num(count,2),...num(length,4),...num(pos,4),0,0])],{type:"application/zip"});
+}
+async function init(){
+ const bin=atob(el("packed").textContent.trim());
+ const compressed=Uint8Array.from(bin,x=>x.charCodeAt(0));
+ const stream=new Blob([compressed]).stream().pipeThrough(new DecompressionStream("gzip"));
+ const {digests,assets,extras,docs}=await new Response(stream).json();
+ const data=JSON.parse(docs["index.json"]);
+ const G=data.groups,W=data.workflows,items={...G,...W};
+ let tab="cases",selected="C1";
+ const members=k=>W[k]?[k]:Array.from(new Set(G[k].children.flatMap(members)));
+ const papers=G.sterling.children;
+ const cases=papers.flatMap(k=>G[k].children);
+ const all=Object.keys(W);
+ const reach=Object.fromEntries(Object.keys(items).map(k=>[k,members(k)]));
+ const ids=tab=>tab==="cases"?cases:tab==="papers"?["sterling",...papers]:all;
+ function pick(k){selected=k;draw(false);if(window.innerWidth<=880) el("detail").scrollIntoView({block:"start"})}
+ function publisher(k){return W[k]?W[k].paper:G[k].kind==="paper"?k:G[k].paper}
+ function addLink(text,url){const a=node("a",text+" ↗");a.href=url;a.target="_blank";a.rel="noopener noreferrer";el("citation").append(a)}
+ function matches(k){
+   const paper=el("paper").value;
+   if(paper&&publisher(k)!==paper)return false;
+   const engine=el("engine").value;
+   const q=el("search").value.toLowerCase().trim().split(/\s+/);
+   return reach[k].some(id=>{
+     const job=W[id];if(engine&&!job.engines.includes(engine))return false;
+     const group=G[job.paper];
+     const keywords=[k,items[k].title,id,job.case,job.title,job.description,job.formula,job.mode,job.seed,job.engines.join(" "),group.title,job.doi,group.data_doi,assets[id]["input.yaml"],...Object.entries(assets[id]).filter(([p])=>p.endsWith(".inp")||p.endsWith(".in")).map(a=>a[1])].join(" ").toLowerCase();
+     return q.every(s=>keywords.includes(s))
+   });
+ }
+ function show(k){
+   const item=items[k],job=W[k],paper=G[publisher(k)],ref=G[job?job.case:k].reference;
+   const n=reach[k].length;
+   el("kind").textContent=(job?job.case+" / "+k:(item.kind==="case"?k+" · ":"")+"Unified "+item.kind);
+   el("name").textContent=item.title;
+   el("summary").textContent=job?job.description:item.purpose;
+   el("citation").replaceChildren();
+   if(paper){addLink(paper.title,"https://doi.org/"+paper.doi);addLink(paper.id==="hydrogen"?"Inputs and data":"Supporting files",paper.id==="hydrogen"?"https://github.com/SHFernando/Pauli-exclusion-in-H2-H-barrier":"https://doi.org/"+paper.data_doi)}
+   el("back").hidden=!job;el("back").onclick=()=>{tab="cases";pick(job.case)};
+   el("download").textContent=job?"Download workflow":"Download "+n+" workflows";
+   el("cli").textContent="python study.py copy "+k+" my-"+k.toLowerCase();
+   el("copy").textContent="Copy command";
+   el("note").hidden=!ref;
+   el("note").textContent=ref?ref.note:"";
+   el("method").textContent=job?[job.mode,job.frames+" input frame"+(job.frames===1?"":"s"),job.steps+" steps",job.engines.join(", "),job.cuda?"CUDA":"CPU"].join(" · "):n+" individual workflows. Each gets its own folder.";
+   el("targets").replaceChildren();el("metrics").open=false;
+   const targets=(ref?.quantities||[]).filter(m=>!job||m.terms.some(t=>t[0]===k));
+   el("metrics").hidden=!targets.length;el("refTitle").textContent="Reference checks ("+targets.length+")";
+   for(const m of targets){const r=node("tr","");r.append(node("td",m.name),node("td",m.reference===null?"—":String(m.reference)),node("td",m.unit));el("targets").append(r)}
+   el("children").hidden=!!job;el("members").replaceChildren();el("preview").hidden=!job;
+   if(!job){
+     for(const child of item.children){const x=items[child],b=node("button","","member");b.append(node("span",x.title),node("small",W[child]?(x.steps+" steps · "+(x.cuda?"CUDA":"CPU")):reach[child].length+" workflows"));b.onclick=()=>{tab=W[child]?"jobs":x.kind==="case"?"cases":"papers";if(!matches(child)){el("search").value="";el("engine").value=""}pick(child)};el("members").append(b)}
+   }else{
+     const files=Object.keys(assets[k]);el("asset").replaceChildren();
+     for(const name of files)el("asset").add(new Option(name,name));
+     el("asset").value="input.yaml";el("asset").onchange=()=>{el("text").textContent=assets[k][el("asset").value]};el("asset").onchange()
+   }
+   el("download").onclick=()=>{
+     const files={...docs};
+     for(const id of reach[k]){for(const [path,content] of Object.entries(assets[id]))files["workflows/"+id+"/"+path]=content}
+     const checks=Object.fromEntries(reach[k].map(id=>[id,digests[id]]));
+     files["workflows/study.json"]=JSON.stringify({root:data.root,selection:k,workflows:checks},null,2)+"\n";
+     files["README.md"]="# "+item.title+"\n\nExtract the complete ZIP and open a workflow's input.yaml in ChemRefine 2.0.0.dev4. Files are grouped under workflows/. See NOTICE.md for source licenses and METHODS.md for scientific checks.\n\nThis subset is already a working copy. After installing ChemRefine, open a terminal here and use the following commands. Planning never launches a job.\n\n    python study.py plan workflows\n    python study.py resume workflows --only "+reach[k][0]+"\n    python study.py report workflows --json\n\nFor ORCA or Q-Chem, set the appropriate executable before running. For example, use python study.py configure workflows --orca /absolute/path/to/orca. Review your software and compute budget first. Omitting --only runs the entire selection.\n\nThe full archive supplies the original database for the install, verify and copy commands. [Get the database](https://github.com/quac88/ChemRefine/tree/sterling-lab/publications/sterling).\n";
+     const relevant=job?[job.case]:cases.filter(c=>c===k||G[c].paper===k||k==="sterling");
+     for(const c of relevant)for(const r of G[c].resources||[])files[r.path]=extras[r.path];
+     const url=URL.createObjectURL(zip(files));const a=node("a","");a.href=url;a.download="sterling-"+k.toLowerCase()+".zip";a.click();setTimeout(()=>URL.revokeObjectURL(url),5000)
+   };
+ }
+ function draw(reset=true){
+   for(const id of ["cases","papers","jobs"])el(id).setAttribute("aria-pressed",String(id===tab));
+   const keys=ids(tab).filter(matches);
+   el("count").textContent=keys.length+" of "+ids(tab).length;
+   if(reset||!keys.includes(selected))selected=keys[0];
+   const container=el("entries"),y=container.scrollTop;
+   container.replaceChildren();
+   for(const k of keys){
+     const item=items[k],job=W[k],b=node("button","","entry");
+     b.setAttribute("aria-current",String(k===selected));
+     const info=node("span","");
+     info.append(node("b",item.title),node("small",job?k+" · "+(job.cuda?"CUDA":"CPU"):reach[k].length+" workflows · "+(item.kind==="case"?G[item.paper].publication:item.id)));
+     b.append(node("span",job?item.case:item.kind==="case"?k:item.kind==="collection"?"ALL":String(papers.indexOf(k)+1).padStart(2,"0")),info,node("span","›","arrow"));
+     b.onclick=()=>pick(k);container.append(b)
+   }
+   el("detail").hidden=!keys.length;
+   if(!keys.length){container.append(node("p","No matches. Change the search or filters.","titlebar"));return}
+   container.scrollTop=reset?0:y;
+   const active=container.querySelector('[aria-current="true"]');
+   if(active&&(active.offsetTop-container.offsetTop<container.scrollTop||active.offsetTop-container.offsetTop+active.offsetHeight>container.scrollTop+container.clientHeight))container.scrollTop=active.offsetTop-container.offsetTop;
+   show(selected)
+ }
+ for(const p of papers)el("paper").add(new Option(G[p].title,p));
+ for(const e of Array.from(new Set(all.flatMap(k=>W[k].engines))).sort())el("engine").add(new Option(e,e));
+ for(const id of ["cases","papers","jobs"])el(id).onclick=()=>{tab=id;draw()};
+ for(const id of ["search","paper","engine"])el(id).oninput=()=>draw();
+ el("copy").onclick=async()=>{try{await navigator.clipboard.writeText(el("cli").textContent);el("copy").textContent="Copied"}catch{const range=document.createRange();range.selectNodeContents(el("cli"));getSelection().removeAllRanges();getSelection().addRange(range);el("copy").textContent="Select and copy"}};
+ el("bundle").onclick=()=>{location.href="https://github.com/quac88/ChemRefine/archive/refs/heads/sterling-lab.zip"};
+ el("totals").textContent=all.length+" calculations in "+cases.length+" cases from four journal papers and two preprints. Browse, inspect and download without running a job.";
+ draw();
+}
+init().catch(e=>{el("problem").hidden=false;el("problem").textContent="Open this file in a current browser, or use WORKFLOWS.md in the database ZIP. "+e.message});
+</script>
+</body></html>

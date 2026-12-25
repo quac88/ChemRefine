@@ -17,6 +17,19 @@
 
 # ChemRefine
 
+## Sterling Lab publication collection
+
+[Open the study guide](publications/sterling/README.md) or
+[browse the workflow index](publications/sterling/WORKFLOWS.md).
+The collection contains 150 individual calculations, 15 scientific cases,
+six publication workflows and one combined project. Two studies are preprints.
+For offline search and individual downloads, extract the
+[project ZIP](https://github.com/quac88/ChemRefine/archive/refs/heads/sterling-lab.zip)
+and open `publications/sterling/Browse.html`. The separate research data
+retain their [source licenses](publications/sterling/NOTICE.md).
+
+## About ChemRefine
+
 <!-- --8<-- [start:hero] -->
 Automated, interoperable manager for computational-chemistry workflows.
 ChemRefine chains quantum-chemistry and machine-learned-potential steps into a

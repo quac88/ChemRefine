@@ -1,0 +1,3 @@
+THRESH            = 14
+SCFMI_MODE        = 1
+SCFMI_FREEZE_SS   = 1
