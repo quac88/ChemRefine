@@ -26,6 +26,17 @@ chemrefine run input.yaml --dry-run          # validate + describe; submit nothi
 | `rebuild-cache` | `CONFIG [TARGET]` | Rebuild one step's cache from outputs already on disk (parse only, no submission). The steps after it are then re-reported from their caches, stopping quietly at the first one that no longer matches the configuration. |
 | `rebuild-nms` | `CONFIG [TARGET]` | Re-resolve the NMS step from outputs already on disk (parse only, no submission). With no TARGET it finds the step setting `nms: true` rather than the last one. Round 1 is re-parsed and its displaced children re-read from their `attemptK/`, so re-resolving costs a read rather than a re-run of the frequencies. The steps after it are re-reported from their caches, like `rebuild-cache`. |
 
+## Execution history and recovery
+
+| Command | Argument(s) | What it does |
+| --- | --- | --- |
+| `history` | `CONFIG [--run-id ID] [--limit N] [--json]` | Read recent runs and every unresolved submission. The default limit is 20 runs, with a range of 1–100. A run ID includes attempt and task details. |
+| `reconcile` | `CONFIG [--confirm-inactive ATTEMPT_ID] [--json]` | Recheck pending submissions under the run lock. Only confirm an exact attempt after independently verifying it has stopped. |
+
+Neither command submits calculations. Check the [recovery guide](executions.md)
+before confirming an attempt. For temporary cloud workers, see
+[cloud recovery](cloud.md#recover-existing-workers).
+
 ## Workflow library and compute profiles
 
 | Command | Purpose |

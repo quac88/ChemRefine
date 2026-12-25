@@ -22,6 +22,7 @@ import errno
 import json
 import logging
 import os
+import secrets
 import signal
 import socket
 import threading
@@ -35,7 +36,7 @@ from typing import NamedTuple, NoReturn
 import numpy as np
 from ase import Atoms
 
-from chemrefine import filtering, ids, io, slurm
+from chemrefine import execution, execution_history, filtering, ids, io, slurm
 from chemrefine.config import Config, StepConfig
 from chemrefine.engines import preflight_backends, preflight_steps
 from chemrefine.errors import ConfigError, NoUsableCacheError, OutputTreeError, RunLockError
@@ -335,7 +336,7 @@ def _reclaim_stale(lock: Path, holder: _Holder) -> bool:
     Reclaiming by ``unlink()`` would be a race: two drivers that both probed the same dead
     pid could interleave — A unlinks, A creates, B unlinks *A's fresh lock*, B creates — and
     both acquire, which is the one state the lock exists to prevent. ``os.replace`` moves
-    the inode to a per-pid claim name instead: exactly one process wins the rename (atomic
+    the inode to a unique claim name instead: exactly one process wins the rename (atomic
     on POSIX, and on NFS where this tree lives), and the loser sees
     :class:`FileNotFoundError` and re-reads whatever now holds the path. Any other refusal
     of the rename — a sticky directory guarding another account's lock, a read-only
@@ -355,7 +356,7 @@ def _reclaim_stale(lock: Path, holder: _Holder) -> bool:
     to do about it, where a next pass would link this driver's own lock into the path it
     emptied, beside the driver it swept up.
     """
-    claim = lock.with_name(f"{RUN_LOCK_NAME}.reclaim.{os.getpid()}")
+    claim = _claim_path(lock, "reclaim")
     with io.tree_write(lock):
         try:
             lock.replace(claim)
@@ -503,6 +504,17 @@ wrote. What :func:`run_lock` asks to tell its own lock, taken further out, from 
 driver's."""
 
 
+_THREADS: dict[Path, threading.Thread] = {}
+"""The owning thread of each locally held lock. A PID can run independent drivers."""
+
+
+def _claim_path(lock: Path, operation: str) -> Path:
+    """Give each attempt its own file, including across hosts sharing a PID."""
+    # Between link and cleanup the claim is a second name for the live lock.
+    # Reusing it would overwrite that lock before the next link was even tried.
+    return lock.with_name(f"{RUN_LOCK_NAME}.{operation}.{os.getpid()}.{secrets.token_hex(12)}")
+
+
 @contextlib.contextmanager
 def run_lock(output_dir: Path) -> Generator[None]:
     """Hold ``output_dir`` for one driver; raise :class:`RunLockError` if another has it.
@@ -529,7 +541,7 @@ def run_lock(output_dir: Path) -> Generator[None]:
     a container, whose pid is another process's number outside it, or no process's. Either
     lock is treated as live, and the error says to delete it once its run is known dead.
 
-    **The record and the lock are one operation.** The record is written to a per-pid
+    **The record and the lock are one operation.** The record is written to a unique
     claim beside the lock and *linked* into place, so the lock never exists without a
     complete record from this program. Created empty and written afterwards, it could:
     a full disk at that instant would leave a 0-byte lock the ownership-checked release
@@ -540,7 +552,7 @@ def run_lock(output_dir: Path) -> Generator[None]:
     **Reclaim is an atomic rename, and release is ownership-checked.** Deleting a stale lock
     with ``unlink()`` would let two drivers that both probed the same dead pid interleave —
     one deleting the other's freshly created lock — and both acquire; :func:`_reclaim_stale`
-    renames the stale lock to a per-pid claim instead, so exactly one process wins, and
+    renames the stale lock to a unique claim instead, so exactly one process wins, and
     verifies the claim against the record that justified it in case a fresh lock was swept
     up in the window. The release mirrors it: unlinking whatever sits at the lock path would
     let a driver whose lock was deleted out from under it (the error message's own advice,
@@ -551,7 +563,7 @@ def run_lock(output_dir: Path) -> Generator[None]:
     is on its way out it is logged beside it instead (:func:`chemrefine.io.cleanup`), so a
     SIGTERM's ``143`` stays ``143``.
 
-    **Reentrant within the process that holds it**: :func:`chemrefine.recovery.execute`
+    **Reentrant on the thread that holds it**: :func:`chemrefine.recovery.execute`
     takes the lock around a whole action — ``run``'s cache invalidation mutates the tree
     *before* :func:`run` starts — and :func:`run` takes it again for callers that drive the
     pipeline directly. The inner acquisition finds the lock among the ones this process
@@ -570,10 +582,14 @@ def run_lock(output_dir: Path) -> Generator[None]:
     with _sigterm_unwinds():
         lock = output_dir / RUN_LOCK_NAME
         mine = _HELD.get(lock)
-        if mine is not None and mine.pid == os.getpid() and _lock_holder(lock) == mine:
-            # Ours, taken further out — see "reentrant within the process" above. The pid
-            # is asked as well as the table: a forked child inherits its parent's table
-            # and holds nothing.
+        if (
+            mine is not None
+            and mine.pid == os.getpid()
+            and _THREADS.get(lock) is threading.current_thread()
+            and _lock_holder(lock) == mine
+        ):
+            # A forked child inherits the tables. Another thread shares them.
+            # Neither is the driver that acquired this claim.
             yield
             return
         with io.tree_write(output_dir):
@@ -587,7 +603,7 @@ def run_lock(output_dir: Path) -> Generator[None]:
         # Complete on disk before the lock exists — see "the record and the lock are one
         # operation" above. `os.link` is the fail-if-exists primitive `_reclaim_stale`
         # already relies on; exactly one claimant's link lands.
-        claim = lock.with_name(f"{RUN_LOCK_NAME}.claim.{me.pid}")
+        claim = _claim_path(lock, "claim")
         try:
             io.write_tree_file(claim, json.dumps(me.record()))
             _link_claim(claim, lock, output_dir)
@@ -596,6 +612,7 @@ def run_lock(output_dir: Path) -> Generator[None]:
                 io.remove_tree_file(claim)
             raise
         _HELD[lock] = me
+        _THREADS[lock] = threading.current_thread()
         try:
             # Linked, the claim is a second name for the lock's record. Removed inside the
             # release's guard, so a refusal here still lets go of the lock just taken.
@@ -606,10 +623,14 @@ def run_lock(output_dir: Path) -> Generator[None]:
             # back-to-back runs in one process (tests, notebooks) must each acquire cleanly.
             # Only while the file is still ours — see "release is ownership-checked".
             if _HELD.get(lock) is me:
+                del _THREADS[lock]
                 del _HELD[lock]
-            with io.cleanup():
-                if _lock_holder(lock) == me:
-                    io.remove_tree_file(lock)
+                # A replacement driver in the same process could write the same
+                # PID and timestamp after an operator removed the original lock.
+                with io.cleanup():
+                    # A child can unwind the context it inherited at fork.
+                    if me.pid == os.getpid() and _lock_holder(lock) == me:
+                        io.remove_tree_file(lock)
 
 
 def require_no_live_jobs(config: Config) -> None:
@@ -647,6 +668,7 @@ def require_no_live_jobs(config: Config) -> None:
     a long-lived tree from re-probing long-drained ids on every resume — and, once the
     kernel recycles a dead pid, from refusing a run over a process that was never ours.
     """
+    execution_history.guard(config)
     hostname = socket.gethostname()
     visited: list[Path] = []
     scheduled: dict[str, Path] = {}
@@ -758,6 +780,15 @@ def _write_step_csv(config: Config, step_cfg: StepConfig, state: PipelineState) 
     )
 
 
+@contextlib.contextmanager
+def _driver(config: Config) -> Generator[None]:
+    """Fence previous work before opening a journal for a direct pipeline invocation."""
+    with run_lock(config.output_dir):
+        require_no_live_jobs(config)
+        with execution.recording(config, "pipeline"):
+            yield
+
+
 def run(config: Config, plan: RunPlan | None = None) -> list[StepOutcome]:
     """Run every step in order; return the per-step outcomes.
 
@@ -774,10 +805,7 @@ def run(config: Config, plan: RunPlan | None = None) -> list[StepOutcome]:
     archiving and resubmitting this one's in-flight work.
     """
     plan = plan if plan is not None else RunPlan()
-    with run_lock(config.output_dir):
-        # Lock first, fence second: the lock answers for live *drivers*, the fence for a
-        # dead driver's live *jobs* — and it must run before anything mutates the tree.
-        require_no_live_jobs(config)
+    with _driver(config):
         logger.info(
             "config: max_cores=%d, max_gpus=%s, output_dir=%s",
             config.max_cores,
@@ -851,6 +879,7 @@ def run(config: Config, plan: RunPlan | None = None) -> list[StepOutcome]:
             # actually completed — otherwise the halted step's cached successes are
             # missing from steps.csv.
             _write_step_csv(config, step_cfg, outcome.state)
+            execution.step_finished(step_cfg, mode, outcome)
             state = outcome.state
             # Single halt point, reached by every mode: an on_failure=stop step with
             # pending failures stops the run here, after its successes are cached and

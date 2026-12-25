@@ -30,6 +30,7 @@ Config → bootstrap → run_step (cache | engine lifecycle) → filtering → P
 - [Normal-Mode Sampling](nms.md) — engine-independent two-round NMS coordinator
 - [Filtering](filtering.md) — survivor selection
 - [Recovery Actions](recovery.md) — the `run` / `resume` / `rerun…` dispatcher
+- [Execution history](executions.md) — inspect runs and reconcile unresolved submissions
 
 ## Engines
 

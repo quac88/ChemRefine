@@ -122,6 +122,29 @@ def test_run_batch_submits_one_job_per_structure(submit_mock, _finished_jobs, tm
         )
 
 
+@pytest.mark.parametrize("array", [False, True])
+def test_repeated_live_scheduler_id_stops_submissions_and_preserves_leases(tmp_path, array):
+    """A bad wrapper must never let two submissions share one charge and completion."""
+    engine = _FakeJobEngine()
+    ctx = _ctx(tmp_path, ids=tuple("01234"), dispatch="slurm", slurm_array=array)
+    inputs = engine.prepare(ctx)
+    submit = "submit_array" if array else "submit"
+    with (
+        patch.object(dispatch, "sbatch_available", return_value=True),
+        patch("chemrefine.slurm.script._MAX_ARRAY_SIZE", 1),
+        patch.object(slurm, submit, return_value="902") as launch,
+        patch.object(slurm, "wait_for_jobs") as wait,
+        patch.object(slurm, "finished_jobs", side_effect=set) as poll,
+        pytest.raises(JobSubmissionError, match="duplicate active job ID 902"),
+    ):
+        _execution.run_batch(engine, inputs, ctx)
+    assert launch.call_count == 2
+    wait.assert_not_called()
+    poll.assert_not_called()
+    tag = launch.call_args.kwargs["batch"]
+    assert [lease.id for lease in slurm.load_leases(ctx.step_dir)] == [tag, "902"]
+
+
 class _ThreadedJobEngine(_FakeJobEngine):
     """A job engine that spells its cores as one threaded task, Q-Chem-style."""
 
@@ -205,6 +228,14 @@ def test_a_degenerate_layout_is_an_engine_bug(tmp_path: Path):
         pytest.raises(ChemRefineError, match="both must be at least 1"),
     ):
         _execution.check_batch(engine, ctx, local=True, gpu_budget=None)
+
+
+def test_negative_gpu_demand_is_refused_before_launch(tmp_path: Path):
+    engine = _FakeJobEngine()
+    engine.gpu_count = -1
+    with patch.object(slurm, "submit") as submit, pytest.raises(ValueError, match="gpus must be"):
+        _execution.run_batch(engine, StepInputs(()), _ctx(tmp_path, dispatch="local"))
+    submit.assert_not_called()
 
 
 @patch.object(slurm, "finished_jobs", side_effect=lambda ids, **_: set(ids))
@@ -703,6 +734,22 @@ def test_a_batch_the_plan_runs_locally_holds_no_tag_and_stays_local(tmp_path: Pa
     ):
         _execution.run_batch(engine, engine.prepare(ctx), ctx)
     assert ledgers == [[], ["local-1"]]
+
+
+def test_an_auto_batch_planned_for_slurm_cannot_switch_to_local_gpus(tmp_path):
+    """A lost sbatch client must not move an unpinned multi-GPU job onto a login node."""
+    engine = _FakeJobEngine()
+    engine.gpu_count = 2
+    ctx = _ctx(tmp_path)
+    inputs = engine.prepare(ctx)
+    with (
+        patch.object(dispatch, "sbatch_available", side_effect=[True, False]),
+        patch.object(dispatch, "_submit_local", return_value="local-1") as local,
+        patch.object(slurm, "finished_jobs", side_effect=set),
+        pytest.raises(ConfigError, match=r"sbatch.*not on PATH"),
+    ):
+        _execution.run_batch(engine, inputs, ctx)
+    local.assert_not_called()
 
 
 def test_a_scheduler_batch_with_nothing_to_submit_records_nothing(tmp_path: Path):

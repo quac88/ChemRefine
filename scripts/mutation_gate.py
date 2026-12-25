@@ -441,13 +441,10 @@ _BUNDLED: tuple[Mutation, ...] = (
     Mutation(
         id="lock-reentry-is-decided-in-the-process",
         path="src/chemrefine/pipeline.py",
-        old=(
-            "        if mine is not None and mine.pid == os.getpid() and "
-            "_lock_holder(lock) == mine:\n"
-        ),
+        old="        mine = _HELD.get(lock)\n",
         new=(
             "        mine = _lock_holder(lock)\n"
-            "        if mine is not None and mine[:2] == (socket.gethostname(), os.getpid()):\n"
+            "        _THREADS[lock] = threading.current_thread()\n"
         ),
         tests="tests/test_pipeline.py",
         breaks="a driver whose pid is the same number as the holder's in another container "

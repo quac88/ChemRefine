@@ -116,6 +116,15 @@ def status(run_id: Annotated[str | None, typer.Argument()] = None) -> None:
         _show(cloud_run.status(run_id) if run_id is not None else {"runs": cloud_run.recent()})
 
 
+@app.command("recover")
+def recover(run_id: str) -> None:
+    """Reconnect to known workers and retry collection or cleanup without launching work."""
+    from chemrefine import cloud_run
+
+    with report():
+        _show(cloud_run.recover(run_id))
+
+
 @app.command("down")
 def down(
     run_id: str,

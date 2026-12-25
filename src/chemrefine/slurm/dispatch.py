@@ -25,6 +25,7 @@ import secrets
 import shutil
 import signal
 import socket
+import stat
 import subprocess
 import time
 from collections.abc import Callable, Collection, Iterable
@@ -350,6 +351,12 @@ def _submit_local(script_path: str | Path, *, env: dict[str, str] | None = None)
     return job_id
 
 
+def local_pid(job_id: str) -> int | None:
+    """Return the live registry's process ID for a local receipt, if known."""
+    entry = _LOCAL_PROCS.get(job_id)
+    return entry[0].pid if entry is not None else None
+
+
 def _local_is_finished(job_id: str) -> bool:
     """Poll a background local job; close its log handles and reap it when done."""
     entry = _LOCAL_PROCS.get(job_id)
@@ -509,6 +516,14 @@ def lease_path(step_dir: Path) -> Path:
     return ids.cache_dir(step_dir) / ACTIVE_JOBS_NAME
 
 
+def _lease_row(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    """Do not let a second job ID, host, or PID silently replace the original."""
+    row = dict(pairs)
+    if len(row) != len(pairs):
+        raise ValueError("duplicate lease field")
+    return row
+
+
 def load_leases(step_dir: Path) -> list[JobLease]:
     """The leases recorded under ``step_dir`` (``[]`` when none were).
 
@@ -525,16 +540,27 @@ def load_leases(step_dir: Path) -> list[JobLease]:
     """
     path = lease_path(step_dir)
     try:
-        raw = json.loads(path.read_text(encoding="utf-8"))
-        return [
-            JobLease(
-                str(r["id"]),
-                str(r["host"]),
-                _recorded_pid(r.get("pid")),
-                _recorded_namespace(r.get("pidns")),
+        if not stat.S_ISREG(path.lstat().st_mode):
+            raise ValueError("expected a regular lease file")
+        raw = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=_lease_row)
+        if not isinstance(raw, list):
+            raise TypeError("expected a list of job leases")
+        leases = []
+        seen: set[str] = set()
+        for row in raw:
+            job_id, host = row["id"], row["host"]
+            if not all(isinstance(s, str) and s and s.strip() == s for s in (job_id, host)):
+                raise TypeError("expected a job ID and host as nonempty strings")
+            if job_id in seen:
+                raise ValueError("duplicate job lease")
+            seen.add(job_id)
+            lease = JobLease(
+                job_id, host, _recorded_pid(row.get("pid")), _recorded_namespace(row.get("pidns"))
             )
-            for r in raw
-        ]
+            if not lease.local and (lease.pid is not None or lease.namespace is not None):
+                raise ValueError("scheduler lease carries a local process identity")
+            leases.append(lease)
+        return leases
     except FileNotFoundError:
         return []
     except OSError as e:
@@ -544,7 +570,7 @@ def load_leases(step_dir: Path) -> list[JobLease]:
             f"unreadable job lease at {path}: {e.strerror or e} — restore read access, or "
             f"delete it if the run that wrote it is known dead"
         ) from e
-    except (ValueError, KeyError, TypeError, AttributeError) as e:
+    except (ValueError, KeyError, TypeError, RecursionError) as e:
         raise CacheError(
             f"corrupt job lease at {path}: {e!r} — delete it if the run that wrote it is known dead"
         ) from e
@@ -628,8 +654,8 @@ def record_leases(step_dir: Path, job_ids: Iterable[str], *, batch: str | None) 
     namespace = pid_namespace()
     leases = [JobLease(batch, host)] if batch is not None else []
     leases += [
-        JobLease(j, host, _LOCAL_PROCS[j][0].pid, namespace)
-        if j in _LOCAL_PROCS
+        JobLease(j, host, pid, namespace)
+        if (pid := local_pid(j)) is not None
         else JobLease(j, host)
         for j in job_ids
     ]

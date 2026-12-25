@@ -111,29 +111,66 @@ chemrefine cloud status
 chemrefine cloud status RUN_ID
 ```
 
-Keep the launch host online. A detached supervisor monitors workers and downloads
-results. Status reads local records, which can be stale if the supervisor stops.
-Records, input copies and results live under `~/.local/state/chemrefine/cloud/RUN_ID/`
-or `$XDG_STATE_HOME/chemrefine/cloud/RUN_ID/` for an absolute state root. Match
-`results/000/000000/` to worker 0 and the first workflow in `sources`. Check
-`run.log`, `status`, the `success` marker and `outputs/`.
+Keep the launch host online. A detached supervisor monitors workers and collects
+results. Status reads local records. Each worker's `updated_at` is the Unix time
+of its last recorded transition, so check the provider if progress stalls.
 
-!!! danger "Uncollected results can be lost"
-    ChemRefine requests teardown even if a transfer fails. Stopping early can
-    skip collection. For irreplaceable data, arrange independent durable storage
-    before launching.
+Records, staged inputs and results live under `~/.local/state/chemrefine/cloud/RUN_ID/`
+or `$XDG_STATE_HOME/chemrefine/cloud/RUN_ID/` for an absolute state root.
+Use the worker's `result_dir` under `results/` to find published files. For
+example, `results/000/000000/` holds worker 0's first workflow. The six-digit
+number indexes `sources` from zero. A retry uses a fresh suffix if the destination
+already exists. Earlier results stay in place.
 
-## Stop or recover a run
+ChemRefine checks the exit status of every assigned workflow and requires a
+`success` marker for each zero exit. A worker reaches `complete` only after
+SkyPilot reports success, collection passes these checks and teardown is
+confirmed. Inspect `run.log`, `status` and `outputs/` to assess the calculations.
 
-Use **Stop and release** or `chemrefine cloud down RUN_ID --yes` to stop admitting
-work and request termination. This is asynchronous. Check status again. Recovery
-requests cleanup only and never relaunches unfinished calculations.
+!!! warning "Recover immediately after a transfer failure"
+    ChemRefine leaves the worker available for a retry when it cannot verify a
+    transfer. SkyPilot's [idle teardown](https://docs.skypilot.ai/en/latest/reference/auto-stop.html)
+    can still delete it after **10 idle minutes**. Some or all of that time may
+    already have elapsed. Recovery does not extend the timer. Charges can continue
+    until deletion. Arrange independent durable storage for irreplaceable data.
 
-If a worker reports `cleanup_required`, the launch host goes offline or the API
-server becomes unavailable, check `sky status --refresh` in the original SkyPilot
-environment. Match the exact cluster name, workspace and provider identity before
-deleting anything. Retry cleanup when access is restored. If SkyPilot lost its state,
-inspect the provider console for remaining instances, disks and other billable
-resources, then verify termination there. A missing local record cannot prove release.
-SkyPilot's [idle teardown](https://docs.skypilot.ai/en/latest/reference/cli.html)
-is a fallback and may never activate after a provisioning or setup failure.
+## Recover existing workers
+
+After a supervisor interruption or transfer failure, use **Recover** in Cloud
+or run the following commands on the original launch host with the same SkyPilot
+environment. Replace `RUN_ID` with the ID from the launch.
+
+```bash
+chemrefine cloud recover RUN_ID
+chemrefine cloud status RUN_ID
+```
+
+Recovery returns a local snapshot immediately. Check status again as the
+supervisor works. Only one supervisor can act on a run at a time. It reconnects
+to recorded workers in the `default` workspace, checks the exact cluster name
+and identity, and retries collection or release. It never creates or restarts
+workers or submits calculations. If a launch response was lost, the
+supervisor keeps a worker whose identity it could verify for recovery.
+Verify it promptly. An incomplete launch may still be billable and idle
+teardown might not have been enabled. Work that was still pending when the supervisor
+died is cancelled during recovery. A new launch requires a new reviewed plan.
+
+| Worker state | What to do |
+| --- | --- |
+| `transfer_failed` | Recover immediately. Partial files under `results/.transfer-*` may be incomplete. |
+| `recovery_required` | Restore access and recover. Check SkyPilot if the job status, identity or saved results remain uncertain. |
+| `cleanup_required` | Verify billing and worker identity immediately. If `collected_state` is present, recovery rechecks those results before retrying release. |
+| `complete`, `failed`, `cancelled` or `refused` | These states are final. Recovery leaves them unchanged. |
+
+If the identity is missing or conflicts with SkyPilot, ChemRefine will not
+delete a worker by name alone. Check `sky status --refresh` in the original
+environment and verify the exact worker in the provider console. Check for
+remaining instances, disks and charges. Idle teardown can fail, particularly
+during provisioning. A missing local record cannot prove release.
+
+## Stop and release
+
+**Stop and release** or `chemrefine cloud down RUN_ID --yes` stops new admissions
+and requests teardown of known workers. **Uncollected remote files may be lost.**
+Use recovery first if you need those files. Once stopping is requested, retry
+cleanup with the same down command and verify termination in the provider console.

@@ -634,6 +634,27 @@ def create_app(*, token: str, config_path: Path | None = None) -> Flask:
         body = _read(_StatusRequest, _body())
         return jsonify(agent_tools.run_status(body.config_path, log_tail_lines=body.log_tail_lines))
 
+    @app.post("/api/executions")
+    def executions() -> Any:
+        """Read run history or one run's attempts. Only the CLI can reconcile records."""
+        from chemrefine.compute import decode_object
+        from chemrefine.config import load_config
+        from chemrefine.execution_history import history
+        from chemrefine.history_commands import journal_id
+
+        body = decode_object(request.get_data())
+        path = body.get("config_path")
+        if (
+            body.keys() - {"config_path", "run_id"}
+            or not isinstance(path, str)
+            or not (path.strip() and path.isprintable())
+        ):
+            raise ConfigError("Supply only a nonempty config_path and an optional run_id.")
+        run_id = journal_id(body.get("run_id"))
+        response = jsonify(history(load_config(expand_user_path(path)), run_id=run_id))
+        response.cache_control.no_store = True
+        return response
+
     @app.post("/api/results")
     def results() -> Any:
         """A paginated slice of steps.csv for the dashboard's results table."""

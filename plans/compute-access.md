@@ -9,6 +9,14 @@ batches with approval, local results and automatic teardown. The roadmap's manag
 queues and shared allocation service remain future work. Slurm arrays
 with a profile await the shared-budget fix. This branch has no QPU submission path.
 
+**Phase 2.** [Execution history](../docs/running/executions.md) records the
+driver invocation, resource selection, per-step outcomes, submission intents
+and receipts. One ordered task list belongs to each scheduler submission.
+The driver lock and leases protect a single output tree. Cloud recovery
+uses its separate worker identities and transfer records. Neither journal
+is a shared allocation service. Scientific output validation still belongs
+to the existing manifest, parser and cache checks.
+
 **Roadmap below.** The examples under “Proposed interface” describe future commands
 and a possible site configuration format. The current JSON user store remains the
 source of private settings. An agent or catalog entry must never supply site policy.

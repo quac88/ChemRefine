@@ -97,7 +97,15 @@ def _reply(code=0, rows=None):
 
 def _found(worker, **overrides):
     return _reply(
-        rows=[{"name": worker.name, "workspace": "default", "cluster_hash": _IDENTITY, **overrides}]
+        rows=[
+            {
+                "name": worker.name,
+                "workspace": "default",
+                "status": "UP",
+                "cluster_hash": _IDENTITY,
+                **overrides,
+            }
+        ]
     )
 
 
@@ -149,7 +157,15 @@ def test_reviewed_batches_are_staged_once_and_detached_without_secrets(fake):
     assert not list((path / "staged").iterdir())
     assert "approval" not in info and not info["stopping"]
     assert info["workers"] == [
-        {"cluster": f"cr-{path.name}-{i:03d}", "state": "pending", "identity": None}
+        {
+            "cluster": f"cr-{path.name}-{i:03d}",
+            "state": "pending",
+            "identity": None,
+            "submitted_at": None,
+            "result_dir": None,
+            "collected_state": None,
+            "updated_at": 1234,
+        }
         for i in range(2)
     ]
     assert fake.write_task.call_count == 2
@@ -310,7 +326,7 @@ def test_launch_collision_and_stop_request_block_admission(worker, fake):
 @pytest.mark.parametrize(
     "launch_response", [_reply(code=1), subprocess.TimeoutExpired("PRIVATE", 1800)]
 )
-def test_lost_or_failed_launch_still_records_new_identity_then_releases(
+def test_lost_launch_receipt_keeps_the_identified_worker_until_explicit_cleanup(
     worker, fake, launch_response
 ):
     fake.command.side_effect = [
@@ -323,7 +339,10 @@ def test_lost_or_failed_launch_still_records_new_identity_then_releases(
     ]
     worker.execute(cleanup=False)
     stored = _read(worker)
-    assert stored["identity"] == _IDENTITY and stored["state"] == "failed"
+    assert stored["identity"] == _IDENTITY and stored["state"] == "recovery_required"
+    assert [argv[1] for argv in _commands(fake)] == ["status", "launch", "status"]
+    run.supervise(worker.path.name, cleanup=True)
+    assert _read(worker)["state"] == "cancelled"
     assert [argv[1] for argv in _commands(fake)] == [
         "status",
         "launch",
@@ -358,6 +377,7 @@ def test_successful_lifecycle_retries_unknown_status_checks_every_job_then_clean
                 if job.is_dir():
                     dest = Path(argv[-1]) / job.name
                     dest.mkdir()
+                    (dest / "status").write_text("0\n")
                     (dest / "success").touch()
             return _reply()
         assert argv[0] == _SKY
@@ -396,6 +416,7 @@ def test_successful_lifecycle_retries_unknown_status_checks_every_job_then_clean
         "logs",
         "logs",
         "status",
+        "status",
         "down",
         "status",
     ]
@@ -404,23 +425,21 @@ def test_successful_lifecycle_retries_unknown_status_checks_every_job_then_clean
     assert sum(argv[1] == "launch" for argv in commands) == 1
 
 
-@pytest.mark.parametrize(
-    ("code", "transfer", "outcome"),
-    [
-        (0, 0, "failed"),
-        (100, 0, "failed"),
-        (103, 0, "failed"),
-        (101, 0, "failed"),
-        (0, 23, "transfer_failed"),
-    ],
-)
-def test_monitor_requires_success_markers_and_collection_even_on_timeout(
-    worker, fake, code, transfer, outcome
-):
+@pytest.mark.parametrize("code", [0, 100, 103])
+@pytest.mark.parametrize("transfer", [0, 23])
+def test_monitor_retains_unknown_results_or_failed_transfer(worker, fake, code, transfer):
+    worker.identity = _IDENTITY
+    fake.command.side_effect = [_reply(code), _found(worker), _reply(transfer)]
+    assert worker.monitor() == "transfer_failed"
+    assert [args[0] for args in _commands(fake)] == [_SKY, _SKY, "rsync"]
+    fake.sleep.assert_not_called()
+
+
+def test_monitor_never_collects_or_releases_an_unconfirmed_job_on_timeout(worker, fake):
     fake.clock.side_effect = [0, 10_000]
-    fake.command.side_effect = [_reply(code), _reply(transfer)]
-    assert worker.monitor() == outcome
-    assert [args[0] for args in _commands(fake)] == [_SKY, "rsync"]
+    fake.command.side_effect = [_reply(101)]
+    assert worker.monitor() == "recovery_required"
+    fake.command.assert_called_once()
     fake.sleep.assert_not_called()
 
 
@@ -457,11 +476,11 @@ def test_sky_startup_failure_distinguishes_pending_live_and_completed_workers(fa
 @pytest.mark.parametrize(
     ("index", "markers", "expected"),
     [
-        (0, [], "failed"),
-        (0, [0], "failed"),
-        (0, [0, 1], "failed"),
+        (0, [], "transfer_failed"),
+        (0, [0], "transfer_failed"),
+        (0, [0, 1], "transfer_failed"),
         (0, [0, 2], "complete"),
-        (1, [0, 2], "failed"),
+        (1, [0, 2], "transfer_failed"),
         (1, [1], "complete"),
     ],
 )
@@ -470,20 +489,31 @@ def test_monitor_uses_recorded_assignment_when_local_inputs_disappear(
 ):
     path = run._home() / _start(count=2)["run_id"]
     (path / f"inputs-{index:03d}").rename(path / "moved-inputs")
-    for n in markers:
-        dest = path / "results" / f"{index:03d}" / f"{n:06d}"
-        dest.mkdir(parents=True)
-        (dest / "success").touch()
-    fake.command.side_effect = [_reply(), _reply()]
-    assert run._Worker(path, index, _PROFILE, _SKY).monitor() == expected
+    worker = run._Worker(path, index, _PROFILE, _SKY, _IDENTITY)
+
+    def simulate(argv, **options):
+        if argv[0] == "rsync":
+            assert [a for a in argv if a.startswith("--include")] == [
+                f"--include=/{n:06d}/***" for n in range(index, 3, 2)
+            ]
+            for n in markers:
+                dest = Path(argv[-1]) / f"{n:06d}"
+                dest.mkdir()
+                (dest / "status").write_text("0\n")
+                (dest / "success").touch()
+        return _found(worker)
+
+    fake.command.side_effect = simulate
+    assert worker.monitor() == expected
 
 
 @pytest.mark.parametrize("patch", [{"count": 0}, {"count": True}, {"sources": []}, {"sources": {}}])
 def test_monitor_cannot_succeed_without_a_valid_assignment(worker, fake, patch):
     path = worker.path / "run.json"
     path.write_text(json.dumps({**json.loads(path.read_text()), **patch}))
-    fake.command.side_effect = [_reply(), _reply()]
-    assert worker.monitor() == "failed"
+    worker.identity = _IDENTITY
+    fake.command.side_effect = [_reply(), _found(worker)]
+    assert worker.monitor() == "transfer_failed"
 
 
 def test_prepared_image_required_before_contacting_cloud(fake):
@@ -492,3 +522,309 @@ def test_prepared_image_required_before_contacting_cloud(fake):
         _start()
     fake.check.assert_not_called()
     fake.spawn.assert_not_called()
+
+
+def _store_results(root, *, code=0):
+    """Simulate a transfer of one complete status per assigned job."""
+    for n in range(3):
+        folder = root / f"{n:06d}"
+        folder.mkdir()
+        (folder / "status").write_text(f"{code}\n")
+        if code == 0:
+            (folder / "success").touch()
+
+
+def test_failed_transfer_keeps_worker_and_retry_publishes_to_fresh_location(worker, fake):
+    root = worker.path / "results"
+    old = root / "000"
+    old.mkdir(parents=True)
+    (old / "prior-data").write_text("preserve")
+    active = True
+    attempts = []
+
+    def simulate(argv, **options):
+        nonlocal active
+        if argv[0] == "rsync":
+            stage = Path(argv[-1])
+            attempts.append(stage)
+            assert stage.parent == root and stage.name.startswith(".transfer-000-")
+            assert stat.S_IMODE(stage.stat().st_mode) == 0o700
+            if len(attempts) == 1:
+                (stage / "partial").write_text("partial")
+                return _reply(23)
+            _store_results(stage)
+            return _reply()
+        assert argv[0] == _SKY
+        if argv[1] == "status":
+            return _found(worker) if active else _reply(rows=[])
+        if argv[1] == "down":
+            # Publication and its outcome are durable before any deletion attempt.
+            assert _read(worker)["state"] == "collected"
+            active = False
+            return _reply()
+        assert argv[1] == "logs"
+        return _reply()
+
+    worker.identity = _IDENTITY
+    worker.submitted_at = 900
+    worker.save("running")
+    fake.command.side_effect = simulate
+    run_id = worker.path.name
+    fake.spawn.reset_mock()
+    fake.check.reset_mock()
+    assert run.recover(run_id)["workers"][0]["state"] == "running"
+    assert fake.spawn.call_args.args[0][-2:] == [run_id, "recover"]
+    run.supervise(run_id, cleanup=False, recovery=True)
+    first = _read(worker)
+    assert active and first["state"] == "transfer_failed"
+    assert first["submitted_at"] == 900 and first["updated_at"] == 1234
+    assert first["result_dir"] is None
+    assert (attempts[0] / "partial").read_text() == "partial"
+    assert not (worker.path / "started").exists()
+    run.supervise(run_id, cleanup=False, recovery=True)
+    final = _read(worker)
+    assert not active and final["state"] == "complete"
+    assert len(attempts) == 2 and attempts[0] != attempts[1]
+    assert final["result_dir"].startswith("000-")
+    assert (root / final["result_dir"] / "000000" / "success").is_file()
+    assert (old / "prior-data").read_text() == "preserve"
+    assert (attempts[0] / "partial").is_file()
+    assert run.recover(run_id) == run.down(run_id) == run.status(run_id)
+    assert not (worker.path / "stop").exists()
+    fake.spawn.assert_called_once()
+    fake.check.assert_not_called()
+
+
+def test_interrupted_controller_after_verified_collection_only_retries_cleanup(worker, fake):
+    worker.identity = _IDENTITY
+    worker.collected_state = "complete"
+    worker.result_dir = "000"
+    worker.save("collected")
+    root = worker.path / "results" / "000"
+    root.mkdir(parents=True, mode=0o700)
+    _store_results(root)
+    fake.command.side_effect = [_found(worker), _reply(), _found(worker)]
+    run.supervise(worker.path.name, cleanup=False, recovery=True)
+    assert _read(worker)["state"] == "cleanup_required"
+    assert _read(worker)["collected_state"] == "complete"
+    fake.command.side_effect = [_reply(rows=[])]
+    run.supervise(worker.path.name, cleanup=False, recovery=True)
+    assert _read(worker)["state"] == "complete"
+    assert [argv[1] for argv in _commands(fake)] == ["status", "down", "status", "status"]
+
+
+@pytest.mark.parametrize("damage", ["path", "root-link", "bad-status", "bad-outcome"])
+def test_unverifiable_published_results_never_authorize_deletion(worker, fake, damage):
+    worker.identity = _IDENTITY
+    worker.collected_state = "invalid" if damage == "bad-outcome" else "complete"
+    worker.result_dir = "../other" if damage == "path" else "000"
+    worker.save("collected")
+    root = worker.path / "results"
+    if damage == "root-link":
+        root.symlink_to(worker.path)
+    elif damage == "bad-status":
+        (root / "000").mkdir(parents=True, mode=0o700)
+        _store_results(root / "000", code=1)
+    run.supervise(worker.path.name, cleanup=False, recovery=True)
+    assert _read(worker)["state"] == "recovery_required"
+    fake.command.assert_not_called()
+
+
+@pytest.mark.parametrize("state", ["submitted", "running", "collecting", "transfer_failed"])
+@pytest.mark.parametrize(
+    "failure", ["changed", "missing", "stopped", "unknown", "late", "logs", "no-id"]
+)
+def test_reconnect_never_guesses_identity_or_restarts_or_resets_deadline(
+    worker, fake, state, failure
+):
+    worker.identity = None if failure == "no-id" else _IDENTITY
+    worker.submitted_at = 1
+    worker.save(state)
+    replies = {
+        "changed": [_found(worker, cluster_hash="other")],
+        "missing": [_reply(rows=[])],
+        "stopped": [_found(worker, status="STOPPED")],
+        "unknown": [_found(worker), _reply(102)],
+        "late": [_found(worker), _reply(101)],
+        "logs": [_found(worker), subprocess.TimeoutExpired("logs", 30)],
+        "no-id": [],
+    }
+    fake.command.side_effect = replies[failure]
+    run.supervise(worker.path.name, cleanup=False, recovery=True)
+    expected = "cleanup_required" if failure == "no-id" else "recovery_required"
+    assert _read(worker)["state"] == expected
+    assert all(argv[1] in ("status", "logs") for argv in _commands(fake))
+    fake.sleep.assert_not_called()
+
+
+def test_recovery_cancels_unsubmitted_workers_and_never_assumes_an_approval(worker, fake):
+    run.supervise(worker.path.name, cleanup=False, recovery=True)
+    assert _read(worker)["state"] == "cancelled"
+    assert not (worker.path / "started").exists()
+    fake.command.assert_not_called()
+
+
+def test_lost_connection_while_collecting_and_explicit_down(worker, fake):
+    worker.identity = _IDENTITY
+    worker.save("collecting")
+    fake.command.side_effect = [_found(worker), _reply(0), _reply(rows=[])]
+    run.supervise(worker.path.name, cleanup=False, recovery=True)
+    assert _read(worker)["state"] == "recovery_required"
+    run.down(worker.path.name)
+    with pytest.raises(ConfigError, match="stopping"):
+        run.recover(worker.path.name)
+    fake.command.side_effect = [_found(worker), _reply(), _reply(rows=[])]
+    run.supervise(worker.path.name, cleanup=True)
+    assert _read(worker)["state"] == "cancelled"
+    assert _commands(fake)[-2] == (_SKY, "down", "--yes", worker.name)
+
+
+@pytest.mark.parametrize(
+    "patch",
+    [
+        {"cluster": "other"},
+        {"state": "unknown"},
+        {"state": None},
+        {"identity": _IDENTITY},
+        {"state": "running", "identity": 123},
+    ],
+)
+def test_journal_conflicts_block_before_spawning_or_contacting_provider(worker, fake, patch):
+    record = _read(worker)
+    run._state(worker.path, 0).write_text(json.dumps({**record, **patch}))
+    fake.spawn.reset_mock()
+    for action in (run.recover, run.down):
+        with pytest.raises(ConfigError, match="Conflicting"):
+            action(worker.path.name)
+    fake.spawn.assert_not_called()
+    fake.command.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "failure", ["directory", "status", "exit-code", "success", "timeout", "source"]
+)
+def test_unsafe_or_partial_download_never_replaces_local_evidence(worker, fake, failure):
+    worker.identity = _IDENTITY
+    worker.save("submitted")
+    root = worker.path / "results"
+    if failure == "source":
+        root.symlink_to(worker.path)
+
+    def simulate(argv, **options):
+        if argv[0] == "rsync":
+            if failure == "timeout":
+                raise subprocess.TimeoutExpired("rsync", 480)
+            target = Path(argv[-1]) / "000000"
+            if failure == "directory":
+                target.symlink_to(worker.path)
+            else:
+                target.mkdir()
+                code = {"status": "12345", "exit-code": "999\n"}.get(failure, "0\n")
+                (target / "status").write_text(code)
+                (target / "success").write_text("bad")
+            return _reply()
+        assert argv[1] in ("status", "logs")
+        return _found(worker)
+
+    fake.command.side_effect = simulate
+    run.supervise(worker.path.name, cleanup=False, recovery=True)
+    assert _read(worker)["state"] == "transfer_failed"
+    assert not (root / "000").exists()
+
+
+def test_explicit_stop_arriving_while_waiting_for_admission(worker, fake, monkeypatch):
+    class Stopped:
+        def __enter__(self):
+            (worker.path / "stop").touch()
+
+        def __exit__(self, *args):
+            pass
+
+    monkeypatch.setattr(run, "_LAUNCHES", Stopped())
+    worker.execute(cleanup=False)
+    assert _read(worker)["state"] == "cancelled"
+    fake.command.assert_not_called()
+
+
+def test_explicit_stop_arriving_during_transfer_failure(worker, fake):
+    worker.identity = _IDENTITY
+    worker.save("running")
+
+    def request_stop(argv, **options):
+        if argv[1] == "logs":
+            (worker.path / "stop").touch()
+            raise OSError
+        if argv[1] == "down":
+            return _reply()
+        return _found(worker) if fake.command.call_count < 5 else _reply(rows=[])
+
+    fake.command.side_effect = request_stop
+    worker.execute(cleanup=False, recovery=True)
+    assert _read(worker)["state"] == "cancelled"
+
+
+def test_unreadable_submission_timestamp_never_permits_replaying_work(worker, fake):
+    worker.identity = _IDENTITY
+    worker.save("running")
+    record = worker.path / "run.json"
+    record.write_text(json.dumps({**json.loads(record.read_text()), "created": "PRIVATE"}))
+    fake.command.side_effect = [_found(worker)]
+    worker.execute(cleanup=False, recovery=True)
+    assert _read(worker)["state"] == "recovery_required"
+    assert [a[1] for a in _commands(fake)] == ["status"]
+
+
+def test_initial_transfer_failure_retains_remote_work_until_explicit_down(worker, fake):
+    fake.command.side_effect = [
+        _reply(rows=[]),
+        _reply(),
+        _found(worker),
+        _reply(0),
+        _found(worker),
+        _reply(23),
+    ]
+    run.supervise(worker.path.name, cleanup=False)
+    current = _read(worker)
+    assert current["state"] == "transfer_failed"
+    assert current["identity"] == _IDENTITY and current["collected_state"] is None
+    assert current["submitted_at"] == current["updated_at"] == 1234
+    commands = _commands(fake)
+    launch = commands[1]
+    assert launch[1] == "launch" and "--down" in launch and launch[launch.index("-i") + 1] == "10"
+    assert all(argv[1] != "down" for argv in commands)
+    assert run.down(worker.path.name)["stopping"]
+    fake.command.side_effect = [_found(worker), _reply(), _reply(rows=[])]
+    run.supervise(worker.path.name, cleanup=True)
+    assert _read(worker)["state"] == "cancelled"
+    assert _commands(fake)[-2] == (_SKY, "down", "--yes", worker.name)
+
+
+@pytest.mark.parametrize(("job_status", "wrapper_code"), [(1, 100), (1, 0), (0, 103)])
+def test_collected_failures_are_published_without_reporting_success(
+    worker, fake, job_status, wrapper_code
+):
+    worker.identity = _IDENTITY
+    worker.save("transfer_failed")
+    replies = iter(
+        [
+            _found(worker),
+            _reply(wrapper_code),
+            _found(worker),
+            _found(worker),
+            _reply(),
+            _reply(rows=[]),
+        ]
+    )
+
+    def simulate(argv, **options):
+        if argv[0] == "rsync":
+            _store_results(Path(argv[-1]), code=job_status)
+            return _reply()
+        return next(replies)
+
+    fake.command.side_effect = simulate
+    run.supervise(worker.path.name, cleanup=False, recovery=True)
+    current = _read(worker)
+    assert current["state"] == current["collected_state"] == "failed"
+    assert (worker.path / "results" / current["result_dir"] / "000000" / "status").is_file()
+    assert _commands(fake)[-2] == (_SKY, "down", "--yes", worker.name)

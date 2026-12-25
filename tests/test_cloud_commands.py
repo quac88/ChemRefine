@@ -46,6 +46,7 @@ def actions(monkeypatch, tmp_path):
         ("preview", _PREVIEW),
         ("launch", _RUN),
         ("status", _RUN),
+        ("recover", _RUN),
         ("recent", [_RUN]),
         ("down", _STOPPED),
     ):
@@ -149,9 +150,31 @@ def test_authenticated_gui_uses_identical_arguments_and_never_caches_runs(client
     actions.down.assert_called_once_with(_RUN["run_id"])
 
 
+def test_recovery_takes_only_an_existing_run_id_and_preserves_the_snapshot(client, actions):
+    run_id = str(_RUN["run_id"])
+    assert _command("recover", run_id) == _RUN
+    actions.recover.assert_called_once_with(run_id)
+    actions.recover.reset_mock()
+    response = client.post(f"{_URL}/recover", json={"run_id": run_id}, headers=_AUTH)
+    assert response.status_code == 200 and response.cache_control.no_store
+    assert response.get_json() == _RUN
+    actions.recover.assert_called_once_with(run_id)
+    actions.launch.assert_not_called()
+    actions.down.assert_not_called()
+    actions.check.assert_not_called()
+
+    actions.recover.side_effect = ConfigError("This run is stopping.")
+    refused = CliRunner().invoke(cli.app, ["cloud", "recover", run_id])
+    assert refused.exit_code == ConfigError.exit_code
+    assert refused.stdout == "" and refused.stderr.strip() == "ConfigError: This run is stopping."
+    error = client.post(f"{_URL}/recover", json={"run_id": run_id}, headers=_AUTH)
+    assert error.status_code == 400
+    assert error.get_json() == {"exit_code": 2, "error": "This run is stopping."}
+
+
 def test_unauthorized_or_malformed_requests_never_reach_cloud_actions(client, actions):
     assert client.get(f"{_URL}/runs").status_code == 401
-    for endpoint in ("plan", "launch", "status", "down"):
+    for endpoint in ("plan", "launch", "status", "recover", "down"):
         path = f"{_URL}/{endpoint}"
         assert client.post(path, json={}).status_code == 401
         assert client.post(path, headers=_AUTH, json={}).status_code == 400
@@ -172,6 +195,9 @@ def test_unauthorized_or_malformed_requests_never_reach_cloud_actions(client, ac
         ("launch", {**_PLAN, "approve": "PRIVATE"}),
         ("launch", {**_PLAN, "approve": _APPROVAL, "key": "PRIVATE"}),
         ("status", {"run_id": "../other"}),
+        ("recover", {"run_id": "../other"}),
+        ("recover", {"run_id": _RUN["run_id"], "confirm": True}),
+        ("recover", {"run_id": _RUN["run_id"], "approve": _APPROVAL}),
         ("status", {"run_id": _RUN["run_id"], "provider": "aws"}),
         ("down", {"run_id": _RUN["run_id"]}),
         ("down", {"run_id": _RUN["run_id"], "confirm": True, "extra": "PRIVATE"}),

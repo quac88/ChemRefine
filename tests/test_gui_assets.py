@@ -3785,3 +3785,104 @@ def test_late_fit_cannot_replace_a_newer_check_or_survive_changes():
     })()
     """)
     assert json.loads(out) == [[True, 0], "current", 0, [False, 0], [False, 0], "Missing template"]
+
+
+def test_execution_history_is_read_only_and_only_looks_up_listed_runs():
+    """The saved workflow is the only argument until the user opens one known attempt list."""
+    out = _run_component_in_node("""
+    (async()=>{
+      const b=builder(), calls=[];
+      const attempt={attempt_id:"one",state:"submitting",local:false,
+        job_id:null,batch:"array",task_count:4};
+      const entry={run_id:"recent",step_target:2,action:"rerun",started_at:2,attempt_count:1};
+      b.api=async(method,url,body)=>{
+        calls.push([method,url,body]);
+        const row=body.run_id ? {...entry,attempts:[attempt]} : entry;
+        return {schema:"chemrefine.executions/1",runs:[row],pending:[attempt],truncated:false};
+      };
+      await b.refreshExecutions();
+      b.staticMode=true; b.savedPath="/work/input.yaml";
+      await b.refreshExecutions();
+      b.staticMode=false;
+      await b.refreshExecutions();
+      await b.refreshExecutions("not-listed");
+      await b.refreshExecutions("recent");
+      const {report,detail}=b.executions;
+      console.log(JSON.stringify([calls,report.pending,detail,b.pendingLabel(attempt),
+        b.executionLabel(entry),b.executionTime(null)]));
+    })()
+    """)
+    calls, pending, detail, label, summary, ended = json.loads(out)
+    assert calls == [
+        ["POST", "/api/executions", {"config_path": "/work/input.yaml"}],
+        ["POST", "/api/executions", {"config_path": "/work/input.yaml", "run_id": "recent"}],
+    ]
+    assert detail["attempts"] == pending and detail["runId"] == "recent"
+    assert "Slurm job ID unknown" in label and "batch array" in label and "4 tasks" in label
+    assert "rerun" in summary and "step 2" in summary and ended == ""
+
+
+def test_history_drops_replies_after_a_save_and_rejects_wrong_run_ids():
+    """A delayed response must not touch the current report or dismiss its busy indicator."""
+    out = _run_component_in_node("""
+    (async()=>{
+      const b=builder(), pending=[];
+      const path="/p/input.yaml";
+      const report={schema:"chemrefine.executions/1",runs:[],pending:[],truncated:false};
+      b.savedPath=path; b.browse.path="/p";
+      b.api=async(method,url)=>url==="/api/save" ? {path} : new Promise(r=>pending.push(r));
+      const old=b.refreshExecutions();
+      await b.refreshExecutions(); // ignore rapid repeat clicks
+      await b.saveTo();
+      const current=b.refreshExecutions();
+      pending[0]({...report,runs:[{run_id:"old"}]}); await old;
+      const before=[b.executions.busy,b.executions.report];
+      pending[1](report); await current;
+      const empty=b.executions.report.runs.length;
+      b.executions.report.runs=[{run_id:"current"}];
+      b.api=async()=>({...report,runs:[{run_id:"different",attempts:[]}]});
+      await b.refreshExecutions("current");
+      const wrong=[b.executions.detail,b.executions.message];
+      b.api=async(m,u,p,options)=>{options.onFailure({error:"History inaccessible"});return null;};
+      await b.refreshExecutions();
+      console.log(JSON.stringify([before,empty,wrong,b.executions.report,b.executions.message]));
+    })()
+    """)
+    before, empty, wrong, report, error = json.loads(out)
+    assert before == [True, None] and empty == 0
+    assert wrong[0] is None and "verify this run" in wrong[1]
+    assert report is None and error == "History inaccessible"
+
+
+def test_cloud_recovery_only_reattaches_and_respects_verified_result_directories():
+    """Recover and destructive teardown are separate commands, even after transfer failure."""
+    out = _run_component_in_node("""
+    (async()=>{
+      const b=builder(), calls=[];
+      const worker={state:"transfer_failed",cluster:"existing",result_dir:"000-0123456789abcdef"};
+      const batch={run_id:"requested",count:1,workers:[worker]};
+      const withState=state=>({...batch,workers:[{...worker,state}]});
+      b.api=async(method,url,body)=>{
+        calls.push([method,url,body]);
+        return url.endsWith("/runs") ? {runs:[]} : batch;
+      };
+      global.window.confirm=()=>false;
+      await b.stopCloud(batch);
+      await b.recoverCloud(withState("complete"));
+      await b.recoverCloud({...batch,stopping:true});
+      await Promise.all([b.recoverCloud(batch), b.recoverCloud(batch)]);
+      const notes=["transfer_failed","recovery_required","cleanup_required"].map(
+        state=>b.cloudRecoveryNote(withState(state)));
+      console.log(JSON.stringify([calls,notes,b.resultName(batch,4,"study"),b.canStopCloud(batch),
+          b.canRecoverCloud(withState("running")),b.cloud.busy]));
+    })()
+    """)
+    calls, notes, result, can_stop, can_recover, busy = json.loads(out)
+    assert calls == [
+        ["POST", "/api/compute/recover", {"run_id": "requested"}],
+        ["GET", "/api/compute/runs", None],
+    ]
+    assert all("10 minutes" in note for note in notes[:2])
+    assert "cleanup" in notes[2]
+    assert result == "000-0123456789abcdef/000004 · study"
+    assert can_stop and can_recover and not busy

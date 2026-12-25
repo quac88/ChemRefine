@@ -161,6 +161,7 @@ nav:
       - Compute profiles: running/compute.md
       - Cloud workers: running/cloud.md
       - Local & cluster (SLURM): running/clusters.md
+      - Execution history: running/executions.md
       - Caching & resume: running/caching.md
       - When a run fails: running/when-a-run-fails.md
   - Internals:
@@ -185,6 +186,7 @@ nav:
               - Normal-Mode Sampling: api/nms.md
               - Filtering: api/filtering.md
               - Recovery Actions: api/recovery.md
+              - Execution history: api/executions.md
           - Engines:
               - Contract & Registry: api/engines_api.md
               - Job & Script Engines: api/engines_job.md

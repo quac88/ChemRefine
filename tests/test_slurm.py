@@ -2138,6 +2138,42 @@ def test_a_lease_pid_that_is_no_integer_is_a_corrupt_ledger(tmp_path: Path, pid:
         slurm.load_leases(tmp_path)
 
 
+@pytest.mark.parametrize(
+    "raw",
+    [
+        "{}",
+        '""',
+        '[{"id": null, "host": "node", "pid": 42}]',
+        '[{"id": "local-3", "host": "", "pid": 42}]',
+        '[{"id": "123", "host": "node", "pid": 42}]',
+        '[{"id": "123", "host": "node", "pidns": "pid:[55]"}]',
+        '[{"id": "123", "host": "node", "id": "456"}]',
+        '[{"id": "123", "host": "node"}, {"id": "123", "host": "node"}]',
+        '[{"id": " local-3", "host": "node"}]',
+    ],
+)
+def test_a_damaged_lease_cannot_turn_a_worker_into_an_absent_scheduler_job(tmp_path, raw):
+    from chemrefine.errors import CacheError
+
+    path = slurm.lease_path(tmp_path)
+    path.parent.mkdir(parents=True)
+    path.write_text(raw, "utf-8")
+    with pytest.raises(CacheError, match=r"^corrupt job lease .* delete it"):
+        slurm.load_leases(tmp_path)
+    assert path.read_text("utf-8") == raw
+
+
+def test_dangling_lease_link_cannot_masquerade_as_an_empty_ledger(tmp_path):
+    from chemrefine.errors import CacheError
+
+    path = slurm.lease_path(tmp_path)
+    path.parent.mkdir(parents=True)
+    path.symlink_to(tmp_path / "missing")
+    with pytest.raises(CacheError, match="regular lease file"):
+        slurm.load_leases(tmp_path)
+    assert path.is_symlink()
+
+
 def test_a_lease_namespace_that_is_no_name_is_a_corrupt_ledger(tmp_path: Path):
     """The namespace is read back as the string it was written as, like the pid's integer."""
     from chemrefine.errors import CacheError

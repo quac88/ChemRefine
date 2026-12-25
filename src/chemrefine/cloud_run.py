@@ -1,7 +1,7 @@
 """Plan, launch, monitor and release independent, single-node SkyPilot workers.
 
 The supervisor survives the CLI or GUI. Each worker has a separate durable record.
-Only a fresh approved launch may create resources. Recovery can only release them.
+Only fresh approvals can create resources. Recovery can observe, collect and release them.
 """
 
 from __future__ import annotations
@@ -16,6 +16,7 @@ import shutil
 import stat
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -31,7 +32,20 @@ _RUN = re.compile("[0-9a-f]{20}")
 # Running jobs do not hold a slot. Bound simultaneous local CLI invocations separately.
 _LAUNCHES = threading.Semaphore(6)
 _QUERIES = threading.Semaphore(8)
-_TERMINAL = {"complete", "failed", "cancelled", "transfer_failed", "refused"}
+_TERMINAL = {"complete", "failed", "cancelled", "refused"}
+_ACTIVE = {
+    "pending",
+    "launching",
+    "submitted",
+    "running",
+    "collecting",
+    "collected",
+    "transfer_failed",
+    "recovery_required",
+    "cleanup_required",
+}
+_FAILURES = (OSError, ValueError, subprocess.TimeoutExpired, ChemRefineError)
+_IDLE_MINUTES = 10
 
 
 def _home() -> Path:
@@ -81,7 +95,8 @@ def preview(name: str, directory: str, workers: int) -> dict[str, Any]:
         "software": profile.image_id or cloud_worker.DEFAULT_SOFTWARE,
         "approval": _ticket(secrets.token_hex(10), profile, source, summary["digest"]),
         "notice": "Estimate only. Startup, storage, network and cleanup may cost more. "
-        "Workers are deleted after result collection, including if transfer fails. "
+        "Workers are released after verified collection. If transfer fails, recover immediately. "
+        "SkyPilot may delete workers after 10 idle minutes. Availability is not guaranteed. "
         "Use a dedicated SkyPilot environment. Its credentials can be copied to workers.",
     }
 
@@ -104,6 +119,23 @@ def _state(path: Path, index: int) -> Path:
     return path / f"worker-{index:03d}.json"
 
 
+def _worker_record(path: Path, index: int) -> dict[str, Any]:
+    """Reject unknown states and mismatched records before any provider operation."""
+    data = _record(_state(path, index))
+    state, identity = data.get("state"), data.get("identity")
+    if (
+        data.get("cluster") != f"cr-{path.name}-{index:03d}"
+        or not isinstance(state, str)
+        or state not in _ACTIVE | _TERMINAL
+        or (
+            identity is not None
+            and (state == "pending" or not isinstance(identity, str) or not identity.strip())
+        )
+    ):
+        raise ConfigError("Conflicting cloud worker record.")
+    return data
+
+
 def status(run_id: str) -> dict[str, Any]:
     """Inspect a local snapshot without a cloud or credential request."""
     path = _run_path(run_id)
@@ -116,7 +148,7 @@ def status(run_id: str) -> dict[str, Any]:
         "run_id": run_id,
         "results": str(path / "results"),
         "stopping": io.file_there(path / "stop"),
-        "workers": [_record(_state(path, index)) for index in range(count)],
+        "workers": [_worker_record(path, index) for index in range(count)],
     }
 
 
@@ -133,15 +165,16 @@ def recent() -> list[dict[str, Any]]:
     ]
 
 
-def _spawn(run_id: str, *, cleanup: bool) -> None:
+def _spawn(run_id: str, *, cleanup: bool, recovery: bool = False) -> None:
     """Start a detached supervisor with only a verified run ID on its command line."""
     program = (
         "import sys; from chemrefine.cloud_run import supervise; "
-        "supervise(sys.argv[1], cleanup=sys.argv[2]=='down')"
+        "supervise(sys.argv[1], cleanup=sys.argv[2]=='down', recovery=sys.argv[2]=='recover')"
     )
+    action = "down" if cleanup else "recover" if recovery else "launch"
     try:
         subprocess.Popen(  # noqa: S603 - fixed module and arguments, never a shell
-            [sys.executable, "-P", "-c", program, run_id, "down" if cleanup else "launch"],
+            [sys.executable, "-P", "-c", program, run_id, action],
             start_new_session=True,
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
@@ -184,12 +217,7 @@ def launch(name: str, directory: str, workers: int, approve: str) -> dict[str, A
             for n in range(i, summary["workflows"], workers):
                 (staged / f"{n:06d}").rename(workdir / f"{n:06d}")
             cloud_worker.write_task(profile, workdir, path / f"task-{i:03d}.yaml")
-            io.write_user_file(
-                _state(path, i),
-                json.dumps(
-                    {"cluster": f"cr-{run_id}-{i:03d}", "state": "pending", "identity": None}
-                ),
-            )
+            _Worker(path, i, profile, "").save("pending")
         info = {
             "profile": profile.model_dump(),
             "count": workers,
@@ -203,8 +231,22 @@ def launch(name: str, directory: str, workers: int, approve: str) -> dict[str, A
     return status(run_id)
 
 
+def recover(run_id: str) -> dict[str, Any]:
+    """Reconnect to known workers without launching or restarting any job or machine."""
+    data = status(run_id)
+    if all(worker["state"] in _TERMINAL for worker in data["workers"]):
+        return data
+    if data["stopping"]:
+        raise ConfigError("This run is stopping. Use cloud down to retry explicit cleanup.")
+    _spawn(run_id, cleanup=False, recovery=True)
+    return data
+
+
 def down(run_id: str) -> dict[str, Any]:
-    """Stop new admission and request cleanup, even if the first supervisor died."""
+    """Stop admission and explicitly discard uncollected remote files, even after a crash."""
+    data = status(run_id)
+    if all(worker["state"] in _TERMINAL for worker in data["workers"]):
+        return data
     path = _run_path(run_id)
     io.write_user_file(path / "stop", "stop")
     _spawn(run_id, cleanup=True)
@@ -220,6 +262,9 @@ class _Worker:
     profile: CloudProfile
     sky: str
     identity: str | None = None
+    submitted_at: int | None = None
+    result_dir: str | None = None
+    collected_state: str | None = None
 
     @property
     def name(self) -> str:
@@ -235,6 +280,10 @@ class _Worker:
                     "cluster": self.name,
                     "state": state,
                     "identity": self.identity,
+                    "updated_at": int(time.time()),
+                    "submitted_at": self.submitted_at,
+                    "result_dir": self.result_dir,
+                    "collected_state": self.collected_state,
                 }
             ),
         )
@@ -254,7 +303,7 @@ class _Worker:
             check=False,
         )
 
-    def lookup(self) -> str | None:
+    def lookup(self, *, running: bool = False) -> str | None:
         """Verify exact name, default workspace, and stable cloud identity before deletion."""
         with _QUERIES:
             result = self.command(
@@ -282,8 +331,9 @@ class _Worker:
             row.get("name") != self.name
             or row.get("workspace") != "default"
             or not isinstance(identity, str)
-            or not identity
+            or not identity.strip()
             or (self.identity is not None and self.identity != identity)
+            or (running and row.get("status") != "UP")
         ):
             raise ConfigError("Cloud worker identity changed.")
         return identity
@@ -298,108 +348,206 @@ class _Worker:
             self.command(self.sky, "down", "--yes", self.name, timeout=600)
         return self.lookup() is None
 
-    def collect(self) -> bool:
-        """Retrieve only ordinary files under assigned job directories, never symlinks."""
-        dest = self.path / "results" / f"{self.index:03d}"
-        with io.user_write(dest):
-            dest.mkdir(parents=True, exist_ok=True)
-        with _QUERIES:
-            result = self.command(
-                "rsync",
-                "-rt",
-                "--partial",
-                "--timeout=120",
-                "-e",
-                "ssh -o BatchMode=yes -o ConnectTimeout=20",
-                "--include=/[0-9][0-9][0-9][0-9][0-9][0-9]/***",
-                "--exclude=*",
-                f"{self.name}:sky_workdir/",
-                f"{dest}/",
-                timeout=480,
-            )
-        return result.returncode == 0
+    def _assignment(self) -> range:
+        """Reconstruct exactly the nonempty job set assigned at initial staging."""
+        info = _record(self.path / "run.json")
+        count, sources = info.get("count"), info.get("sources")
+        if (
+            type(count) is not int
+            or not 0 <= self.index < count <= 256
+            or not isinstance(sources, list)
+            or not count <= len(sources) <= 1000
+        ):
+            raise ConfigError("Invalid recorded cloud workflow assignment.")
+        return range(self.index, len(sources), count)
+
+    def _verified(self, root: Path) -> bool:
+        """Check each job's exit code and success marker before publishing or deleting."""
+        _private(root)
+        successful = True
+        for n in self._assignment():
+            job = root / f"{n:06d}"
+            record = job / "status"
+            if not stat.S_ISDIR(job.lstat().st_mode):
+                raise ConfigError("Invalid collected job directory.")
+            info = record.lstat()
+            if not stat.S_ISREG(info.st_mode) or info.st_size > 4:
+                raise ConfigError("Invalid collected job status file.")
+            raw = record.read_bytes()
+            if not re.fullmatch(rb"[0-9]{1,3}\n", raw) or int(raw) > 255:
+                raise ConfigError("Invalid collected job exit code.")
+            if int(raw) == 0:
+                marker = (job / "success").lstat()
+                if not stat.S_ISREG(marker.st_mode) or marker.st_size:
+                    raise ConfigError("Invalid collected success marker.")
+            else:
+                successful = False
+        return successful
+
+    def collect(self, code: int) -> str:
+        """Retrieve into a private attempt and publish only a fully verified transfer."""
+        self.save("collecting")
+        try:
+            if not self.identity or self.lookup(running=True) is None:
+                return "recovery_required"
+            root = self.path / "results"
+            with io.user_write(root):
+                root.mkdir(mode=0o700, exist_ok=True)
+                # Older runs used a 0755 results directory inside a private run tree.
+                if not stat.S_ISDIR(root.lstat().st_mode):
+                    raise ConfigError("Invalid cloud result directory.")
+                stage = Path(tempfile.mkdtemp(prefix=f".transfer-{self.index:03d}-", dir=root))
+            with _QUERIES:
+                result = self.command(
+                    "rsync",
+                    "-rt",
+                    "--partial",
+                    "--timeout=120",
+                    "-e",
+                    "ssh -o BatchMode=yes -o ConnectTimeout=20",
+                    *(f"--include=/{n:06d}/***" for n in self._assignment()),
+                    "--exclude=*",
+                    f"{self.name}:sky_workdir/",
+                    f"{stage}/",
+                    timeout=480,
+                )
+            if result.returncode:
+                return "transfer_failed"
+            ok = self._verified(stage)
+            outcome = "complete" if ok and code == 0 else "failed"
+            dest = root / f"{self.index:03d}"
+            if dest.is_symlink() or not io.absent(dest):
+                dest = root / f"{self.index:03d}-{secrets.token_hex(8)}"
+            with io.user_write(dest):
+                stage.rename(dest)
+            self.result_dir = dest.name
+            self.collected_state = outcome
+            # A controller may die between receiving the last byte and teardown.
+            self.save("collected")
+            return outcome
+        except _FAILURES:
+            return "transfer_failed"
 
     def monitor(self) -> str:
-        """Poll a single submitted job. Never resubmit on a lost response."""
-        deadline = time.monotonic() + self.profile.max_minutes * 60 + 120
+        """Poll job 1 within the original deadline. Never infer completion from silence."""
+        reference = self.submitted_at or _record(self.path / "run.json").get("created")
+        if type(reference) is not int:
+            return "recovery_required"
+        elapsed = max(0, time.time() - reference)
+        remaining = max(0, self.profile.max_minutes * 60 + 120 - elapsed)
+        deadline = time.monotonic() + remaining
         while not io.file_there(self.path / "stop"):
             with _QUERIES:
                 code = self.command(self.sky, "logs", self.name, "1", "--status").returncode
-            if code in (0, 100, 103) or time.monotonic() >= deadline:
-                self.save("collecting")
-                if not self.collect():
-                    return "transfer_failed"
-                # Reconstruct the original round-robin assignment from the journal.
-                # Missing local inputs must never reduce the required success markers.
-                info = _record(self.path / "run.json")
-                count, sources = info.get("count"), info.get("sources")
-                if type(count) is not int or not 1 <= count <= 256 or not isinstance(sources, list):
-                    return "failed"
-                expected = range(self.index, len(sources), count)
-                dest = self.path / "results" / f"{self.index:03d}"
-                ok = bool(expected) and all(
-                    io.file_there(dest / f"{n:06d}" / "success") for n in expected
-                )
-                return "complete" if code == 0 and ok else "failed"
+            if code in (0, 100, 103):
+                return self.collect(code)
+            if time.monotonic() >= deadline:
+                return "recovery_required"
             time.sleep(10)
         return "cancelled"
 
-    def execute(self, cleanup: bool) -> None:
-        """Admit once, then always try to release, including failed provisioning."""
-        previous = _record(_state(self.path, self.index))
+    def _admit(self) -> str:
+        """Submit once, journaling both intent and any identity found after a lost response."""
+        with _LAUNCHES:
+            if io.file_there(self.path / "stop"):
+                return "cancelled"
+            if self.lookup() is not None:
+                return "refused"
+            self.save("launching")
+            try:
+                result = self.command(
+                    self.sky,
+                    "launch",
+                    "--workspace",
+                    "default",
+                    "--yes",
+                    "--detach-run",
+                    "--down",
+                    "-i",
+                    str(_IDLE_MINUTES),
+                    "-c",
+                    self.name,
+                    f"task-{self.index:03d}.yaml",
+                    timeout=1800,
+                )
+            finally:
+                self.identity = self.lookup()
+                self.submitted_at = int(time.time())
+                self.save("submitted")
+            if not self.identity:
+                return "cleanup_required"
+            # Even a non-zero launch response can follow acceptance. Never
+            # discard a worker that might already have produced results.
+            return "recovery_required" if result.returncode else "running"
+
+    def _reattach(self) -> str:
+        """Resume observation of an already-submitted worker without repeating work."""
+        if not self.identity:
+            return "cleanup_required"
+        if self.collected_state is not None:
+            if (
+                self.collected_state not in ("complete", "failed")
+                or not isinstance(self.result_dir, str)
+                or not re.fullmatch(rf"{self.index:03d}(?:-[0-9a-f]{{16}})?", self.result_dir)
+            ):
+                return "recovery_required"
+            root = self.path / "results"
+            if root.is_symlink():
+                return "recovery_required"
+            ok = self._verified(root / self.result_dir)
+            if self.collected_state == "complete" and not ok:
+                return "recovery_required"
+            return self.collected_state
+        if self.lookup(running=True) is None:
+            return "recovery_required"
+        return "running"
+
+    def execute(self, cleanup: bool, recovery: bool = False) -> None:
+        """Admit only in launch mode. Retain uncertain or uncollected work for recovery."""
+        previous = _worker_record(self.path, self.index)
         if previous["state"] in _TERMINAL:
             return
-        self.identity = previous["identity"]
+        self.identity = previous.get("identity")
+        self.submitted_at = previous.get("submitted_at")
+        self.result_dir = previous.get("result_dir")
+        self.collected_state = previous.get("collected_state")
+        pending = previous["state"] == "pending"
+        stopping = cleanup or io.file_there(self.path / "stop")
+        if pending and (stopping or recovery):
+            self.save("cancelled")
+            return
         outcome = "cancelled"
-        attempted = previous["state"] != "pending"
-        try:
-            if not attempted and not cleanup:
-                with _LAUNCHES:
-                    if io.file_there(self.path / "stop"):
-                        return
-                    if self.lookup() is not None:
-                        outcome = "refused"
-                        return
-                    self.save("launching")
-                    attempted = True
-                    try:
-                        result = self.command(
-                            self.sky,
-                            "launch",
-                            "--workspace",
-                            "default",
-                            "--yes",
-                            "--detach-run",
-                            "--down",
-                            "-i",
-                            "10",
-                            "-c",
-                            self.name,
-                            f"task-{self.index:03d}.yaml",
-                            timeout=1800,
-                        )
-                    finally:
-                        # Even a timed-out provider response may have created the worker.
-                        self.identity = self.lookup()
-                        self.save("submitted")
-                    if result.returncode or not self.identity:
-                        outcome = "failed"
-                        return
-                    self.save("running")
-                outcome = self.monitor()
-        except (OSError, ValueError, subprocess.TimeoutExpired, ChemRefineError):
-            outcome = "failed"
-        finally:
-            if attempted:
+        if not stopping:
+            try:
+                outcome = self._admit() if pending else self._reattach()
+            except _FAILURES:
+                outcome = (
+                    "cleanup_required" if pending and not self.identity else "recovery_required"
+                )
+            if outcome == "running":
                 try:
-                    if not self.release():
-                        outcome = "cleanup_required"
-                except (OSError, ValueError, subprocess.TimeoutExpired, ChemRefineError):
+                    self.save("running")
+                    outcome = self.monitor()
+                except _FAILURES:
+                    outcome = "recovery_required"
+
+        if outcome in ("transfer_failed", "recovery_required") and io.file_there(
+            self.path / "stop"
+        ):
+            outcome = "cancelled"
+        if outcome == "cancelled" and pending and self.identity is None:
+            self.save("cancelled")
+            return
+        if outcome in ("complete", "failed", "cancelled"):
+            try:
+                if not self.release():
                     outcome = "cleanup_required"
-            self.save(outcome)
+            except _FAILURES:
+                outcome = "cleanup_required"
+        self.save(outcome)
 
 
-def supervise(run_id: str, *, cleanup: bool) -> None:
+def supervise(run_id: str, *, cleanup: bool, recovery: bool = False) -> None:
     """Only one controller may act on a run. A second invocation never relaunches jobs."""
     path = _run_path(run_id)
     with io.user_write(path), (path / "controller.lock").open("a") as handle:
@@ -409,7 +557,7 @@ def supervise(run_id: str, *, cleanup: bool) -> None:
             return
         data = status(run_id)
         profile = CloudProfile.model_validate(data["profile"])
-        if not cleanup:
+        if not cleanup and not recovery:
             with (path / "started").open("x"):
                 pass
         try:
@@ -420,11 +568,12 @@ def supervise(run_id: str, *, cleanup: bool) -> None:
                     worker["state"] = (
                         "failed" if worker["state"] == "pending" else "cleanup_required"
                     )
+                    worker["updated_at"] = int(time.time())
                     io.write_user_file(_state(path, index), json.dumps(worker))
             return
         with ThreadPoolExecutor(max_workers=data["count"]) as pool:
             futures = [
-                pool.submit(_Worker(path, i, profile, sky).execute, cleanup)
+                pool.submit(_Worker(path, i, profile, sky).execute, cleanup, recovery)
                 for i in range(data["count"])
             ]
             for future in futures:

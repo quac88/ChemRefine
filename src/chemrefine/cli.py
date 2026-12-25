@@ -56,7 +56,7 @@ from typing import TYPE_CHECKING, Annotated
 import typer
 from typer.main import get_group
 
-from chemrefine import __version__, cli_legacy
+from chemrefine import __version__, cli_legacy, history_commands
 from chemrefine.cloud_commands import app as cloud_app
 from chemrefine.compute_commands import app as compute_app
 from chemrefine.compute_commands import workflows_app
@@ -194,9 +194,11 @@ def _dispatch(
             if target is not None:
                 typer.echo(f"[dry-run] target step: {target}")
             return 0
+        from chemrefine import execution
         from chemrefine.recovery import Action
 
-        return execute(config, Action(action_name), target=target)
+        with execution.selected(compute):
+            return execute(config, Action(action_name), target=target)
     except ChemRefineError as e:
         logger.error("%s", refusal_text(e))
         raise typer.Exit(code=e.exit_code) from e
@@ -724,6 +726,9 @@ def backends_path(
 # ---------------------------------------------------------------------------
 # Legacy (v1.3.1) flag-style CLI → subcommand translation
 # ---------------------------------------------------------------------------
+
+app.command("history")(history_commands.history)
+app.command("reconcile")(history_commands.reconcile)
 
 SUBCOMMANDS: frozenset[str] = frozenset(get_group(app).commands)
 """Every subcommand and command group, spelled as Typer spells them.

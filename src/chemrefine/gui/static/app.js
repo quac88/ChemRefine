@@ -204,6 +204,7 @@ function builder() {
     // have discarded unsaved edits: { path } until the user answers.
     pendingReload: null,
     runStatus: null,
+    executions: { generation: 0, busy: false, report: null, detail: null, message: "" },
     runFailures: null,
     runResults: null,
     resultsStep: "",
@@ -360,6 +361,7 @@ function builder() {
       busy: false,
       confirmed: false,
       runs: [],
+      refreshId: 0,
       message: "",
       formMessage: "",
       timer: null,
@@ -510,8 +512,11 @@ function builder() {
     },
     canStopCloud(batch) {
       return batch.workers.some(
-        (w) => !["complete", "cancelled", "failed", "refused", "transfer_failed"].includes(w.state),
+        (w) => !["complete", "cancelled", "failed", "refused"].includes(w.state),
       );
+    },
+    canRecoverCloud(batch) {
+      return !batch.stopping && this.canStopCloud(batch);
     },
     cloudProgress(batch) {
       const counts = new Map();
@@ -521,12 +526,27 @@ function builder() {
         ? `${summary} · Check SkyPilot and provider billing immediately`
         : summary;
     },
+    cloudRecoveryNote(batch) {
+      if (batch.stopping) return "";
+      const states = new Set(batch.workers.map((w) => w.state));
+      if (states.has("transfer_failed"))
+        return "Transfer failed. Recover now to retry collection before SkyPilot deletes idle workers. The idle timeout is 10 minutes.";
+      if (states.has("recovery_required"))
+        return "Monitoring was interrupted. Recover to reconnect to existing workers. SkyPilot may delete idle workers after 10 minutes.";
+      if (states.has("cleanup_required"))
+        return "Release is unconfirmed. Recover to retry cleanup and verify the workers in your provider console.";
+      return "";
+    },
     resultName(batch, index, source) {
-      return `${String(index % batch.count).padStart(3, "0")}/${String(index).padStart(6, "0")} · ${source}`;
+      const worker = index % batch.count;
+      const folder = batch.workers[worker]?.result_dir || String(worker).padStart(3, "0");
+      return `${folder}/${String(index).padStart(6, "0")} · ${source}`;
     },
     async refreshCloudRuns() {
       clearTimeout(this.cloud.timer);
+      const id = ++this.cloud.refreshId;
       const data = await this.api("GET", "/api/compute/runs");
+      if (id !== this.cloud.refreshId) return;
       if (!data) {
         this.cloud.message = this.flash;
         return;
@@ -536,8 +556,24 @@ function builder() {
         this.cloud.timer = setTimeout(() => this.refreshCloudRuns(), 8000);
       }
     },
+    async recoverCloud(batch) {
+      if (this.staticMode || this.cloud.busy || !this.canRecoverCloud(batch)) return;
+      this.cloud.busy = true;
+      this.cloud.message = "Requesting recovery for existing workers…";
+      try {
+        const response = await this.api("POST", "/api/compute/recover", { run_id: batch.run_id });
+        this.cloud.message = response
+          ? "Recovery requested. Check worker status below. No new workers were launched."
+          : this.flash;
+        await this.refreshCloudRuns();
+      } finally {
+        this.cloud.busy = false;
+      }
+    },
     async stopCloud(batch) {
       if (
+        this.staticMode ||
+        !this.canStopCloud(batch) ||
         this.cloud.busy ||
         !window.confirm(
           `Stop and delete workers for ${batch.run_id}? Uncollected results may be lost.`,
@@ -561,6 +597,8 @@ function builder() {
 
     async showPage(page) {
       this.clearFit();
+      this.clearExecutions();
+      this.cloud.refreshId++;
       clearTimeout(this.cloud.timer);
       this.page = page;
       if (page === "cloud") await this.openCloud();
@@ -1345,6 +1383,76 @@ function builder() {
     },
 
     // ---------------- run dashboard ----------------
+    // History is a snapshot of the saved workflow. Status polling and opening
+    // the Run panel must never read it or trigger reconciliation.
+    clearExecutions() {
+      this.executions = {
+        generation: this.executions.generation + 1,
+        busy: false,
+        report: null,
+        detail: null,
+        message: "",
+      };
+    },
+    async refreshExecutions(runId = null) {
+      if (this.staticMode || this.page !== "builder" || !this.savedPath || this.executions.busy)
+        return;
+      if (runId) {
+        if (!this.executions.report?.runs.some((entry) => entry.run_id === runId)) return;
+        this.executions.detail = null;
+        this.executions.message = "";
+      } else this.clearExecutions();
+      const { generation } = this.executions;
+      const request = { config_path: this.savedPath };
+      if (runId) request.run_id = runId;
+      this.executions.busy = true;
+      let failure = "Could not read execution history. Check the server connection.";
+      try {
+        const report = await this.api("POST", "/api/executions", request, {
+          quiet: true,
+          onFailure: (error) => {
+            failure = error.error || failure;
+          },
+        });
+        if (
+          generation !== this.executions.generation ||
+          this.savedPath !== request.config_path ||
+          this.page !== "builder"
+        )
+          return;
+        if (!report) this.executions.message = failure;
+        else if (
+          report.schema !== "chemrefine.executions/1" ||
+          !Array.isArray(report.runs) ||
+          !Array.isArray(report.pending)
+        )
+          this.executions.message = "Unsupported execution history. Reload the GUI and try again.";
+        else if (runId) {
+          const [entry] = report.runs;
+          if (entry?.run_id !== runId || !Array.isArray(entry.attempts)) {
+            this.executions.message = "Could not verify this run. Refresh history and try again.";
+            return;
+          }
+          this.executions.detail = { runId, attempts: entry.attempts, truncated: report.truncated };
+        } else this.executions.report = report;
+      } finally {
+        if (generation === this.executions.generation) this.executions.busy = false;
+      }
+    },
+    executionTime(seconds) {
+      return seconds == null ? "" : new Date(seconds * 1000).toLocaleString();
+    },
+    executionLabel(entry) {
+      const target = entry.step_target == null ? "" : ` · step ${entry.step_target}`;
+      return `${this.actionSpec(entry.action).label}${target} · ${this.executionTime(entry.started_at)}`;
+    },
+    pendingLabel(attempt) {
+      const kind = attempt.local ? "Local process" : "Slurm job";
+      const id = attempt.job_id == null ? "ID unknown" : attempt.job_id;
+      const batch = attempt.batch ? ` · batch ${attempt.batch}` : "";
+      const tasks = attempt.task_count === 1 ? "1 task" : `${attempt.task_count} tasks`;
+      return `${kind} ${id}${batch} · ${tasks}`;
+    },
     async refreshStatus() {
       if (!this.savedPath) return;
       const status = await this.api("POST", "/api/status", { config_path: this.savedPath });
@@ -1413,6 +1521,7 @@ function builder() {
         compute_profile: profile,
       });
       if (started) {
+        this.clearExecutions();
         this.flash = `${action} started (pid ${started.pid}); log: ${started.log}`;
         this.refreshStatus();
       }
@@ -2070,6 +2179,7 @@ function builder() {
     async loadConfigFrom(path, { force = false, reason = "agent", failure = "" } = {}) {
       if (this.staticMode) return true; // the playground has no server to read a file from
       this.clearFit();
+      this.clearExecutions();
       if (!force && (this.dirty() || this.rawEdit)) {
         // rawEdit counts as dirty even when the text matches: syncYaml() early-returns
         // while raw editing, so adopting underneath it would desync the two panes.
@@ -2102,6 +2212,7 @@ function builder() {
     // not have.
     forgetPreviousWorkflow() {
       this.clearFit();
+      this.clearExecutions();
       this.runStatus = null;
       this.runFailures = null;
       this.runResults = null;
@@ -2388,6 +2499,7 @@ function builder() {
       const data = await this.api("POST", "/api/save", { path, yaml_text: yamlText });
       if (data) {
         this.clearFit();
+        this.clearExecutions();
         this.savedPath = data.path;
         // Exactly the string that was written, so dirty() is a comparison and not a guess.
         this.savedText = yamlText;

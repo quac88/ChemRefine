@@ -33,7 +33,7 @@ import logging
 from collections.abc import Callable
 from enum import StrEnum
 
-from chemrefine import cache, pipeline
+from chemrefine import cache, execution, pipeline
 from chemrefine.config import Config, StepConfig
 from chemrefine.errors import ChemRefineError, ConfigError
 from chemrefine.step import RunPlan, StepMode
@@ -341,5 +341,14 @@ def execute(
         # manifest; the lease ledgers survive it, so the inner fence re-reads the same
         # evidence and finds it already swept.)
         pipeline.require_no_live_jobs(config)
-        handler(config, target)
+        step = None
+        action = Action(action)
+        if action.takes_target:
+            step = (
+                _nms_target(config, target)
+                if action == Action.REBUILD_NMS
+                else _resolve_target_or_last(config, target)
+            ).step
+        with execution.recording(config, action.value, step):
+            handler(config, target)
     return 0

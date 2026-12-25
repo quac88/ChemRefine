@@ -78,6 +78,18 @@ Use a dedicated SkyPilot account environment per provider. Credentials on its
 server can be copied to workers. Keep the launch host online for result collection
 and verify teardown in your provider account.
 
+## Execution history and recovery
+
+Use **Execution history** in Builder or `chemrefine history input.yaml` to
+see prior invocations and outstanding jobs. After an interruption,
+`chemrefine reconcile input.yaml` checks existing submissions without starting
+calculations. Once no work is pending, `chemrefine resume input.yaml` checks
+which results can be reused. See [recovery and journal storage](docs/running/executions.md).
+
+For an interrupted cloud supervisor, use `chemrefine cloud recover RUN_ID`
+promptly. It reconnects to known workers without creating new ones.
+The original idle teardown timer still applies.
+
 ## Run
 
 ChemRefine is driven by a single YAML config. The smallest useful pipeline

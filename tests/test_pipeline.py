@@ -1295,6 +1295,60 @@ def test_a_forked_childs_inherited_table_is_no_lock_of_its_own(
     assert lock.exists()
 
 
+def test_unwinding_a_forked_context_leaves_the_parents_lock(tmp_path, monkeypatch):
+    """The process that exits a context may have inherited it after acquisition."""
+    lock = tmp_path / pipeline.RUN_LOCK_NAME
+    with monkeypatch.context() as child, pipeline.run_lock(tmp_path):
+        original = lock.read_bytes()
+        child_pid = os.getpid() + 1
+        child.setattr(os, "getpid", lambda: child_pid)
+    assert lock.read_bytes() == original
+    assert lock not in pipeline._HELD and lock not in pipeline._THREADS
+
+
+@pytest.mark.parametrize("during_link", [False, True])
+def test_other_threads_cannot_reenter_or_overwrite_a_run_lock(tmp_path, monkeypatch, during_link):
+    """A contender must leave the holder and any linked claim completely intact."""
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    from chemrefine.errors import RunLockError
+
+    lock = tmp_path / pipeline.RUN_LOCK_NAME
+    acquired, resume = Event(), Event()
+    remove = io.remove_tree_file
+
+    def pause():
+        acquired.set()
+        assert resume.wait(timeout=10)
+
+    def unlink(path):
+        if during_link and ".claim." in path.name and not acquired.is_set():
+            pause()
+        remove(path)
+
+    def owner():
+        with pipeline.run_lock(tmp_path):
+            if not during_link:
+                pause()
+
+    monkeypatch.setattr(io, "remove_tree_file", unlink)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        holding = pool.submit(owner)
+        try:
+            assert acquired.wait(timeout=10)
+            before = lock.stat().st_ino, lock.read_bytes(), set(tmp_path.iterdir())
+            assert len(before[2]) == 1 + int(during_link)
+            with pytest.raises(RunLockError), pipeline.run_lock(tmp_path):
+                pytest.fail("a second driver entered the same tree")
+            assert (lock.stat().st_ino, lock.read_bytes(), set(tmp_path.iterdir())) == before
+        finally:
+            resume.set()
+        holding.result()
+    assert not list(tmp_path.iterdir())
+    assert lock not in pipeline._HELD and lock not in pipeline._THREADS
+
+
 def test_a_lock_replaced_under_its_holder_is_not_reentered(tmp_path: Path):
     """The inner acquisition answers to whoever holds the path now.
 
@@ -1381,7 +1435,8 @@ def test_a_link_the_output_tree_refuses_is_its_refusal_not_the_locks(
     sending the reader to move ``output_dir`` to a filesystem with hard links.
     """
     outputs = tmp_path / "outputs"
-    claim = outputs / f"{pipeline.RUN_LOCK_NAME}.claim.{os.getpid()}"
+    monkeypatch.setattr(pipeline.secrets, "token_hex", lambda _: "nonce")
+    claim = pipeline._claim_path(outputs / pipeline.RUN_LOCK_NAME, "claim")
 
     def refuse(src: object, dst: object, **kwargs: object) -> None:
         raise OSError(code, os.strerror(code), str(src), None, str(dst))
@@ -1416,7 +1471,8 @@ def test_a_failed_record_write_leaves_no_lock_behind(
     later driver as unreadable until someone deleted it by hand.
     """
     outputs = tmp_path / "outputs"
-    claim = outputs / f"{pipeline.RUN_LOCK_NAME}.claim.{os.getpid()}"
+    monkeypatch.setattr(pipeline.secrets, "token_hex", lambda _: "nonce")
+    claim = pipeline._claim_path(outputs / pipeline.RUN_LOCK_NAME, "claim")
     real_write_bytes = Path.write_bytes
 
     def disk_full(self: Path, data: bytes) -> int:
@@ -1518,7 +1574,8 @@ def test_a_claim_the_tree_will_not_remove_leaves_the_writes_refusal(
     """
     outputs = tmp_path / "outputs"
     outputs.mkdir()
-    claim = outputs / f"{pipeline.RUN_LOCK_NAME}.claim.{os.getpid()}"
+    monkeypatch.setattr(pipeline.secrets, "token_hex", lambda _: "nonce")
+    claim = pipeline._claim_path(outputs / pipeline.RUN_LOCK_NAME, "claim")
     refused = OSError(errno.EROFS, os.strerror(errno.EROFS))
 
     def read_only(self: Path, data: bytes) -> int:
@@ -1606,7 +1663,7 @@ def test_a_swept_up_lock_the_filesystem_will_not_restore_stops_the_run(
     monkeypatch.setattr(os, "link", protected)
     with pytest.raises(OutputTreeError) as excinfo, pipeline.run_lock(outputs):
         pass
-    claim = outputs / f"{pipeline.RUN_LOCK_NAME}.reclaim.{os.getpid()}"
+    (claim,) = outputs.glob(f"{pipeline.RUN_LOCK_NAME}.reclaim.*")
     refusal = str(excinfo.value)
     assert refusal.startswith(f"cannot write {lock}: {claim}: Operation not permitted. ")
     assert f"(pid {live_pid} on {socket.gethostname()}, started " in refusal

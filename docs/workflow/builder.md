@@ -134,6 +134,16 @@ Once a config is saved (local GUI only — the playground stays build-and-copy),
 - The **results table** pages through `steps.csv` for a chosen step — energies,
   ΔE, and Boltzmann weights exactly as the pipeline reported them.
 
+## Execution history
+
+Open **Execution history** below **Run** and click **Refresh history** for
+the saved workflow. Expand a run for its step summaries, then choose
+**Show attempts** to inspect recorded jobs. An older tree can have no records.
+
+This panel is read-only. [Inspect unresolved submissions](../running/executions.md)
+on the original host before retrying. For temporary workers use
+[Recover in Cloud](../running/cloud.md#recover-existing-workers).
+
 ## The Structure pane
 
 The right column's **Structure** tab draws structures — pick what to look at, and a

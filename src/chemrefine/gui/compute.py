@@ -149,6 +149,14 @@ def status() -> dict[str, Any]:
     return cloud_run.status(_Status.read().run_id)
 
 
+@routes.post("/recover")
+def recover() -> dict[str, Any]:
+    """Request recovery of an existing run. Only its recorded workers are eligible."""
+    from chemrefine import cloud_run
+
+    return cloud_run.recover(_Status.read().run_id)
+
+
 @routes.post("/down")
 def down() -> dict[str, Any]:
     """Terminate one run only on an explicit boolean confirmation."""

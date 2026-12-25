@@ -377,15 +377,20 @@
           </div>
         </template>
         <div class="group-title cloud-heading">Recent runs</div>
+        <p class="help" x-show="cloud.runs.some(batch => canRecoverCloud(batch))">Recover reconnects to existing workers or retries transfer and cleanup. It launches no new work.</p>
         <div class="sheet">
           <div class="empty-note" x-show="!cloud.runs.length">No cloud runs on this host.</div>
           <template x-for="batch in cloud.runs" :key="batch.run_id">
             <div class="cloud-run">
               <div class="cloud-actions">
                 <b x-text="cloudLabel(batch.profile)"></b>
-                <button type="button" class="secondary" x-show="canStopCloud(batch)" :disabled="cloud.busy" @click="stopCloud(batch)">Stop and release</button>
+                <div class="cloud-actions" x-show="canStopCloud(batch)">
+                  <button type="button" class="secondary" x-show="canRecoverCloud(batch)" :disabled="cloud.busy" @click="recoverCloud(batch)">Recover</button>
+                  <button type="button" class="secondary" :disabled="cloud.busy" @click="stopCloud(batch)">Stop and release</button>
+                </div>
               </div>
               <p x-text="batch.run_id + ' · ' + cloudProgress(batch)"></p>
+              <div class="feedback" role="status" x-text="cloudRecoveryNote(batch)"></div>
               <p x-show="batch.stopping && canStopCloud(batch)" class="help">Stop requested. Verify cleanup below.</p>
               <p class="help" x-text="'Results on this host · ' + batch.results"></p>
               <details class="file-details">
@@ -1084,6 +1089,68 @@
           </template>
         </tbody>
       </table>
+    </details>
+
+    <details id="executions" x-show="savedPath && !staticMode" style="display:none">
+      <summary><b>Execution history</b>
+        <span class="warn" x-show="executions.report?.pending.length" x-text="(executions.report?.pending.length || 0) + ' unresolved'"></span>
+      </summary>
+      <div class="history-toolbar">
+        <span class="muted" x-text="savedPath"></span>
+        <button type="button" class="mini" :disabled="executions.busy" @click="refreshExecutions()"
+                x-text="executions.busy ? 'Reading…' : 'Refresh history'"></button>
+      </div>
+      <div role="status" class="history-note">
+        <span class="err" x-text="executions.message"></span>
+        <span x-show="executions.report && !executions.report.runs.length && !executions.report.pending.length">No execution records found. Older runs may have no recorded history.</span>
+        <span class="warn" x-show="executions.report?.truncated">Only recent records are shown.</span>
+      </div>
+      <div class="history-pending" x-show="executions.report?.pending.length">
+        <b>Unresolved submissions</b>
+        <p class="history-advice">A job may still be running even if its ID is missing.
+          Inspect with <code>chemrefine history CONFIG --json</code>. Reconcile only after checking the original host or scheduler.</p>
+        <template x-for="attempt in executions.report?.pending || []" :key="attempt.attempt_id">
+          <div class="pending-attempt">
+            <b x-text="'Step ' + attempt.step + ' · ' + attempt.engine + ' · ' + attempt.state"></b>
+            <div x-text="pendingLabel(attempt)"></div>
+            <div x-text="'Run ' + attempt.run_id + ' · attempt ' + attempt.attempt_id"></div>
+          </div>
+        </template>
+      </div>
+      <template x-for="entry in executions.report?.runs || []" :key="entry.run_id">
+        <details class="history-entry">
+          <summary>
+            <span class="history-label" x-text="executionLabel(entry)"></span>
+            <b :class="entry.status === 'completed' ? 'ok' : entry.status === 'failed' ? 'err' : 'warn'"
+               x-text="entry.status"></b>
+          </summary>
+          <div x-text="'Run ' + entry.run_id"></div>
+          <div x-show="entry.ended_at != null" x-text="'Ended ' + executionTime(entry.ended_at)"></div>
+          <div x-text="entry.dispatch + ' · CPU ' + entry.max_cores + ' · GPU ' + (entry.max_gpus ?? 'auto') + ' · ' + entry.attempt_count + (entry.attempt_count === 1 ? ' attempt' : ' attempts')"></div>
+          <template x-for="step in entry.steps" :key="step.step">
+            <div class="history-step">
+              <span x-text="'Step ' + step.step + ' · ' + step.engine + ' · ' + step.mode"></span>
+              <span x-text="step.survivors + (step.survivors === 1 ? ' survivor' : ' survivors') + (step.cache_hit ? ' · cache hit' : ' · no cache hit')"></span>
+            </div>
+          </template>
+          <button type="button" class="mini" x-show="entry.attempt_count" :disabled="executions.busy"
+                  @click="refreshExecutions(entry.run_id)"
+                  x-text="executions.detail?.runId === entry.run_id ? 'Refresh attempts' : 'Show attempts'"></button>
+          <template x-if="executions.detail?.runId === entry.run_id">
+            <div>
+              <span class="warn" x-show="executions.detail?.truncated">Only recent attempts are shown.</span>
+              <template x-for="attempt in executions.detail?.attempts || []" :key="attempt.attempt_id">
+                <div class="pending-attempt">
+                  <b x-text="'Step ' + attempt.step + ' · ' + attempt.engine + ' · ' + attempt.state"></b>
+                  <div x-text="pendingLabel(attempt)"></div>
+                  <div x-text="executionTime(attempt.started_at) + (attempt.ended_at == null ? '' : ' – ' + executionTime(attempt.ended_at))"></div>
+                  <div x-text="'Attempt ' + attempt.attempt_id"></div>
+                </div>
+              </template>
+            </div>
+          </template>
+        </details>
+      </template>
     </details>
 
     <div id="report" x-show="report">

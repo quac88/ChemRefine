@@ -31,6 +31,13 @@ for those and the full map.
 
 ### Added
 
+- Persistent execution history, step outcomes and submission receipts in a
+  private SQLite journal per output tree. `history` and `reconcile` help
+  inspect and resolve interrupted work before another job can start.
+- **Recover** for known cloud workers, also available as `cloud recover RUN_ID`.
+  Unverified transfers no longer trigger immediate deletion. The original
+  ten-minute idle teardown timer still applies.
+
 - Immutable compute resources and job requirements, plus offline workflow fit checks
   in Python, the Compute panel and `chemrefine compute resources`. Local profiles
   honor process CPU affinity. Repeated or hidden GPU device IDs no longer add slots.

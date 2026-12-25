@@ -14,13 +14,14 @@ from __future__ import annotations
 
 import logging
 from collections import deque
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import NamedTuple
 
-from chemrefine import io, slurm, throttle
+from chemrefine import execution, io, slurm, throttle
 from chemrefine.engines.api import NULL_SINK, CompletionSink, JobExecutable, sweep
-from chemrefine.errors import ChemRefineError, ConfigError
+from chemrefine.errors import ChemRefineError, ConfigError, JobSubmissionError
 from chemrefine.state import JobBatch, JobTriple, StepContext, StepInputs
 
 logger = logging.getLogger(__name__)
@@ -84,6 +85,9 @@ def check_batch(
             f"{cpus_per_task} cpu(s); both must be at least 1"
         )
     shape = BatchShape(ntasks, cpus_per_task, engine.gpus(ctx))
+    if shape.gpus < 0:
+        # Registering a negative charge would fail after starting a process.
+        raise ValueError(f"gpus must be >= 0; got {shape.gpus}")
     if shape.cores > ctx.max_cores:
         raise ConfigError(
             f"step {ctx.step_cfg.step} lays out {ntasks} task(s) x {cpus_per_task} "
@@ -221,6 +225,37 @@ def run_batch(
     return JobBatch(jobs=jobs)
 
 
+def _intent(
+    ctx: StepContext,
+    plan: BatchPlan,
+    jobs: Sequence[JobTriple],
+    script_path: Path,
+    *,
+    batch: str | None,
+    array: bool,
+) -> str | None:
+    """Identify this submission separately from later retries of the same inputs."""
+    return execution.intent(
+        ctx,
+        jobs,
+        script_path,
+        local=plan.local,
+        batch=batch,
+        array=array,
+        ntasks=plan.shape.ntasks,
+        cpus_per_task=plan.shape.cpus_per_task,
+        gpus=plan.shape.gpus,
+        memory_mb=plan.memory_mb,
+    )
+
+
+def _check_receipt(job_id: str, active: Collection[str]) -> None:
+    """Stop before two submissions share a charge or a poll result."""
+    if job_id in active:
+        # Keep the batch tag on disk so recovery can find both jobs by name.
+        raise JobSubmissionError(f"scheduler returned duplicate active job ID {job_id}")
+
+
 def _submit_one(
     engine: JobExecutable,
     plan: BatchPlan,
@@ -263,12 +298,14 @@ def _submit_one(
         output_dirs=engine.output_dirs(ctx),
         extra_header_fields=engine.extra_header_fields(ctx),
     )
-    # A batch the plan runs locally asks for exactly that, so the scheduler is reached only
-    # from a batch that holds a tag.
+    # Pin the dispatch selected when accounting for GPUs and leasing this batch.
+    attempt = _intent(ctx, plan, [job], script_path, batch=batch, array=False)
     job_id = slurm.submit(
-        script_path, batch=batch, env=env, dispatch="local" if plan.local else ctx.dispatch
+        script_path, batch=batch, env=env, dispatch="local" if plan.local else "slurm"
     )
+    _check_receipt(job_id, throttler.active_jobs)
     throttler.register(job_id, plan.shape.cores, gpus=plan.shape.gpus, device=device)
+    execution.accepted(attempt, job_id, pid=slurm.local_pid(job_id) if plan.local else None)
     # Leased before anyone waits on it, so the record survives a driver that dies without
     # unwinding — the case the resume fence exists for. Registered first, so a local job
     # whose ledger write fails is in the set the unwind terminates; a SLURM one is on
@@ -343,10 +380,14 @@ def _run_queue(
                 plan.shape.gpus,
                 throttler.max_gpus,
             )
-        for job_id in throttler.wait_for_completion(
+        done = throttler.wait_for_completion(
             finished=slurm.finished_jobs, max_wait_seconds=ctx.job_timeout_seconds
-        ):
-            pending.extend(sink.on_complete(index[job_id]))
+        )
+        # The sink can replace an input for a retry or fail while parsing another
+        # result. Record every completed dispatch before any of those effects.
+        execution.drained(done)
+        for job_id in done:
+            pending.extend(sink.on_complete(index.pop(job_id)))
     return jobs
 
 
@@ -416,6 +457,7 @@ def _run_array(
     # On record before the scheduler is asked for the first chunk, as on the per-job path.
     batch = slurm.lease_batch(output_dir)
     for manifest, chunk in manifests:
+        attempt = _intent(ctx, plan, chunk, script_path, batch=batch, array=True)
         parent_id = slurm.submit_array(
             script_path,
             n_tasks=len(chunk),
@@ -423,7 +465,9 @@ def _run_array(
             manifest=manifest,
             batch=batch,
         )
+        _check_receipt(parent_id, submitted)
         submitted.append(parent_id)
+        execution.accepted(attempt, parent_id, pid=None)
         slurm.record_leases(output_dir, submitted, batch=batch)
         for inp, _out, _sid in chunk:
             jobs[inp] = parent_id
@@ -437,11 +481,12 @@ def _run_array(
         )
 
     slurm.wait_for_jobs(
-        set(jobs.values()),
+        set(submitted),
         poll_interval=_SLURM_POLL_SECONDS,
         poll=slurm.poll_jobs,
         max_wait_seconds=ctx.job_timeout_seconds,
     )
+    execution.drained(submitted)
     # A drained array's leases are spent; an *interrupted* wait skips this on purpose —
     # array jobs are all SLURM's, and their leases are the resume fence's evidence.
     slurm.release_leases(output_dir)
