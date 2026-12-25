@@ -124,6 +124,16 @@ calculation. Use `chemrefine catalog --help` to export one run, import it
 elsewhere, or serve a separate read-only project to other Linux users.
 See the [catalog guide](docs/running/catalog.md) and [team setup](docs/running/catalog-cli.md).
 
+## Projects and collaboration
+
+Open **Projects** in the GUI or run `chemrefine team create lab` to get
+started locally. Keep workflow versions, results, files and frozen datasets
+together. Trace their dependencies and review exactly which records a
+publication would share. A [team coordinator](docs/running/team.md)
+can serve multiple machines with PostgreSQL and private S3-compatible storage.
+Only the coordinator needs the `team` extra. See [GUI instructions](docs/running/team-gui.md),
+[record formats](docs/running/team-records.md) and [trajectory and bundle commands](docs/running/team-objects.md).
+
 ## Execution history and recovery
 
 Use **Execution history** in Builder or `chemrefine history input.yaml` to

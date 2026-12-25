@@ -68,6 +68,14 @@ An imported revision reports what its producer recorded. Matching checksums
 establish consistency with that snapshot. They cannot certify its authorship
 or scientific accuracy.
 
+## Versioned projects
+
+Open [Projects](team-gui.md) to group workflows, archived results and
+artifacts, freeze ordered datasets or trace dependencies. The
+[team service](team.md) provides authenticated multi-machine access and
+separate publication grants. A project references a copy of the reviewed
+result. Changing its visibility has no effect on the original archive.
+
 ## Share a project
 
 See the [CLI guide](catalog-cli.md) for executable examples. Export an exact

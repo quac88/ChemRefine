@@ -1129,7 +1129,427 @@ function builder() {
       });
     },
 
+    // The browser sends only local selectors. Changes require a separate signed review.
+    team: {
+      remote: false,
+      projects: [],
+      project: "",
+      identity: "",
+      actor: "",
+      query: "",
+      kind: "",
+      records: [],
+      offset: 0,
+      more: false,
+      limit: 25,
+      entry: null,
+      graph: null,
+      step: 0,
+      ordinal: 0,
+      busy: false,
+      generation: 0,
+      error: "",
+      notice: "",
+    },
+    draft: { kind: "", members: [], review: null, confirmed: false },
+    teamRole() {
+      return this.team.projects.find((item) => item.project === this.team.project)?.role;
+    },
+    teamWrite() {
+      return ["owner", "maintainer", "contributor"].includes(this.teamRole());
+    },
+    teamManage() {
+      return ["owner", "maintainer"].includes(this.teamRole());
+    },
+    teamActionTitle() {
+      return {
+        create: "Create a project",
+        workflow: "Register a workflow",
+        result: "Add a local result",
+        dataset: "Assemble a dataset",
+        publish: "Review publication",
+        withdraw: "Review withdrawal",
+      }[this.draft.kind];
+    },
+    teamConfirmTitle() {
+      return {
+        create: "Create project",
+        workflow: "Save workflow version",
+        result: "Add result",
+        dataset: "Save dataset",
+        publish: "Publish to readers",
+        withdraw: "Withdraw version",
+      }[this.draft.kind];
+    },
+    teamConsent() {
+      if (this.draft.kind === "create") return "Create this project under the selected identity.";
+      if (this.draft.kind === "publish")
+        return "All project readers will be able to access every version listed here, including dependencies.";
+      if (this.draft.kind === "withdraw")
+        return "Withdraw this publication. Access through another publication or an existing copy can remain.";
+      const action = this.team.remote
+        ? "Transfer this version to the team service."
+        : "Save this version on this host.";
+      return (
+        action +
+        " Project owners and maintainers can inspect drafts. Publication is a separate step."
+      );
+    },
+    teamRevision(ref) {
+      return String(ref || "").slice(0, 12);
+    },
+    teamNode(ref) {
+      const node = this.team.graph?.nodes.find((item) => item.revision === ref);
+      return node
+        ? `${node.title} · ${node.kind === "result" ? this.teamRevision(node.version) : node.version}`
+        : this.teamRevision(ref);
+    },
+    resetTeamReview() {
+      this.draft.review = null;
+      this.draft.confirmed = false;
+      this.team.error = "";
+    },
+    resetTeamDraft() {
+      this.draft = {
+        kind: "",
+        name: "",
+        key: "",
+        version: "1.0",
+        title: "",
+        members: [],
+        review: null,
+        confirmed: false,
+        candidates: [],
+        source: "",
+        workflow: "",
+        workflows: [],
+        filter: "",
+        offset: 0,
+        more: false,
+      };
+    },
+    // A late network reply must not repopulate a switched workspace or approve a new draft.
+    async teamCall(action, fields = {}) {
+      const t = this.team;
+      if (this.staticMode || this.page !== "projects" || t.busy) return null;
+      const generation = t.generation;
+      t.busy = true;
+      t.error = "";
+      let error = "Could not reach the project. Check the GUI connection.";
+      try {
+        const local = action.startsWith("/");
+        const data = await this.api(
+          action === "/api/workflows" ? "GET" : "POST",
+          local ? action : `/api/team/${action}`,
+          action === "/api/workflows"
+            ? undefined
+            : local
+              ? fields
+              : { remote: t.remote, ...fields },
+          {
+            quiet: true,
+            onFailure: (e) => {
+              error = e.error || error;
+            },
+          },
+        );
+        if (generation !== t.generation || this.page !== "projects") return null;
+        if (!data) t.error = error;
+        return data;
+      } finally {
+        if (generation === t.generation) t.busy = false;
+      }
+    },
+    async connectTeam(remote = false, preferred = "") {
+      const t = this.team;
+      if (this.staticMode || this.page !== "projects" || t.busy) return;
+      if (this.draft.members.length && !window.confirm("Discard the current dataset selection?"))
+        return;
+      this.resetTeamDraft();
+      Object.assign(t, {
+        remote,
+        projects: [],
+        project: "",
+        entry: null,
+        graph: null,
+        records: [],
+        identity: "",
+        actor: "",
+        notice: "",
+      });
+      const data = await this.teamCall("projects");
+      if (!data) return;
+      t.projects = data.projects;
+      t.identity = data.identity;
+      t.actor = data.actor;
+      const selected = t.projects.find((item) => item.project === preferred) || t.projects[0];
+      if (selected) await this.selectTeam(selected.project);
+      else await this.beginTeam("create");
+    },
+    async selectTeam(name) {
+      const t = this.team;
+      if (t.busy || !t.projects.some((item) => item.project === name)) return;
+      if (this.draft.members.length && !window.confirm("Discard the current dataset selection?"))
+        return;
+      this.resetTeamDraft();
+      Object.assign(t, { project: name, query: "", kind: "", notice: "" });
+      await this.searchTeam();
+    },
+    async searchTeam(offset = 0, revision = "") {
+      const t = this.team;
+      if (!t.project || t.busy || this.staticMode || this.page !== "projects") return;
+      t.entry = null;
+      t.graph = null;
+      t.records = [];
+      const response = await this.teamCall("search", {
+        project: t.project,
+        query: t.query.trim(),
+        kind: t.kind || null,
+        offset,
+      });
+      if (!response) return;
+      Object.assign(t, {
+        records: response.records,
+        offset,
+        more: response.more,
+        limit: response.limit,
+      });
+      const first = revision || t.records[0]?.revision;
+      if (first) await this.showTeamRecord(first);
+    },
+    async showTeamRecord(revision) {
+      const t = this.team;
+      if (!t.project || t.busy || !revision || this.staticMode || this.page !== "projects") return;
+      if (["publish", "withdraw"].includes(this.draft.kind)) this.resetTeamDraft();
+      t.graph = null;
+      t.entry = null;
+      const record = await this.teamCall("get", { project: t.project, revision });
+      if (!record) return;
+      if (record.summary?.revision !== revision || record.summary.kind !== record.document?.kind) {
+        t.error = "Could not verify the selected version. Refresh the project.";
+        return;
+      }
+      t.entry = record;
+      t.step = 0;
+      t.ordinal = 0;
+    },
+    async loadTeamGraph() {
+      const t = this.team;
+      if (!t.entry) return;
+      const graph = await this.teamCall("graph", {
+        project: t.project,
+        revision: t.entry.summary.revision,
+      });
+      if (graph) t.graph = graph;
+    },
+    async teamFromLocal(kind) {
+      if (this.staticMode) return;
+      await this.showPage("projects");
+      if (this.teamWrite()) await this.beginTeam(kind);
+      else
+        this.team.notice =
+          "Select or create a project you can edit, then choose the version to add.";
+    },
+    async beginTeam(kind) {
+      const t = this.team;
+      if (this.staticMode || this.page !== "projects" || t.busy) return;
+      if (kind && kind !== "create" && !this.teamWrite()) return;
+      if (["publish", "withdraw"].includes(kind) && (!t.entry || !this.teamManage())) return;
+      if (this.draft.members.length && !window.confirm("Discard the current dataset selection?"))
+        return;
+      this.resetTeamDraft();
+      t.notice = "";
+      t.error = "";
+      const d = this.draft;
+      d.kind = kind;
+      if (kind) this.$nextTick?.(() => this.$refs.teamDraft?.scrollIntoView({ block: "nearest" }));
+      if (kind === "workflow") {
+        const data = await this.teamCall("/api/workflows", undefined);
+        if (data) {
+          d.candidates = data.workflows;
+          d.source = this.chosenWorkflow()?.id || d.candidates[0]?.id || "";
+        }
+      }
+      if (kind === "result") {
+        await this.localTeamResults();
+        if (d !== this.draft || t.error) return;
+        const response = await this.teamCall("search", {
+          project: t.project,
+          query: "",
+          kind: "workflow",
+          offset: 0,
+        });
+        if (response) d.workflows = response.records;
+      }
+      if (kind === "dataset" && t.entry?.summary.kind !== "result") {
+        t.query = "";
+        t.kind = "result";
+        await this.searchTeam();
+      }
+      if (["publish", "withdraw"].includes(kind)) await this.reviewTeam();
+    },
+    async localTeamResults(offset = 0) {
+      const d = this.draft;
+      if (d.kind !== "result") return;
+      this.resetTeamReview();
+      const response = await this.teamCall("/api/catalog/search", {
+        query: d.filter.trim(),
+        offset,
+      });
+      if (!response) return;
+      const current = this.catalog.detail?.summary;
+      if (
+        !offset &&
+        !d.filter &&
+        current &&
+        !response.rows.some((row) => row.revision === current.revision)
+      )
+        response.rows.unshift(current);
+      Object.assign(d, {
+        candidates: response.rows,
+        offset,
+        limit: response.limit,
+        more: response.more,
+      });
+      d.source =
+        (response.rows.find((row) => row.revision === this.catalog.selected) || response.rows[0])
+          ?.revision || "";
+    },
+    teamStep() {
+      return this.team.entry?.document.manifest?.steps[this.team.step];
+    },
+    addTeamMember() {
+      const d = this.draft,
+        t = this.team,
+        stage = this.teamStep();
+      if (d.kind !== "dataset" || !stage || d.members.length >= 1000 || t.busy) return;
+      const observation = stage.observations[t.ordinal];
+      if (!observation) return;
+      this.resetTeamReview();
+      const member = {
+        result: t.entry.summary.revision,
+        step: stage.number,
+        ordinal: t.ordinal,
+        split: "unspecified",
+      };
+      const same = d.members.find(
+        (m) => m.result === member.result && m.step === member.step && m.ordinal === member.ordinal,
+      );
+      d.members.push({
+        ...member,
+        uid: ++this._uid,
+        split: same?.split || member.split,
+        title: t.entry.summary.title,
+        structure: observation.structure_id,
+      });
+    },
+    setTeamSplit(member, split) {
+      this.resetTeamReview();
+      for (const other of this.draft.members) {
+        if (
+          member.result === other.result &&
+          member.step === other.step &&
+          member.ordinal === other.ordinal
+        )
+          other.split = split;
+      }
+    },
+    moveTeamMember(index, delta) {
+      const d = this.draft;
+      const dest = index + delta;
+      if (!d.members[index] || !d.members[dest] || this.team.busy) return;
+      this.resetTeamReview();
+      const [member] = d.members.splice(index, 1);
+      if (delta) d.members.splice(dest, 0, member);
+    },
+    teamRequest() {
+      const d = this.draft,
+        t = this.team;
+      const change = { kind: d.kind };
+      if (d.kind === "workflow") change.identifier = d.source;
+      else if (d.kind === "result")
+        Object.assign(change, { revision: d.source, workflow: d.workflow || null });
+      else if (d.kind === "dataset")
+        Object.assign(change, {
+          key: d.key.trim(),
+          version: d.version.trim(),
+          title: d.title.trim(),
+          members: d.members.map(({ result, step, ordinal, split }) => ({
+            result,
+            step,
+            ordinal,
+            split,
+          })),
+        });
+      else if (["publish", "withdraw"].includes(d.kind))
+        change.revision = t.entry?.summary.revision;
+      return { project: d.kind === "create" ? d.name.trim() : t.project, change };
+    },
+    async reviewTeam() {
+      const d = this.draft,
+        t = this.team;
+      if (!d.kind || t.busy || this.staticMode || this.page !== "projects") return;
+      this.resetTeamReview();
+      const request = this.teamRequest(),
+        key = JSON.stringify(request);
+      const data = await this.teamCall("review", request);
+      if (!data || d !== this.draft || JSON.stringify(this.teamRequest()) !== key) return;
+      const review = data.review;
+      if (
+        !data.approval ||
+        review?.kind !== d.kind ||
+        review.project !== request.project ||
+        review.remote !== t.remote ||
+        review.identity !== t.identity ||
+        review.actor !== t.actor
+      ) {
+        t.error = "The destination or account changed. Refresh Projects and review again.";
+        return;
+      }
+      d.review = { ...review, keyString: key, approval: data.approval };
+      this.$nextTick?.(() => this.$refs.teamApproval?.scrollIntoView({ block: "nearest" }));
+    },
+    async confirmTeam() {
+      const d = this.draft,
+        t = this.team,
+        review = d.review;
+      if (!review || !d.confirmed || t.busy || this.staticMode || this.page !== "projects") return;
+      const request = this.teamRequest();
+      if (
+        review.keyString !== JSON.stringify(request) ||
+        review.remote !== t.remote ||
+        review.identity !== t.identity ||
+        review.actor !== t.actor
+      )
+        return;
+      this.resetTeamReview();
+      const done = await this.teamCall("confirm", { ...request, approval: review.approval });
+      if (!done || d !== this.draft) return;
+      this.resetTeamDraft();
+      if (d.kind === "create") {
+        await this.connectTeam(t.remote, request.project);
+        return;
+      }
+      t.kind = "";
+      t.query = "";
+      t.notice =
+        { publish: "Publication updated.", withdraw: "Publication withdrawn." }[d.kind] ||
+        (done.created === false
+          ? "This version is already in the project."
+          : "Version saved to project.");
+      await this.searchTeam(0, done.revision);
+    },
+
     async showPage(page, archive = false) {
+      if (
+        this.page === "projects" &&
+        this.draft.members.length &&
+        !window.confirm("Discard the current dataset selection?")
+      )
+        return;
+      this.team.generation++;
+      this.team.busy = false;
+      this.resetTeamDraft();
       this.catalog.generation++;
       this.catalog.loading = false;
       this.catalog.message = "";
@@ -1142,6 +1562,8 @@ function builder() {
       this.cloud.refreshId++;
       clearTimeout(this.cloud.timer);
       this.page = page;
+      if (page === "projects")
+        await this.connectTeam(false, this.team.remote ? "" : this.team.project);
       if (page === "results") {
         if (archive) this.openArchive();
         await this.searchCatalog(0, this.catalog.selected);

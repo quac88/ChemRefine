@@ -55,6 +55,7 @@ from chemrefine.gui import STATIC_DIR
 from chemrefine.gui.catalog import routes as catalog_routes
 from chemrefine.gui.compute import routes as compute_routes
 from chemrefine.gui.fleet import routes as fleet_routes
+from chemrefine.gui.team import routes as team_routes
 from chemrefine.io import expand_user_path
 
 
@@ -397,6 +398,8 @@ def create_app(*, token: str, config_path: Path | None = None) -> Flask:
     app = Flask("chemrefine-gui", static_folder=str(STATIC_DIR), static_url_path="/static")
     app.config["PROPAGATE_EXCEPTIONS"] = True
     app.extensions["catalog_review_key"] = secrets.token_bytes(32)
+    app.extensions["team_review_key"] = secrets.token_bytes(32)
+    app.register_blueprint(team_routes)
     app.register_blueprint(catalog_routes)
     app.register_blueprint(compute_routes)
     app.register_blueprint(fleet_routes)

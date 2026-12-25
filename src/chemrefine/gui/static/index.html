@@ -40,6 +40,7 @@
     <button type="button" @click="showPage('cloud')" :aria-pressed="page === 'cloud'">Cloud</button>
     <button type="button" @click="showPage('pools')" :aria-pressed="page === 'pools'">Pools</button>
     <button type="button" @click="showPage('results')" :aria-pressed="page === 'results'">Results</button>
+    <button type="button" @click="showPage('projects')" :aria-pressed="page === 'projects'">Projects</button>
   </div>
   <span class="muted current-file" x-show="!staticMode && page === 'builder'"
         x-text="savedPath ? savedPath : 'unsaved workflow'"></span>
@@ -144,6 +145,7 @@
               <code x-text="file"></code>
             </template>
           </details>
+          <button type="button" class="text-action" @click="teamFromLocal('workflow')">Register in project →</button>
           <form @submit.prevent="copyExample()">
             <label>New folder on <span x-text="serverHost"></span>
               <input type="text" required x-model="library.destination" :placeholder="'~/' + chosenWorkflow()?.id" autocomplete="off">
@@ -789,7 +791,10 @@
               <span class="evidence-kind" :data-evidence="catalog.detail.summary.evidence"
                     x-text="resultEvidence(catalog.detail.summary)"></span>
             </div>
-            <h2 x-text="catalog.detail.summary.label"></h2>
+            <div class="result-row">
+              <h2 x-text="catalog.detail.summary.label"></h2>
+              <button type="button" class="text-action" @click="teamFromLocal('result')">Add to project →</button>
+            </div>
             <p x-text="catalog.detail.summary.producer + ' · ' + executionTime(catalog.detail.summary.ended_at)"></p>
             <p x-text="resultSummary(catalog.detail.summary)"></p>
             <div class="result-lowest" x-show="catalog.detail.summary.minimum_energy_hartree != null">
@@ -883,6 +888,326 @@
                 </div>
               </template>
             </details>
+          </div>
+        </template>
+      </div>
+    </div>
+  </section>
+
+  <section x-show="page === 'projects'" class="team-page" aria-label="Projects">
+    <div class="workspace-title">
+      <div><h2>Projects</h2><p>Group results and workflows, assemble datasets and control what readers see.</p></div>
+      <div class="result-actions team-destination">
+        <button type="button" class="secondary" :aria-pressed="!team.remote" :disabled="team.busy"
+                @click="connectTeam(false)">Local projects</button>
+        <button type="button" class="secondary" :aria-pressed="team.remote" :disabled="team.busy"
+                @click="connectTeam(true)">Team service</button>
+      </div>
+    </div>
+    <div class="team-toolbar">
+      <label>Project
+        <select aria-label="Current project" :disabled="!team.projects.length || team.busy" :value="team.project"
+                @change="selectTeam($event.target.value).then(() => { $event.target.value = team.project })">
+          <option x-show="!team.projects.length" value="">No projects</option>
+          <template x-for="item in team.projects" :key="item.project">
+            <option :value="item.project" :selected="item.project === team.project" x-text="item.project"></option>
+          </template>
+        </select>
+      </label>
+      <div class="team-where">
+        <b x-text="team.remote ? 'Configured team service' : serverHost"></b>
+        <span x-show="team.actor" x-text="team.actor + (teamRole() ? ' · ' + teamRole() : '')"></span>
+      </div>
+      <div class="result-actions">
+        <button type="button" class="text-action" @click="connectTeam(team.remote, team.project)" :disabled="team.busy">Refresh</button>
+        <button type="button" class="secondary" x-show="team.actor" @click="beginTeam('create')" :disabled="team.busy">New project</button>
+      </div>
+    </div>
+    <div x-show="teamWrite()" class="team-actions">
+      <button type="button" class="secondary" @click="beginTeam('workflow')" :aria-pressed="draft.kind === 'workflow'" :disabled="team.busy">Register workflow</button>
+      <button type="button" class="secondary" @click="beginTeam('result')" :aria-pressed="draft.kind === 'result'" :disabled="team.busy">Add local result</button>
+      <button type="button" class="secondary" @click="beginTeam('dataset')" :aria-pressed="draft.kind === 'dataset'" :disabled="team.busy">New dataset</button>
+    </div>
+    <div class="result-message" role="status">
+      <span x-show="team.busy">Checking project…</span>
+      <span class="err" x-text="team.error"></span>
+      <span x-text="team.notice"></span>
+    </div>
+
+    <template x-if="draft.kind">
+      <div class="sheet sheet-body team-draft" x-ref="teamDraft">
+        <div class="result-row">
+          <h2 x-text="teamActionTitle()"></h2>
+          <button type="button" class="text-action" @click="beginTeam('')" :disabled="team.busy">Cancel</button>
+        </div>
+        <form @submit.prevent="reviewTeam()">
+          <template x-if="draft.kind === 'create'">
+            <div>
+              <p>Choose a permanent project ID using letters, digits, dots, hyphens or underscores.</p>
+              <label>Project ID
+                <input required type="text" x-model="draft.name" @input="resetTeamReview()" :disabled="team.busy"
+                       pattern="[A-Za-z0-9][A-Za-z0-9_.\-]*" maxlength="64" placeholder="water-study" autocomplete="off">
+              </label>
+            </div>
+          </template>
+          <template x-if="draft.kind === 'workflow'">
+            <div>
+              <p>Save the exact definition, templates and inputs from this installation. No workflow runs.</p>
+              <label>Bundled workflow
+                <select required x-model="draft.source" @change="resetTeamReview()" :disabled="team.busy">
+                  <template x-for="bundle in draft.candidates" :key="bundle.id">
+                    <option :value="bundle.id" :selected="bundle.id === draft.source"
+                            x-text="bundle.title + ' · ' + bundle.system + ' · ' + bundle.version"></option>
+                  </template>
+                </select>
+              </label>
+            </div>
+          </template>
+          <template x-if="draft.kind === 'result'">
+            <div>
+              <p>Select an exact revision from Results on this host. A workflow link is an association you declare.</p>
+              <div class="team-source-search">
+                <input type="search" x-model="draft.filter" @input="resetTeamReview()" maxlength="128" aria-label="Search local results"
+                       placeholder="Label, formula or run ID" @keydown.enter.prevent="localTeamResults()">
+                <button type="button" class="secondary" @click="localTeamResults()" :disabled="team.busy">Find local results</button>
+              </div>
+              <p x-show="!draft.candidates.length && !team.busy">No archived results match. Archive a completed run under Results first.</p>
+              <div class="caps">
+                <label>Local result
+                  <select required x-model="draft.source" @change="resetTeamReview()" :disabled="!draft.candidates.length || team.busy">
+                    <template x-for="item in draft.candidates" :key="item.revision">
+                      <option :value="item.revision" :selected="draft.source === item.revision"
+                              x-text="item.label + ' · ' + item.producer + ' · ' + teamRevision(item.revision)"></option>
+                    </template>
+                  </select>
+                </label>
+                <label>Workflow version in this project (optional)
+                  <input type="text" x-model="draft.workflow" list="team-workflows" @input="resetTeamReview()"
+                         placeholder="Choose or paste an exact revision" :disabled="team.busy" pattern="[a-f0-9]{64}" autocomplete="off">
+                  <datalist id="team-workflows">
+                    <template x-for="item in draft.workflows" :key="item.revision">
+                      <option :value="item.revision" :label="item.title + ' · ' + item.version"></option>
+                    </template>
+                  </datalist>
+                </label>
+              </div>
+              <div class="result-actions" x-show="draft.more || draft.offset">
+                <button type="button" class="text-action" :disabled="!draft.offset || team.busy" @click="localTeamResults(draft.offset - draft.limit)">Previous local results</button>
+                <button type="button" class="text-action" :disabled="!draft.more || team.busy" @click="localTeamResults(draft.offset + draft.limit)">Next local results</button>
+              </div>
+            </div>
+          </template>
+          <template x-if="draft.kind === 'dataset'">
+            <div>
+              <p>Choose observations from the project results below, then arrange the rows and assign splits. Order is preserved.</p>
+              <div class="team-dataset-fields">
+                <label>Dataset title<input type="text" required x-model="draft.title" @input="resetTeamReview()" maxlength="128" placeholder="Water energies" :disabled="team.busy"></label>
+                <label>Dataset key<input type="text" required x-model="draft.key" @input="resetTeamReview()" maxlength="64" pattern="[A-Za-z0-9][A-Za-z0-9_.\-]*" placeholder="water-energies" :disabled="team.busy"></label>
+                <label>Version<input type="text" required x-model="draft.version" @input="resetTeamReview()" maxlength="64" pattern="[A-Za-z0-9][A-Za-z0-9_.\-]*" :disabled="team.busy"></label>
+              </div>
+              <div class="team-members">
+                <template x-for="(member, index) in draft.members" :key="member.uid">
+                  <div class="team-member">
+                    <b x-text="index + 1"></b>
+                    <div>
+                      <b x-text="member.title + ' · ' + member.structure"></b>
+                      <span x-text="'Step ' + member.step + ' · observation ' + (member.ordinal + 1) + ' · ' + teamRevision(member.result)"></span>
+                    </div>
+                    <select x-model="member.split" @change="setTeamSplit(member, $event.target.value)"
+                            :aria-label="'Split for row ' + (index + 1)" :disabled="team.busy">
+                      <option value="unspecified">Unspecified</option>
+                      <option value="train">Train</option>
+                      <option value="validation">Validation</option>
+                      <option value="test">Test</option>
+                    </select>
+                    <div class="result-actions">
+                      <button type="button" class="secondary" :aria-label="'Move row ' + (index + 1) + ' up'"
+                              @click="moveTeamMember(index, -1)" :disabled="team.busy || index === 0">↑</button>
+                      <button type="button" class="secondary" :aria-label="'Move row ' + (index + 1) + ' down'"
+                              @click="moveTeamMember(index, 1)" :disabled="team.busy || index === draft.members.length - 1">↓</button>
+                      <button type="button" class="text-action" :aria-label="'Remove row ' + (index + 1)" @click="moveTeamMember(index, 0)" :disabled="team.busy">Remove</button>
+                    </div>
+                  </div>
+                </template>
+              </div>
+              <p class="help" x-text="poolCount(draft.members.length, 'row') + ' of 1,000 · Repeated observations share one split.'"></p>
+            </div>
+          </template>
+          <button type="submit" class="secondary team-review-button" x-show="!draft.review"
+                  :disabled="team.busy || (draft.kind === 'dataset' && !draft.members.length) || (['result', 'workflow'].includes(draft.kind) && !draft.source)">
+            Review change
+          </button>
+        </form>
+        <template x-if="draft.review">
+          <div class="result-review team-review" x-ref="teamApproval">
+            <div>
+              <span class="eyebrow" x-text="draft.review.remote ? 'Team service' : 'Local project'"></span>
+              <b x-text="draft.review.project + ' · ' + draft.review.actor"></b>
+              <p x-show="draft.review.title" x-text="draft.review.title + ' · ' + draft.review.version"></p>
+              <code x-show="draft.review.revision" x-text="draft.review.revision"></code>
+              <p x-show="draft.review.local" x-text="draft.review.local ? resultSummary(draft.review.local) : ''"></p>
+              <p x-show="draft.review.local" x-text="'Source revision · ' + draft.review.local?.revision"></p>
+              <p x-show="draft.review.count" x-text="poolCount(draft.review.count,'dataset row')"></p>
+              <p x-show="draft.review.size" x-text="(draft.review.size || 0).toLocaleString() + ' bytes'"></p>
+              <template x-for="name in draft.review.files || []" :key="name"><code x-text="name"></code></template>
+              <div class="team-closure">
+                <template x-for="item in draft.review.records || []" :key="item.revision">
+                  <div>
+                    <b x-text="item.kind + ' · ' + item.title + ' · ' + item.version"></b>
+                    <code x-text="item.revision"></code>
+                  </div>
+                </template>
+              </div>
+            </div>
+            <div>
+              <p x-text="teamConsent()"></p>
+              <label class="archive-confirm">
+                <input type="checkbox" x-model="draft.confirmed" :disabled="team.busy">
+                <span>I approve the listed change for this project.</span>
+              </label>
+              <button type="button" class="primary-wide" :disabled="!draft.confirmed || team.busy" @click="confirmTeam()" x-text="teamConfirmTitle()"></button>
+            </div>
+          </div>
+        </template>
+      </div>
+    </template>
+
+    <div class="result-layout" x-show="team.project">
+      <div class="sheet result-browser">
+        <form class="result-filters" @submit.prevent="searchTeam()">
+          <input type="search" x-model="team.query" placeholder="Title, key or version" maxlength="128" aria-label="Search project records">
+          <button type="submit" class="result-primary" :disabled="team.busy">Search</button>
+          <select x-model="team.kind" aria-label="Filter by record type" @change="searchTeam()" :disabled="team.busy">
+            <option value="">All records</option>
+            <option value="result">Results</option>
+            <option value="workflow">Workflows</option>
+            <option value="dataset">Datasets</option>
+            <option value="artifact">Artifacts</option>
+          </select>
+        </form>
+        <div class="result-list" :aria-busy="team.busy">
+          <template x-for="item in team.records" :key="item.revision">
+            <button class="result-item" type="button" :aria-pressed="team.entry?.summary.revision === item.revision"
+                    @click="showTeamRecord(item.revision)" :disabled="team.busy">
+              <span class="result-row">
+                <b x-text="item.title"></b>
+                <span :data-shared="item.published" class="evidence-kind" x-text="item.published ? 'Published' : 'Draft'"></span>
+              </span>
+              <span x-text="item.kind + ' · ' + item.key"></span>
+              <span x-text="'Version ' + item.version"></span>
+            </button>
+          </template>
+          <div class="empty-note" x-show="!team.records.length && !team.busy && !team.error"
+               x-text="teamWrite() ? 'No matching versions. Change the filters, add a result or register a workflow.' : 'No published versions match this search.'"></div>
+        </div>
+        <div class="result-pagination">
+          <button type="button" class="text-action" :disabled="team.busy || !team.offset" @click="searchTeam(team.offset - team.limit)">‹ Previous</button>
+          <span x-text="team.records.length ? (team.offset + 1) + '–' + (team.offset + team.records.length) : '0 records'"></span>
+          <button type="button" class="text-action" :disabled="team.busy || !team.more" @click="searchTeam(team.offset + team.limit)">Next ›</button>
+        </div>
+      </div>
+      <div class="sheet sheet-body result-detail team-detail">
+        <div x-show="!team.entry">
+          <span class="eyebrow">Version details</span>
+          <h2 x-text="team.busy ? 'Reading project…' : 'No record selected'"></h2>
+          <p>Choose a version to see its contents and trace the records it depends on.</p>
+        </div>
+        <template x-if="team.entry">
+          <div>
+            <div class="result-row">
+              <span class="eyebrow" x-text="team.entry.summary.kind"></span>
+              <span class="evidence-kind" :data-shared="team.entry.summary.published" x-text="team.entry.summary.published ? 'Published' : 'Draft'"></span>
+            </div>
+            <h2 x-text="team.entry.summary.title"></h2>
+            <p x-text="team.entry.summary.creator + ' · ' + executionTime(team.entry.summary.created_at)"></p>
+            <dl class="facts">
+              <dt>Key</dt><dd x-text="team.entry.summary.key"></dd>
+              <dt>Version</dt><dd x-text="team.entry.summary.version"></dd>
+              <dt>Revision</dt><dd><code x-text="team.entry.summary.revision"></code></dd>
+            </dl>
+            <p class="help" x-show="!team.entry.summary.published">A draft can still be visible as a dependency or through an individual grant.</p>
+            <div class="result-actions">
+              <button type="button" class="secondary" @click="loadTeamGraph()" :disabled="team.busy">Trace provenance</button>
+              <button type="button" class="secondary" x-show="teamManage() && !draft.kind" :disabled="team.busy"
+                      @click="beginTeam(team.entry.summary.published ? 'withdraw' : 'publish')"
+                      x-text="team.entry.summary.published ? 'Review withdrawal' : 'Review publication'"></button>
+            </div>
+            <template x-if="team.graph">
+              <div class="team-graph">
+                <span class="eyebrow">Provenance</span>
+                <p x-show="!team.graph.edges.length">No recorded dependencies.</p>
+                <template x-for="(edge,index) in team.graph.edges" :key="index">
+                  <div class="team-edge">
+                    <button type="button" class="secondary" @click="showTeamRecord(edge.source)" :title="edge.source" x-text="teamNode(edge.source)"></button>
+                    <span x-text="edge.role + ' ' + (edge.ordinal + 1) + (edge.coefficient == null ? '' : ' × ' + edge.coefficient) + ' →'"></span>
+                    <button type="button" class="secondary" @click="showTeamRecord(edge.target)" :title="edge.target" x-text="teamNode(edge.target)"></button>
+                  </div>
+                </template>
+              </div>
+            </template>
+            <template x-if="team.entry.summary.kind === 'result'">
+              <div>
+                <div class="caps">
+                  <label>Calculation step
+                    <select :value="team.step" @change="team.step = Number($event.target.value); team.ordinal = 0">
+                      <template x-for="(stage,index) in team.entry.document.manifest.steps" :key="stage.number">
+                        <option :value="index" :selected="index === team.step" x-text="stage.number + ' · ' + stage.engine + (stage.operation ? ' · ' + stage.operation : '')"></option>
+                      </template>
+                    </select>
+                  </label>
+                  <label>Observation
+                    <select :value="team.ordinal" @change="team.ordinal = Number($event.target.value)">
+                      <template x-for="(obs,index) in teamStep()?.observations || []" :key="index">
+                        <option :value="index" :selected="index === team.ordinal" x-text="(index + 1) + ' · ' + obs.structure_id + (teamStep()?.selected.includes(index) ? ' · selected' : '')"></option>
+                      </template>
+                    </select>
+                  </label>
+                </div>
+                <dl class="facts">
+                  <dt>Evidence</dt><dd x-text="resultEvidence(team.entry.document.manifest)"></dd>
+                  <dt>Energy (Ha)</dt><dd x-text="resultValue(teamStep()?.observations[team.ordinal]?.energy_hartree)"></dd>
+                  <dt>Converged</dt><dd x-text="resultValue(teamStep()?.observations[team.ordinal]?.converged)"></dd>
+                  <dt>Charge / multiplicity</dt><dd x-text="teamStep()?.charge + ' / ' + teamStep()?.multiplicity"></dd>
+                  <dt>Atom IDs</dt><dd x-text="teamStep()?.observations[team.ordinal]?.atom_ids?.join(', ') || 'Not recorded'"></dd>
+                </dl>
+                <button type="button" class="result-primary" x-show="draft.kind === 'dataset'" @click="addTeamMember()"
+                        :disabled="team.busy || draft.members.length >= 1000">Add observation</button>
+              </div>
+            </template>
+            <template x-if="team.entry.summary.kind === 'dataset'">
+              <div class="team-stored">
+                <h3 x-text="poolCount(team.entry.document.members.length, 'dataset row')"></h3>
+                <template x-for="(member, index) in team.entry.document.members" :key="index">
+                  <div>
+                    <b x-text="(index + 1) + ' · ' + member.split"></b>
+                    <span x-text="'Step ' + member.step + ' · observation ' + (member.ordinal + 1)"></span>
+                    <button type="button" class="text-action" :title="member.result" @click="showTeamRecord(member.result)"
+                            x-text="'View result ' + teamRevision(member.result) + ' →'"></button>
+                  </div>
+                </template>
+              </div>
+            </template>
+            <template x-if="team.entry.summary.kind === 'workflow'">
+              <div>
+                <p x-text="team.entry.document.description"></p>
+                <h3 x-text="poolCount(team.entry.document.files.length, 'workflow file')"></h3>
+                <template x-for="file in team.entry.document.files" :key="file.path">
+                  <details class="file-details">
+                    <summary x-text="file.path"></summary><code x-text="file.sha256"></code>
+                    <pre x-text="file.text"></pre>
+                  </details>
+                </template>
+              </div>
+            </template>
+            <template x-if="team.entry.summary.kind === 'artifact'">
+              <dl class="facts">
+                <dt>Bytes</dt><dd x-text="team.entry.document.payload.size.toLocaleString()"></dd>
+                <dt>SHA-256</dt><dd><code x-text="team.entry.document.payload.sha256"></code></dd>
+                <dt>Array shape</dt><dd x-text="team.entry.document.payload.shape?.join(' × ') || 'Not recorded'"></dd>
+                <dt>Data type</dt><dd x-text="resultValue(team.entry.document.payload.dtype)"></dd>
+                <dt>Unit</dt><dd x-text="resultValue(team.entry.document.payload.unit)"></dd>
+              </dl>
+            </template>
           </div>
         </template>
       </div>

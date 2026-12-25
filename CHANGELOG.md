@@ -31,6 +31,12 @@ for those and the full map.
 
 ### Added
 
+- Local and networked scientific projects with immutable workflow versions,
+  linked results, pinned datasets, dependency graphs, reviewed releases
+  and revocable grants. The Projects page and `chemrefine team` use the same
+  project API. A coordinator can use PostgreSQL and S3-compatible storage.
+  Large artifacts support verified chunked transfer and numerical trajectory slices.
+
 - A shared scientific results catalog. The **Results** page, Python API
   and `chemrefine catalog` preserve reviewed run revisions and search
   their structures, methods and energies. A local index can be rebuilt
