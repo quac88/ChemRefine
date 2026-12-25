@@ -45,6 +45,38 @@ def add_target(
         typer.echo(json.dumps({"added": name}))
 
 
+@app.command("install-worker")
+def install_worker(
+    profile: Annotated[str, typer.Option("--profile", help="A saved SSH or Remote Slurm profile.")],
+    extra: Annotated[str, typer.Option(help="Core or one registered backend extra.")] = "core",
+    offline: Annotated[
+        bool,
+        typer.Option(
+            "--offline", help="Download pinned Linux wheels here and install offline on the host."
+        ),
+    ] = False,
+    timeout_minutes: Annotated[
+        int, typer.Option(min=1, max=180, help="Remote setup deadline after upload.")
+    ] = 60,
+    confirm: Annotated[
+        bool, typer.Option("--confirm", help="Authorize only this worker installation.")
+    ] = False,
+) -> None:
+    """Install a private worker from the standalone desktop without submitting a job."""
+    from chemrefine import worker_setup
+
+    with report():
+        result = worker_setup.install(
+            profile,
+            confirm=confirm,
+            extra=extra,
+            mode="offline" if offline else "online",
+            timeout_minutes=timeout_minutes,
+            notify=lambda text: typer.echo(text, err=True),
+        )
+        typer.echo(json.dumps(result, indent=2))
+
+
 @app.command("remove")
 def remove_target(name: str) -> None:
     """Forget a local, Slurm or SSH target without stopping any jobs."""

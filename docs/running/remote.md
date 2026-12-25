@@ -38,10 +38,8 @@ programs. Confirm **Install private worker** only on a host where you are
 allowed to install software. The desktop transfers its verified Python
 wheel and the host installs binary dependencies in its own environment.
 The environment is under `~/.local/share/chemrefine/workers/VERSION`.
-This operation needs network access to Python packages and space in the
-home directory. It does not change shell startup files or a system Python.
-Existing environments are left in place. A different set of dependencies
-may need a separately prepared environment.
+See [worker setup](#worker-setup-progress-and-recovery) for package sources,
+progress and troubleshooting.
 
 **Test connection** verifies a noninteractive login. On macOS, GUI SSH
 connections search both common Homebrew directories so that a
@@ -166,6 +164,61 @@ report = remote.wait(run["run_id"], timeout=600)
 print(report["state"], report["results"])
 ```
 
+## Worker setup, progress and recovery
+
+Choose the engine before installing. For the water example select **pyscf**
+(CPU). **Core only** does not include PySCF. Setup verifies and reuses a matching
+worker. A different engine selection may require a separate, site-managed
+environment. The app never replaces a different installation or edits shell
+startup files. The host needs Python 3.11–3.14, venv, ensurepip and enough free
+space for the new files and temporary archives.
+
+**Download here, install offline** lets a Mac, Windows or Linux desktop prepare
+a Linux x86-64 worker with glibc 2.28 or later and CPython 3.11 or 3.12. The
+desktop detects the remote interpreter and fetches the pinned wheels from
+the PyPI file service. CPU PySCF needs 39 wheels (about 168 MiB) and Core
+needs 28 (about 123 MiB). The desktop rechecks the SHA-256 digest of every
+cached wheel, sends the files over SSH and checks the manifest and every
+digest again on the host. This mode disables the package index, dependency
+resolution and the pip cache on the host. An unsupported platform or a bad
+digest stops setup. There is no automatic switch to an online installation.
+
+**Download on host** runs the host's isolated pip with the bundled ChemRefine
+wheel and the selected extra. It requires compatible binary packages on the
+host's configured index. **Automatic** chooses offline for supported engine
+selections on recognized Ganymede 2 aliases and online for other selections.
+Read the source and host in the confirmation dialog.
+
+The installation limit defaults to 60 minutes and accepts 1 to 180. It starts
+after the upload is verified and covers environment creation, installation,
+dependency checks and imports. The SSH transport allows another 15 minutes
+for transfer and cleanup. The desktop download and platform probe happen
+separately. Keep the desktop open. During longer operations the worker sends
+a heartbeat every ten seconds. **Show latest worker setup** reconnects to the
+current desktop session without restarting an installation.
+
+**Installation log** shows the stages, elapsed time and status codes. The
+desktop saves one private JSON file per attempt in its state directory under
+`worker-setup/`. The worker saves the matching JSONL file in
+`~/.local/share/chemrefine/worker-logs/`. These records exclude raw subprocess
+output, hostnames, credentials, URLs and account names. They survive cleanup
+of a newly created partial environment. If a response is lost, check the
+original worker and logs before retrying. Never infer job submission from an
+installer message. Worker setup does not submit work.
+
+For example, on a Mac with the standalone application, a saved, trusted
+cluster profile called `Ganymede2` and permission to install there:
+
+```bash
+app=/Applications/ChemRefine.app/Contents/MacOS/ChemRefine
+"$app" --cli compute install-worker --profile Ganymede2 --extra pyscf \
+    --offline --timeout-minutes 60 --confirm
+"$app" --cli cluster check --profile Ganymede2
+```
+
+Review the returned version and partitions. The value in the partition
+input may be a preset. **Reported by Slurm** shows the actual response.
+
 ## Remote Slurm over SSH
 
 Use a **remote Slurm** profile for a scheduler-managed login host. The desktop
@@ -180,7 +233,7 @@ noninteractive key-based login. The [G2 user guide](https://utdallas-hpc-ganymed
 covers access, Slurm and shared storage.
 
 1. Choose **Compute → Set up Ganymede 2** or **Remote Slurm via SSH**.
-   Check the alias and CPU/GPU limits, save the profile, then choose
+   Match the case of the SSH alias exactly. Check CPU/GPU limits, save the profile, then choose
    **Check cluster & partitions**. The check needs `python3`, `sinfo`,
    `sbatch`, `squeue` and `scancel` in the noninteractive login environment.
    It lists visible partitions. Visibility does not guarantee permission to submit.

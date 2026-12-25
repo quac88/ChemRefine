@@ -928,6 +928,7 @@ function builder() {
     serverHost: "",
     capabilities: null,
     desktopMode: false,
+    workerCatalog: {},
     hostDetails: false,
     supports(feature) {
       return this.capabilities?.[feature] !== false;
@@ -1086,7 +1087,16 @@ function builder() {
       message: "",
       epoch: 0,
     },
-    setupWorker: { busy: false, name: "", message: "", extra: "core" },
+    setupWorker: {
+      busy: false,
+      name: "",
+      message: "",
+      extra: "core",
+      source: "auto",
+      minutes: 60,
+      current: null,
+      disconnected: false,
+    },
     workerPython() {
       return "~/.local/share/chemrefine/workers/" + this.schema.chemrefine_version + "/bin/python";
     },
@@ -1094,6 +1104,91 @@ function builder() {
       return [
         ...new Set(Object.values(this.schema.engines || {}).flatMap((d) => d.backend_extras || [])),
       ].sort();
+    },
+    workerMode(machine) {
+      const w = this.setupWorker;
+      if (w.source !== "auto") return w.source;
+      return machine.kind === "cluster" &&
+        this.schedulerHost(machine.host) &&
+        this.workerOfflineSupported()
+        ? "offline"
+        : "online";
+    },
+    workerOfflineSupported() {
+      return Object.hasOwn(this.workerCatalog, this.setupWorker.extra);
+    },
+    workerSourceHint() {
+      const selected = this.workerCatalog[this.setupWorker.extra];
+      return selected
+        ? "Linux x86-64, glibc 2.28+, Python 3.11 or 3.12. Verify and cache " +
+            selected.count +
+            " wheels (up to " +
+            selected.mib +
+            " MiB) here, then verify them again on the host. No host internet required."
+        : "Choose an engine with a catalog or download on the host.";
+    },
+    workerLimitOK() {
+      const t = Number(this.setupWorker.minutes);
+      return Number.isInteger(t) && t >= 1 && t <= 180;
+    },
+    workerTime() {
+      const seconds = this.setupWorker.current?.elapsed || 0;
+      return Math.floor(seconds / 60) + "m " + (seconds % 60) + "s";
+    },
+    workerLog() {
+      const events = this.setupWorker.current?.events || [];
+      return events
+        .filter((e) => e.stage !== "heartbeat")
+        .map((e) => e.seconds + "s  " + e.message)
+        .join("\n");
+    },
+    workerProgress() {
+      const items = this.setupWorker.current?.events || [];
+      const last = items[items.length - 1];
+      if (
+        last &&
+        ["cached", "downloaded", "downloading", "received"].includes(last.stage) &&
+        last.total
+      ) {
+        return Math.floor((100 * last.current) / last.total);
+      }
+      return null;
+    },
+    async followWorker(reply) {
+      const w = this.setupWorker;
+      while (reply) {
+        w.current = reply;
+        w.name = reply.name;
+        w.message = reply.message;
+        if (reply.state !== "running") {
+          if (reply.state === "complete")
+            w.message = "Verified · " + reply.python + ". No job was submitted.";
+          return reply;
+        }
+        await new Promise((resolve) => setTimeout(resolve, 1500));
+        reply = await this.privateRequest("worker-status", { attempt: reply.attempt });
+      }
+      w.disconnected = true;
+      w.message =
+        (this.flash || "Setup status unavailable.") +
+        " Check the latest setup before starting another.";
+      return null;
+    },
+    async latestWorker() {
+      const w = this.setupWorker;
+      if (!this.desktopMode || this.staticMode || w.busy) return;
+      w.busy = true;
+      w.disconnected = false;
+      try {
+        const reply = await this.privateRequest("worker-status", { attempt: "" });
+        if (reply) await this.followWorker(reply);
+        else {
+          w.message = this.flash;
+          w.disconnected = true;
+        }
+      } finally {
+        w.busy = false;
+      }
     },
     async installWorker(machine) {
       const w = this.setupWorker;
@@ -1103,11 +1198,19 @@ function builder() {
         this.page !== "compute" ||
         !machine.host ||
         w.busy ||
-        !this.supports("remote")
+        !this.supports("remote") ||
+        !this.workerLimitOK()
       )
         return;
-      const extra = w.extra;
+      const extra = w.extra,
+        mode = this.workerMode(machine),
+        minutes = Number(w.minutes);
+      if (mode === "offline" && !this.workerOfflineSupported()) return;
       const epoch = this.batch.epoch;
+      const source =
+        mode === "offline"
+          ? "Download verified Linux wheels on this computer and send them over SSH. The host installs offline."
+          : "The host will download Python packages from its package index.";
       if (
         !window.confirm(
           "Install ChemRefine " +
@@ -1116,26 +1219,34 @@ function builder() {
             extra +
             ") on " +
             machine.host +
-            "? This creates a private environment under ~/.local/share/chemrefine/workers and downloads Python dependencies on that host. No jobs will run.",
+            "? " +
+            source +
+            " This creates a private worker under ~/.local/share/chemrefine/workers. " +
+            "Remote installation limit: " +
+            minutes +
+            " minutes after upload. No jobs will run.",
         )
       )
         return;
       Object.assign(w, {
         busy: true,
         name: machine.name,
-        message: "Preparing the private worker… This can take several minutes.",
+        current: null,
+        disconnected: false,
+        message: "Starting private worker setup…",
       });
       try {
-        const reply = await this.privateRequest("install-worker", {
+        const start = await this.privateRequest("worker-start", {
           name: machine.name,
+          host: machine.host,
           confirm: true,
           extra,
+          mode,
+          timeout_minutes: minutes,
         });
-        w.message = reply
-          ? "Installed · " + reply.python + ". Test the connection to verify access."
-          : this.flash;
+        const reply = await this.followWorker(start);
         if (
-          reply &&
+          reply?.state === "complete" &&
           machine.kind === "cluster" &&
           this.page === "compute" &&
           epoch === this.batch.epoch &&
@@ -3303,6 +3414,7 @@ function builder() {
         }
         this.capabilities = data.capabilities || null;
         this.desktopMode = !!data.desktop;
+        this.workerCatalog = data.worker_catalog || {};
         if (this.desktopMode) {
           document.addEventListener("click", desktopLink, true);
           document.addEventListener("auxclick", desktopLink, true);

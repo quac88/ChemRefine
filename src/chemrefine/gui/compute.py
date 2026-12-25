@@ -239,6 +239,32 @@ def ssh_aliases() -> dict[str, list[str]]:
     return {"aliases": remote.aliases() if current_app.config["CHEMREFINE_DESKTOP"] else []}
 
 
+@routes.post("/worker-start")
+def start_worker() -> dict[str, Any]:
+    """Launch an explicitly approved setup outside the HTTP request lifetime."""
+    body = _private_body()
+    if (
+        body.keys() != {"name", "host", "confirm", "extra", "mode", "timeout_minutes"}
+        or body["confirm"] is not True
+        or not all(isinstance(body[key], str) for key in ("name", "host", "extra", "mode"))
+    ):
+        raise ConfigError("Confirm the target, package source and setup options.")
+    reply: dict[str, Any] = current_app.extensions["worker_setup"].start(
+        body["name"], body["host"], body["extra"], body["mode"], body["timeout_minutes"]
+    )
+    return reply
+
+
+@routes.post("/worker-status")
+def worker_status() -> dict[str, Any]:
+    """Reconnect a desktop to a specific setup or to its latest setup without replaying it."""
+    body = _private_body()
+    if body.keys() != {"attempt"} or not isinstance(body["attempt"], str):
+        raise ConfigError("Specify a worker setup ID.")
+    reply: dict[str, Any] = current_app.extensions["worker_setup"].status(body["attempt"])
+    return reply
+
+
 @routes.post("/install-worker")
 def install_worker() -> dict[str, str]:
     """Require local desktop origin, an existing profile and explicit approval."""

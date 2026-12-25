@@ -425,6 +425,10 @@ def create_app(
     app.config["CHEMREFINE_DESKTOP"] = desktop
     app.extensions["catalog_review_key"] = secrets.token_bytes(32)
     app.extensions["team_review_key"] = secrets.token_bytes(32)
+    if desktop:
+        from chemrefine.worker_setup import DesktopSetup
+
+        app.extensions["worker_setup"] = DesktopSetup()
     app.register_blueprint(team_routes)
     app.register_blueprint(catalog_routes)
     app.register_blueprint(cluster_routes)
@@ -527,6 +531,8 @@ def create_app(
         """
         import socket
 
+        from chemrefine import worker_wheels
+
         initial = (
             _config_payload(config_path)
             if config_path is not None and io.file_there(config_path)
@@ -538,6 +544,7 @@ def create_app(
             "host": socket.gethostname(),
             "capabilities": platforms.capabilities(),
             "desktop": desktop,
+            "worker_catalog": worker_wheels.options() if desktop else {},
             "heartbeat": heartbeat is not None,
         }
         if getattr(g, "issue_token", False):

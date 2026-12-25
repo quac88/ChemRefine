@@ -141,7 +141,7 @@ jobs:
           Standalone **$EDITION** preview. Python, desktop dependencies and example workflows are included.
           No separate Python installation or Docker is required.
 
-          This release adds the 61-role scientific planner, remote Slurm over SSH, Ganymede 2 settings and private worker setup. Review each proposed transfer before submitting a job.
+          Worker setup now shows live progress, saves sanitized logs, and accepts a 1–180 minute installation limit. The desktop can download and verify Linux x86-64 Core and CPU PySCF wheels for offline installation on Python 3.11 or 3.12. Verify the worker separately before submitting any job.
 
           * **Windows x64** — download the EXE. Run it and open ChemRefine from the Start menu.
           * **macOS 14+** — use the arm64 DMG on Apple silicon, x86_64 on Intel. Drag the app to Applications.

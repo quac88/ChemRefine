@@ -134,6 +134,16 @@ def self_test(exe: Path, workspace: Path) -> None:
         (Path(chemrefine.__file__).parent / "data/install_worker.py.txt").is_file(),
         "Missing worker setup program",
     )
+    from chemrefine import worker_setup, worker_wheels
+
+    check(worker_setup._wheel()[1] == info["worker_sha256"], "Worker wheel mismatch")
+    for abi in worker_wheels.SUPPORTED:
+        for extra in worker_wheels.EXTRAS:
+            catalog_files = worker_wheels.catalog(abi, extra)
+            check(
+                any(f.filename.startswith("pyscf-") for f in catalog_files) == (extra == "pyscf"),
+                "Invalid offline dependency catalog",
+            )
     sample = workflows.copy_workflow("pyscf-water", workspace / "Water study")
     check(load_config(sample).scratch_dir is None, "Desktop water example needs system scratch")
     compute.add({"name": "desk", "kind": "local", "max_cores": 2})
