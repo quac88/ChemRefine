@@ -194,6 +194,10 @@ nav:
       - Sharing a pool: running/sharing.md
       - Local & cluster (SLURM): running/clusters.md
       - Execution history: running/executions.md
+      - Results catalog:
+          - Browse and archive results: running/catalog.md
+          - Scientific evidence: running/catalog-capture.md
+          - Share a project: running/catalog-cli.md
       - Caching & resume: running/caching.md
       - When a run fails: running/when-a-run-fails.md
   - Internals:

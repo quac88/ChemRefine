@@ -4302,3 +4302,164 @@ def test_ssh_collect_uses_the_original_run_id_and_preserves_other_receipts():
     assert failed == ["Worker unavailable", "running", False]
     assert [row["run_id"] for row in runs] == ["existing", "older"]
     assert runs[0]["result_sha256"] == "verified" and not message
+
+
+def test_results_archive_is_explicit_and_bound_to_all_reviewed_selectors():
+    """Navigation, editing the source, duplicate clicks and wrong replies cannot archive a run."""
+    out = _run_component_in_node("""
+    (async()=>{
+      const b=builder(), calls=[];
+      b.savedPath="/lab/input.yaml";
+      const summary={label:"Water", producer:"lab", revision:"r1"};
+      const steps=[{number:1, selected:[0], observations:[{structure_id:"a"}]}];
+      b.api=async (method, url, body)=>{
+        calls.push([method,url,body]);
+        if(url.endsWith("preview")) return {summary,approval:"signed"};
+        if(url.endsWith("archive")) return {revision:"r1",created:true};
+        if(url.endsWith("search")) return {initialized:true,rows:[summary],limit:25,more:false};
+        if(url.endsWith("detail")) return {summary,manifest:{steps}};
+      };
+      await b.showPage("results", true);
+      const a=b.archive;
+      a.label="Water"; a.producer="lab";
+      await b.archiveRun(true);
+      await b.archiveRun();
+      await b.archiveRun(true);
+      a.confirmed=true;
+      for (const key of ["label","producer","path"]) {
+        const before=a[key]; a[key]="edited"; await b.archiveRun(true); a[key]=before;
+      }
+      b.clearArchive(); await b.archiveRun(true);
+      await b.archiveRun(); a.confirmed=true;
+      await b.showPage("builder"); await b.showPage("results",true);
+      await b.archiveRun(true);
+      await b.archiveRun(); a.confirmed=true;
+      await Promise.all([b.archiveRun(true),b.archiveRun(true)]);
+      console.log(JSON.stringify([calls.filter(c=>c[1].endsWith("archive")),a.open,a.confirmed,
+        a.review,b.catalog.selected,b.catalog.message,Object.keys(localStorage._d)]));
+    })()
+    """)
+    calls, opened, confirmed, review, selected, message, storage = json.loads(out)
+    assert calls == [
+        [
+            "POST",
+            "/api/catalog/archive",
+            {
+                "config_path": "/lab/input.yaml",
+                "label": "Water",
+                "producer": "lab",
+                "revision": "r1",
+                "approval": "signed",
+            },
+        ]
+    ]
+    assert not opened and not confirmed and not review and not storage
+    assert selected == "r1" and "archived" in message
+
+
+def test_result_filters_revision_selection_and_scientific_values_survive_zeroes():
+    """Keep exact zero values and source IDs, including an explicit zero force component."""
+    out = _run_component_in_node("""
+    (async()=>{
+      const b=builder(), calls=[];
+      b.page="results";
+      Object.assign(b.catalog,{query:" H2 ",evidence:"scientific",engine:"demo"});
+      const summary={revision:"a",evidence:"scientific",steps:2,observations:3,attempts:1};
+      const row={structure_id:"b",symbols:["H","H"],source_rows:[1,0],atom_ids:["H2","H1"],
+                  positions_angstrom:[[0,0,0],[0,0,1]],forces_ev_per_a:[[0,0,2],[0,0,-2]]};
+      b.api=async(method,url,body)=>{
+        calls.push([url,body]);
+        if(url.endsWith("/search"))return {rows:[summary],initialized:true,limit:25};
+        if(url.endsWith("/verify"))return {runs:4,observations:5,objects:7};
+        return {summary,manifest:{steps:[
+          {number:1,selected:[],observations:[{structure_id:"c",symbols:["C"]}]},
+          {number:2,selected:[1],observations:[{},row]}]}};
+      };
+      await b.searchCatalog(25);
+      await b.showResult("not-listed");
+      const first=[b.resultRow().structure_id,b.atomRows()[1]];
+      b.selectResultStep("0");
+      await b.verifyCatalog();
+      console.log(JSON.stringify([calls,first,b.resultRow().structure_id,b.atomRows()[0],
+        [0,null,false,true].map(v=>b.resultValue(v)),b.resultSummary(summary),
+        b.resultEvidence(summary),b.catalog.integrity]));
+    })()
+    """)
+    calls, selection, first, atom, values, summary, evidence, integrity = json.loads(out)
+    assert calls == [
+        [
+            "/api/catalog/search",
+            {"query": "H2", "evidence": "scientific", "engine": "demo", "offset": 25},
+        ],
+        ["/api/catalog/detail", {"revision": "a"}],
+        ["/api/catalog/verify", {}],
+    ]
+    assert selection == [
+        "b",
+        {"index": 1, "symbol": "H", "source": 0, "id": "H1", "xyz": [0, 0, 1], "force": [0, 0, -2]},
+    ]
+    assert first == "c" and atom == {"index": 0, "symbol": "C"}
+    assert values == ["0", "Not recorded", "No", "Yes"]
+    assert summary == "2 steps · 3 observations · 1 attempt"
+    assert evidence == "Scientific evidence" and "7 objects" in integrity
+
+
+def test_catalog_retires_late_replies_and_never_writes_from_the_playground():
+    out = _run_component_in_node("""
+    (async()=>{
+      const b=builder(), pending=[], responses=[], stages=[];
+      b.api=async(method,url,body,opts)=>{
+        responses.push(url);
+        return new Promise(resolve=>pending.push(resolve));
+      };
+      b.page="results"; b.staticMode=true;
+      b.openArchive(); await b.searchCatalog(); await b.verifyCatalog(); await b.archiveRun();
+      b.staticMode=false;
+      const summary={label:"Water",producer:"lab",revision:"a"};
+      const list={initialized:true,rows:[summary],limit:25};
+      const old=b.searchCatalog(), current=b.searchCatalog();
+      pending.shift()(list); await old; stages.push([b.catalog.loading,b.catalog.selected]);
+      pending.shift()({...list,rows:[]}); await current;
+      b.catalog.rows=[summary];
+      const read=b.showResult("a");
+      b.openArchive();
+      Object.assign(b.archive,{label:"Water",producer:"lab",path:"input.yaml"});
+      const review=b.archiveRun();
+      await b.showPage("builder");
+      pending.shift()({summary,manifest:{steps:[]}});
+      pending.shift()({summary,approval:"stale"});
+      await Promise.all([read,review]);
+      stages.push([b.catalog.detail,b.archive.review,b.archive.open]);
+      b.api=async(method,url,body,opts)=>{opts.onFailure({error:"Invalid catalog"});return null;};
+      await b.showPage("results");
+      b.openArchive(); await b.archiveRun();
+      stages.push([b.catalog.error,b.archive.message]);
+      console.log(JSON.stringify([stages,responses]));
+    })()
+    """)
+    stages, calls = json.loads(out)
+    assert stages == [[True, ""], [None, None, False], ["Invalid catalog", "Invalid catalog"]]
+    assert calls == [
+        "/api/catalog/search",
+        "/api/catalog/search",
+        "/api/catalog/detail",
+        "/api/catalog/preview",
+    ]
+
+
+def test_catalog_shows_recorded_measurements_and_distinguishes_empty_from_unknown():
+    out = _run_component_in_node("""
+    const b=builder();
+    const row={energy_hartree:0, converged:false, imaginary_freqs:[], gibbs_hartree:null};
+    b.catalog.detail={manifest:{steps:[{observations:[row]}]}};
+    const first=b.resultMeasurements();
+    row.imaginary_freqs=[[1,-34.5],[9,-22]];
+    console.log(JSON.stringify([first,b.resultMeasurements().at(-1)]));
+    """)
+    first, modes = json.loads(out)
+    assert first == [
+        ["Energy (Ha)", "0"],
+        ["Converged", "No"],
+        ["Imaginary frequencies (cm⁻¹)", ""],
+    ]
+    assert modes == ["Imaginary frequencies (cm⁻¹)", "-34.5, -22"]

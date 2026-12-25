@@ -762,12 +762,16 @@ def backends_path(
 # ---------------------------------------------------------------------------
 
 
-class _EngineCommands(TyperGroup):
-    """Load a plugin's optional commands only when its subgroup is selected."""
+class _LazyCommands(TyperGroup):
+    """Load optional commands only when their subgroup is selected."""
 
     def parse_args(self, ctx: Any, args: list[str]) -> list[str]:
         """Import the command definitions without making top-level help load the SDK stack."""
-        module = import_module(f"chemrefine.engines.{self.name}.commands")
+        module = import_module(
+            "chemrefine.catalog_commands"
+            if self.name == "catalog"
+            else f"chemrefine.engines.{self.name}.commands"
+        )
         self.commands = get_group(module.app).commands
         return super().parse_args(ctx, args)
 
@@ -782,13 +786,18 @@ def _register_engine_commands() -> None:
             and any(mod.name == "commands" for mod in iter_modules([str(root / package.name)]))
         ):
             app.add_typer(
-                typer.Typer(cls=_EngineCommands, no_args_is_help=True),
+                typer.Typer(cls=_LazyCommands, no_args_is_help=True),
                 name=package.name,
                 help=f"Inspect {package.name} devices, workloads and results.",
             )
 
 
 _register_engine_commands()
+app.add_typer(
+    typer.Typer(cls=_LazyCommands, no_args_is_help=True),
+    name="catalog",
+    help="Archive, verify and share completed workflow results.",
+)
 app.command("history")(history_commands.history)
 app.command("reconcile")(history_commands.reconcile)
 

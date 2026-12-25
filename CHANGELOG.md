@@ -31,6 +31,12 @@ for those and the full map.
 
 ### Added
 
+- A shared scientific results catalog. The **Results** page, Python API
+  and `chemrefine catalog` preserve reviewed run revisions and search
+  their structures, methods and energies. A local index can be rebuilt
+  from checksummed records and shared numerical blocks. Export one run
+  or publish a separate project read-only to authorized Linux users.
+
 - **Qiskit molecular single points.** Strict component registries support exact,
   VQE, ADAPT and native fermionic solvers, active spaces, spectra and independently
   selected mapping, state preparation, execution and optimization components.

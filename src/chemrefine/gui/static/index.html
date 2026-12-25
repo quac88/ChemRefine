@@ -39,6 +39,7 @@
     <button type="button" @click="showPage('compute')" :aria-pressed="page === 'compute'">Compute</button>
     <button type="button" @click="showPage('cloud')" :aria-pressed="page === 'cloud'">Cloud</button>
     <button type="button" @click="showPage('pools')" :aria-pressed="page === 'pools'">Pools</button>
+    <button type="button" @click="showPage('results')" :aria-pressed="page === 'results'">Results</button>
   </div>
   <span class="muted current-file" x-show="!staticMode && page === 'builder'"
         x-text="savedPath ? savedPath : 'unsaved workflow'"></span>
@@ -657,6 +658,233 @@
             <span role="status" class="feedback" x-text="cloud.formMessage"></span>
           </form>
         </div>
+      </div>
+    </div>
+  </section>
+
+  <section x-show="page === 'results'" class="results-page" aria-label="Results catalog">
+    <div class="workspace-title">
+      <div>
+        <h2>Results</h2>
+        <p>Completed runs archived on <b x-text="serverHost"></b>. Inspect results without running any jobs.</p>
+      </div>
+      <div class="result-actions">
+        <button type="button" class="secondary" @click="searchCatalog(0, catalog.selected)" :disabled="catalog.loading">Refresh</button>
+        <button type="button" class="secondary" x-show="catalog.initialized" @click="verifyCatalog()"
+                :disabled="catalog.verifying || catalog.loading" x-text="catalog.verifying ? 'Checking…' : 'Check integrity'"></button>
+        <button type="button" class="result-primary" :aria-expanded="archive.open"
+                @click="openArchive(!archive.open)" :disabled="archive.busy" x-text="archive.open ? 'Close form' : 'Archive a run'"></button>
+      </div>
+    </div>
+
+    <template x-if="archive.open">
+      <div class="sheet sheet-body result-archive">
+        <h2>Archive a completed run</h2>
+        <p>Review the latest completed run from the saved YAML file and its outputs. Unsaved builder edits are excluded.</p>
+        <form @submit.prevent="archiveRun()">
+          <div class="archive-fields">
+            <label>Saved workflow on <span x-text="serverHost"></span>
+              <input type="text" x-model="archive.path" @input="clearArchive()" required maxlength="4096"
+                     :disabled="archive.busy" placeholder="~/studies/water/input.yaml" autocomplete="off">
+            </label>
+            <label>Result label
+              <input type="text" x-model="archive.label" @input="clearArchive()" required maxlength="128"
+                     :disabled="archive.busy" placeholder="Water single point" autocomplete="off">
+            </label>
+            <label>Producer ID
+              <input type="text" x-model="archive.producer" @input="clearArchive()" required maxlength="64"
+                     :disabled="archive.busy" pattern="[A-Za-z0-9][A-Za-z0-9_.\-]*" placeholder="lab-a" autocomplete="off">
+            </label>
+            <button class="secondary" type="submit"
+                    :disabled="archive.busy || !archive.path.trim() || !archive.label.trim() || !archive.producer.trim()">Review archive</button>
+          </div>
+          <button type="button" class="text-action" x-show="savedPath" :disabled="archive.busy"
+                  @click="archive.path = savedPath; clearArchive()">Use saved workflow from Builder</button>
+        </form>
+        <span class="help">Use a short ID for the person or lab responsible for this result. Keep credentials and paths out of the label and producer ID.</span>
+        <span role="status" class="feedback" x-text="archive.busy ? 'Checking the saved run…' : archive.message"></span>
+        <template x-if="archive.review">
+          <div class="result-review">
+            <div>
+              <b x-text="archive.review.summary.label + ' · ' + archive.review.summary.producer"></b>
+              <p x-text="resultEvidence(archive.review.summary) + ' · ' + archive.review.summary.engines.join(', ')"></p>
+              <p x-text="resultSummary(archive.review.summary)"></p>
+              <p x-text="'Run ' + archive.review.summary.run_id"></p>
+              <p x-show="archive.review.summary.minimum_energy_hartree != null"
+                 x-text="'Final step minimum · ' + archive.review.summary.minimum_energy_hartree + ' Ha'"></p>
+              <code x-text="'Revision ' + archive.review.summary.revision"></code>
+            </div>
+            <div>
+              <label class="archive-confirm">
+                <input type="checkbox" x-model="archive.confirmed">
+                <span>Save this revision, including its scientific data and run history, to the local catalog.</span>
+              </label>
+              <button type="button" class="primary-wide" @click="archiveRun(true)" :disabled="!archive.confirmed || archive.busy">Confirm archive</button>
+            </div>
+          </div>
+        </template>
+      </div>
+    </template>
+
+    <div role="status" class="result-message">
+      <span x-text="catalog.message"></span>
+      <span x-text="catalog.integrity"></span>
+      <span class="err" x-text="catalog.error"></span>
+    </div>
+    <div class="result-layout">
+      <div class="sheet result-browser">
+        <form @submit.prevent="searchCatalog()" class="result-filters">
+          <label class="search-box">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
+            <input type="search" x-model="catalog.query" aria-label="Search results" maxlength="128" placeholder="Label, formula or run ID" autocomplete="off">
+          </label>
+          <button type="submit" class="result-primary">Search</button>
+          <div class="result-narrow">
+            <input type="text" x-model="catalog.engine" aria-label="Filter by engine name" maxlength="64"
+                   placeholder="Engine name" pattern="[A-Za-z0-9][A-Za-z0-9_.\-]*" autocomplete="off">
+            <select x-model="catalog.evidence" aria-label="Filter by evidence" @change="searchCatalog()">
+              <option value="">All evidence</option>
+              <option value="scientific">Scientific</option>
+              <option value="cache">Cache</option>
+            </select>
+          </div>
+        </form>
+        <div class="result-list" :aria-busy="catalog.loading">
+          <template x-for="item in catalog.rows" :key="item.revision">
+            <button class="result-item" type="button" @click="showResult(item.revision)"
+                    :aria-pressed="catalog.selected === item.revision">
+              <span class="result-row">
+                <b x-text="item.label"></b>
+                <span class="evidence-kind" :data-evidence="item.evidence" x-text="item.evidence === 'scientific' ? 'Scientific' : 'Cache'"></span>
+              </span>
+              <span x-text="item.producer + ' · ' + item.engines.join(', ')"></span>
+              <span class="result-row">
+                <span class="result-completed">Completed</span>
+                <span x-text="executionTime(item.ended_at)"></span>
+              </span>
+            </button>
+          </template>
+          <div class="empty-note" x-show="!catalog.rows.length && !catalog.error"
+               x-text="catalog.loading ? 'Reading results…' : catalog.initialized ? 'No matches. Check the filters or archive a run.' : 'No local catalog yet. Archiving a run creates one.'"></div>
+        </div>
+        <div class="result-pagination">
+          <button type="button" class="text-action" :disabled="catalog.loading || !catalog.offset"
+                  @click="searchCatalog(catalog.offset - catalog.limit)">‹ Previous</button>
+          <span x-text="catalog.rows.length ? (catalog.offset + 1) + '–' + (catalog.offset + catalog.rows.length) : '0 results'"></span>
+          <button type="button" class="text-action" :disabled="catalog.loading || !catalog.more"
+                  @click="searchCatalog(catalog.offset + catalog.limit)">Next ›</button>
+        </div>
+      </div>
+
+      <div class="sheet sheet-body result-detail">
+        <div x-show="!catalog.detail">
+          <span class="eyebrow">Run details</span>
+          <h2 x-text="catalog.loading ? 'Reading catalog…' : 'No result selected'"></h2>
+          <p x-show="!catalog.loading">Select a run to inspect its structures, energies and provenance. Archive a saved workflow to keep a local copy.</p>
+        </div>
+        <template x-if="catalog.detail">
+          <div>
+            <div class="result-row">
+              <span class="result-completed">Completed run</span>
+              <span class="evidence-kind" :data-evidence="catalog.detail.summary.evidence"
+                    x-text="resultEvidence(catalog.detail.summary)"></span>
+            </div>
+            <h2 x-text="catalog.detail.summary.label"></h2>
+            <p x-text="catalog.detail.summary.producer + ' · ' + executionTime(catalog.detail.summary.ended_at)"></p>
+            <p x-text="resultSummary(catalog.detail.summary)"></p>
+            <div class="result-lowest" x-show="catalog.detail.summary.minimum_energy_hartree != null">
+              <span>Final step minimum energy</span>
+              <b x-text="catalog.detail.summary.minimum_energy_hartree + ' Ha'"></b>
+            </div>
+            <p class="help" x-text="catalog.detail.summary.evidence === 'scientific' ? 'Scientific evidence is available. Check the selected structure and its convergence below.' : 'These observations come from the calculation cache. Completion alone does not establish convergence.'"></p>
+            <div class="caps">
+              <label>Workflow step
+                <select :value="catalog.stepIndex" @change="selectResultStep($event.target.value)">
+                  <template x-for="(step, index) in catalog.detail.manifest.steps" :key="step.number">
+                    <option :value="index" :selected="index === catalog.stepIndex"
+                            x-text="step.number + ' · ' + step.engine + (step.name ? ' · ' + step.name : '')"></option>
+                  </template>
+                </select>
+              </label>
+              <label>Structure
+                <select :value="catalog.rowIndex" @change="catalog.rowIndex = Number($event.target.value); catalog.atomStart = 0"
+                        :disabled="!resultStep()?.observations.length">
+                  <template x-for="(row, index) in resultStep()?.observations || []" :key="index">
+                    <option :value="index" :selected="index === catalog.rowIndex"
+                            x-text="row.structure_id + (resultStep()?.selected.includes(index) ? ' · selected' : '')"></option>
+                  </template>
+                </select>
+              </label>
+            </div>
+            <template x-if="resultStep()">
+              <dl class="facts">
+                <dt>Operation</dt><dd x-text="resultValue(resultStep().operation)"></dd>
+                <dt>Algorithm</dt><dd x-text="resultValue(resultStep().algorithm)"></dd>
+                <dt>Basis</dt><dd x-text="resultValue(resultStep().basis)"></dd>
+                <dt x-show="resultStep().xc">Functional</dt><dd x-show="resultStep().xc" x-text="resultValue(resultStep().xc)"></dd>
+                <dt>Charge / multiplicity</dt><dd x-text="resultStep().charge + ' / ' + resultStep().multiplicity"></dd>
+                <dt>Cache hit</dt><dd x-text="resultValue(resultStep().cache_hit)"></dd>
+              </dl>
+            </template>
+            <p x-show="!resultRow()" class="help">No structure observation recorded for this step.</p>
+            <template x-if="resultRow()">
+              <div>
+                <h3>Structure measurements</h3>
+                <p class="help" x-show="resultStep().passthrough">This step carried the structure forward without recording a new energy.</p>
+                <dl class="facts">
+                  <template x-for="measurement in resultMeasurements()" :key="measurement[0]">
+                    <div class="result-fact">
+                      <dt x-text="measurement[0]"></dt><dd x-text="measurement[1] === '' ? 'None' : resultValue(measurement[1])"></dd>
+                    </div>
+                  </template>
+                </dl>
+                <details class="file-details result-atoms">
+                  <summary x-text="'Atom IDs and geometry · ' + poolCount(resultRow().symbols.length, 'atom')"></summary>
+                  <p class="help" x-show="!resultRow().atom_ids">Atom IDs were not recorded. Row numbers show the order in this structure.</p>
+                  <div class="result-table">
+                    <table>
+                      <thead><tr><th>Row</th><th>Atom</th><th>ID</th><th>Source row</th><th>Position (Å)</th><th>Force (eV/Å)</th></tr></thead>
+                      <tbody>
+                        <template x-for="atom in atomRows()" :key="atom.index">
+                          <tr>
+                            <td data-column="Row" x-text="atom.index + 1"></td><td data-column="Atom" x-text="atom.symbol"></td>
+                            <td data-column="ID" x-text="atom.id ?? '—'"></td>
+                            <td data-column="Source row" x-text="atom.source == null ? '—' : atom.source + 1"></td>
+                            <td data-column="Position (Å)" x-text="atom.xyz?.join(', ') ?? '—'"></td>
+                            <td data-column="Force (eV/Å)" x-text="atom.force?.join(', ') ?? '—'"></td>
+                          </tr>
+                        </template>
+                      </tbody>
+                    </table>
+                  </div>
+                  <div class="result-pagination" x-show="resultRow().symbols.length > 50">
+                    <button type="button" class="text-action" :disabled="!catalog.atomStart" @click="catalog.atomStart -= 50">‹ Previous atoms</button>
+                    <button type="button" class="text-action" :disabled="catalog.atomStart + 50 >= resultRow().symbols.length" @click="catalog.atomStart += 50">Next atoms ›</button>
+                  </div>
+                </details>
+              </div>
+            </template>
+            <details class="file-details">
+              <summary>Provenance and run history</summary>
+              <dl class="facts">
+                <dt>Revision</dt><dd><code x-text="catalog.detail.summary.revision"></code></dd>
+                <dt>Run ID</dt><dd x-text="catalog.detail.summary.run_id"></dd>
+                <dt>Action</dt><dd x-text="catalog.detail.summary.action"></dd>
+                <dt>ChemRefine version</dt><dd x-text="catalog.detail.manifest.chemrefine_version"></dd>
+                <dt>Config SHA-256</dt><dd><code x-text="catalog.detail.manifest.config_sha256"></code></dd>
+                <dt>Started</dt><dd x-text="executionTime(catalog.detail.summary.started_at)"></dd>
+                <dt>Step fingerprint</dt><dd><code x-text="resultValue(resultStep()?.fingerprint)"></code></dd>
+              </dl>
+              <template x-for="attempt in catalog.detail.manifest.attempts" :key="attempt.attempt_id">
+                <div class="result-attempt">
+                  <b x-text="'Step ' + attempt.step + ' · ' + attempt.state"></b>
+                  <code x-text="attempt.attempt_id"></code>
+                  <span x-text="poolCount(attempt.ntasks, 'task') + ' × ' + attempt.cpus_per_task + ' CPU · ' + attempt.gpus + ' GPU'"></span>
+                </div>
+              </template>
+            </details>
+          </div>
+        </template>
       </div>
     </div>
   </section>
@@ -1347,6 +1575,7 @@
         <span class="muted" x-text="savedPath"></span>
         <button type="button" class="mini" :disabled="executions.busy" @click="refreshExecutions()"
                 x-text="executions.busy ? 'Reading…' : 'Refresh history'"></button>
+        <button type="button" class="mini" @click="showPage('results', true)">Archive a run</button>
       </div>
       <div role="status" class="history-note">
         <span class="err" x-text="executions.message"></span>
