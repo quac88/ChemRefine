@@ -39,15 +39,18 @@ def normalize_estimator(runtime: RuntimeEstimatorOptions) -> RuntimeEstimatorOpt
     if gates or measure:
         # Avoid implicit SDK rounding of a requested shot budget. Prefer 32
         # randomizations if the caller leaves both counts unspecified.
-        count, size = twirl.num_randomizations, twirl.shots_per_randomization
-        if count == "auto":
+        requested, per_draw = twirl.num_randomizations, twirl.shots_per_randomization
+        if requested == "auto":
             count = (
-                max(i for i in range(1, 33) if shots % i == 0) if size == "auto" else shots // size
+                max(i for i in range(1, 33) if shots % i == 0)
+                if per_draw == "auto"
+                else shots // per_draw
             )
+        else:
+            count = requested
         if not count:
             raise ValueError("twirling requires at least one complete randomization")
-        if size == "auto":
-            size = shots // count
+        size = shots // count if per_draw == "auto" else per_draw
         if count * size != shots or (runtime.trex_enabled and count < 2):
             raise ValueError(
                 "twirling must exactly divide default_shots and TREX needs multiple randomizations"

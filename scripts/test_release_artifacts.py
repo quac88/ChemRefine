@@ -30,6 +30,18 @@ def _build(root: Path, fault: str = "") -> Path:
         wheel.writestr("chemrefine/__init__.py", b"altered" if fault == "content" else b"")
         if fault.startswith("catalog"):
             catalog = b'[[workflow]]\nfolder = "study"\nfiles = ["templates/job.py"]\n'
+            index = b"{}"
+            if fault.startswith("catalog-alias"):
+                catalog = catalog.replace(
+                    b'["templates/job.py"]', b'["templates/job.py", "other.py"]'
+                )
+                other = b"different" if fault == "catalog-alias-drift" else b"template"
+                files.append(("examples/study/other.py", other))
+                index = b'{"study/other.py":"study/templates/job.py"}'
+                if fault == "catalog-alias-loop":
+                    index = b'{"study/other.py":"study/other.py"}'
+            if fault != "catalog-no-index":
+                wheel.writestr("chemrefine/data/examples/aliases.txt", index)
             if fault == "catalog-invalid":
                 catalog = catalog.replace(b"study", b"..")
             wheel.writestr("chemrefine/data/workflows.toml", catalog)
@@ -61,7 +73,7 @@ def _check(root: Path) -> subprocess.CompletedProcess[str]:
     )
 
 
-@pytest.mark.parametrize("layout", ["", "catalog"])
+@pytest.mark.parametrize("layout", ["", "catalog", "catalog-alias"])
 def test_ordinary_release_pair(tmp_path, layout):
     _build(tmp_path, layout)
     result = _check(tmp_path)
@@ -71,6 +83,9 @@ def test_ordinary_release_pair(tmp_path, layout):
 @pytest.mark.parametrize(
     "fault",
     [
+        "catalog-no-index",
+        "catalog-alias-loop",
+        "catalog-alias-drift",
         "catalog-drift",
         "catalog-extra",
         "catalog-invalid",

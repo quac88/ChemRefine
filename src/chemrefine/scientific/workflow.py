@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Annotated, Literal, Self
 
 import numpy as np
-from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, model_validator
+from pydantic import BaseModel, ConfigDict, Field, RootModel, model_validator
 
 from chemrefine import __version__, cache, filtering, ids, io, pipeline, step
 from chemrefine.config import Config, StepConfig
@@ -263,7 +263,8 @@ class _History(_Record):
         return self
 
 
-_DOCUMENT = TypeAdapter(Annotated[_Manifest | _History, Field(discriminator="version")])
+class _Document(RootModel[Annotated[_Manifest | _History, Field(discriminator="version")]]):
+    """Read both on-disk formats through the same version discriminator."""
 
 
 def _check_source(config: Config, frames: tuple[Frame, ...]) -> None:
@@ -275,7 +276,7 @@ def _check_source(config: Config, frames: tuple[Frame, ...]) -> None:
 
 def _read(config: Config) -> _Manifest | _History:
     """Read either record version without changing the run or interpreting stale IDs."""
-    saved = _DOCUMENT.validate_json((config.output_dir / _FILENAME).read_bytes())
+    saved = _Document.model_validate_json((config.output_dir / _FILENAME).read_bytes()).root
     if isinstance(saved, _Manifest):
         if saved.request_id != _digest(saved.request.model_dump_json().encode()):
             raise ValueError("Scientific input record changed")
