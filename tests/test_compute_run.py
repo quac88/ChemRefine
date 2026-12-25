@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import subprocess
 from pathlib import Path
 from unittest.mock import Mock
@@ -9,7 +10,7 @@ from unittest.mock import Mock
 import pytest
 from typer.testing import CliRunner
 
-from chemrefine import agent_tools, cli, compute_run
+from chemrefine import agent_tools, cli, compute, compute_run, slurm
 from chemrefine.compute import Target, add
 from chemrefine.config import Config, load_config
 from chemrefine.errors import ConfigError
@@ -21,6 +22,7 @@ from chemrefine.slurm import dispatch
 def workflow(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """Isolate saved profiles from any developer configuration."""
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "profiles"))
+    monkeypatch.setattr(os, "sched_getaffinity", lambda pid: set(range(8)))
     path = tmp_path / "input.yaml"
     path.write_text(
         "max_cores: 8\nsteps: [{step: 1, name: screen, engine: fake}]\n", encoding="utf-8"
@@ -167,3 +169,69 @@ def test_profile_forwarded_to_detached_cli(workflow: Path, monkeypatch: pytest.M
     with pytest.raises(ConfigError):
         agent_tools.start_run(str(workflow), compute_profile="--help")
     spawn.assert_called_once()
+
+
+def test_placement_uses_only_supplied_scheduler_facts(workflow, monkeypatch):
+    """Offline preview must not touch the scheduler, subprocesses, or the user's devices."""
+    config = load_config(workflow)
+    add({"name": "desk", "kind": "local", "max_cores": 4, "max_gpus": 2})
+    add({"name": "campus", "kind": "slurm", "max_cores": 16, "max_gpus": 3})
+    desk = compute.get_resource("desk")
+    campus = compute.get_resource("campus")
+    forbidden = Mock(side_effect=AssertionError("unexpected live lookup"))
+    monkeypatch.setattr(slurm, "dispatch_locally", forbidden)
+    monkeypatch.setattr(slurm, "sbatch_available", forbidden)
+    monkeypatch.setattr(slurm, "resolve_gpu_budget", forbidden)
+    monkeypatch.setattr(compute, "get_resource", forbidden)
+    monkeypatch.setattr(subprocess, "Popen", forbidden)
+    local = compute_run.placement(config, desk, sbatch=False)
+    scheduled = compute_run.placement(config, campus, sbatch=True)
+    assert (local.dispatch, local.max_cores, local.max_gpus) == ("local", 4, 2)
+    assert (scheduled.dispatch, scheduled.max_cores, scheduled.max_gpus) == ("slurm", 8, 3)
+    assert (config.dispatch, config.max_cores, config.max_gpus) == ("auto", 8, None)
+    with pytest.raises(ConfigError, match="sbatch"):
+        compute_run.placement(config, campus, sbatch=False)
+    forbidden.assert_not_called()
+
+
+def test_explicit_limits_only_tighten_and_do_not_probe(workflow, monkeypatch):
+    """The saved local profile and the user can each supply the tighter limit."""
+    add({"name": "desk", "kind": "local", "max_cores": 32, "max_gpus": 2})
+    monkeypatch.setattr(os, "sched_getaffinity", lambda pid: {3, 7})
+    resource = compute.get_resource("desk")
+    monkeypatch.setattr(slurm, "resolve_gpu_budget", Mock(side_effect=AssertionError))
+    config = load_config(workflow).with_budgets(max_gpus=1)
+    selected = compute_run.bind_resource(config, resource)
+    assert (selected.max_cores, selected.max_gpus) == (2, 1)
+    assert compute_run.placement(config, resource, sbatch=True) == selected
+    narrower = config.with_budgets(max_cores=1, max_gpus=5)
+    selected = compute_run.bind_resource(narrower, resource)
+    assert (selected.max_cores, selected.max_gpus) == (1, 2)
+
+
+def test_cloud_and_bookmark_never_bind_as_direct_runs(workflow, monkeypatch):
+    """A descriptor can be listed without granting a direct launch path."""
+    config = load_config(workflow)
+    add({"kind": "ssh", "name": "remote", "host": "lab", "max_cores": 2})
+    add(
+        {
+            "kind": "elastic",
+            "name": "burst",
+            "provider": "aws",
+            "region": "us-east-1",
+            "cpus": 2,
+            "memory_gb": 8,
+            "max_workers": 1,
+            "max_minutes": 30,
+            "hourly_usd": 1.0,
+            "budget_usd": 2.0,
+        }
+    )
+    monkeypatch.setattr(slurm, "dispatch_locally", Mock(side_effect=AssertionError))
+    for name, reason in (("burst", "cloud plan"), ("remote", "remote staging")):
+        resource = compute.get_resource(name)
+        with pytest.raises(ConfigError, match=reason):
+            compute_run.placement(config, resource, sbatch=True)
+        with pytest.raises(ConfigError, match=reason):
+            compute_run.bind_resource(config, resource)
+    assert not config.output_dir.exists()

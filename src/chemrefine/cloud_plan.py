@@ -26,9 +26,9 @@ import yaml
 from chemrefine import cloud_worker, io
 from chemrefine.compute import CloudProfile
 from chemrefine.config import STEP_OPTION_PATHS, Config
-from chemrefine.engines import check_batch
 from chemrefine.engines.api import AuxFileConsuming, ExecutablesDeclaring, JobExecutable, get_engine
 from chemrefine.errors import ConfigError, EngineNotFoundError, WriteRefusedError
+from chemrefine.resource_jobs import engine_requirements, job_request
 from chemrefine.scaffold import plan_templates
 from chemrefine.state import PipelineState
 from chemrefine.step import build_context
@@ -148,11 +148,12 @@ def _config(raw: bytes, profile: CloudProfile, notes: set[str]) -> tuple[Config,
             notes.add(f"Use {key} from the worker PATH in place of its absolute executable path.")
         elif not _NAME.fullmatch(value):
             raise ConfigError("Use a bare executable command installed on the cloud image.")
+    cores, gpus = profile.to_resource().limits(config.max_cores, config.max_gpus)
     staged.update(
         dispatch="local",
         output_dir="./outputs",
-        max_cores=min(config.max_cores, profile.cpus),
-        max_gpus=profile.gpus if config.max_gpus is None else min(config.max_gpus, profile.gpus),
+        max_cores=cores,
+        max_gpus=gpus,
     )
     return config, yaml.safe_dump(staged, sort_keys=False).encode()
 
@@ -203,18 +204,17 @@ def _validate(root: Path, files: dict[Path, bytes], profile: CloudProfile) -> bo
     allowed.update(Path("templates") / name for name in ("cpu.slurm.header", "cuda.slurm.header"))
     allowed.update({Path("input.yaml"), (config.input or config.default_input()).relative_to(root)})
     for step in config.steps:
-        engine = get_engine(step.engine)
+        engine, hardware = engine_requirements(step)
+        if hardware:
+            raise ConfigError("Cloud approval cannot authorize a separate hardware submission.")
         ctx = build_context(config, step, PipelineState(), engine)
         if isinstance(engine, AuxFileConsuming) and ctx.template is not None:
             allowed.update(_guests(root, ctx.template, files, engine))
         if isinstance(engine, JobExecutable):
-            shape = check_batch(engine, ctx, local=True, gpu_budget=config.max_gpus)
-            memory = engine.memory_mb(ctx)
-            slots = config.max_cores // shape.cores
-            if shape.gpus:
-                needs_gpu = True
-                slots = min(slots, (config.max_gpus or 0) // shape.gpus)
-            if memory and memory * slots > profile.memory_gb * 1000:
+            request = job_request(engine, ctx, local=True)
+            needs_gpu |= request.gpus > 0
+            memory = request.concurrent_memory_mb(config.max_cores, config.max_gpus)
+            if memory and memory > profile.memory_gb * 1000:
                 raise ConfigError("Declared concurrent job memory exceeds the worker profile.")
     if files.keys() - allowed:
         raise ConfigError("Remove unrelated template files before staging.")
@@ -310,8 +310,9 @@ def _prepare(
     engines = {step.engine for config, _ in parsed.values() for step in config.steps}
     summary = {
         "engines": sorted(engines),
-        "image_required": profile.image_id is None
-        and (needs_gpu or not engines.issubset(cloud_worker.DEFAULT_ENGINES)),
+        "image_required": cloud_worker.requires_image(
+            engines, needs_gpu=needs_gpu, prepared=profile.image_id is not None
+        ),
         "sources": sources,
         "workflows": len(sources),
         "workers": workers,

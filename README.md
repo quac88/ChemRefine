@@ -67,6 +67,10 @@ method or engine and copy their inputs into a new directory. In [Compute](docs/r
 select local or Slurm limits, save remote addresses or link a named IBM Quantum account
 for read-only device discovery. API keys stay out of the workflow.
 
+Use **Check workflow fit** or `chemrefine compute resources --config input.yaml`
+to check where a saved workflow fits before submitting anything. The same
+[resource interface](docs/api/resources.md) is available in Python and JSON.
+
 [Cloud](docs/running/cloud.md) uses SkyPilot to distribute independent workflows
 across temporary AWS, Google Cloud, Azure, DigitalOcean, RunPod or Oracle Cloud
 workers. Review inputs and estimated costs offline before approving a launch.

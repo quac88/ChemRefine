@@ -33,6 +33,7 @@ chemrefine run input.yaml --dry-run          # validate + describe; submit nothi
 | `workflows list [--query TEXT] [--json]` | Search the [workflow library](../tutorials/library.md) that ships with this installation. |
 | `workflows copy ID DESTINATION` | Copy a workflow into a new directory. No jobs are launched. |
 | `compute list` | Show local capabilities and saved [profiles](compute.md) without contacting providers. |
+| `compute resources [--config PATH] [--json]` | List worker and service capabilities or [compare a workflow with worker limits](compute.md#check-workflow-fit). |
 | `compute setup-ibm --account NAME --instance INSTANCE` | Save a new named IBM SDK account at a private terminal. [Read the storage warning first](compute.md#link-ibm-quantum). |
 | `compute test NAME` | Contact IBM using the named service profile and list available devices. |
 

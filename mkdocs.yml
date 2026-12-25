@@ -170,6 +170,7 @@ nav:
           - api/index.md
           - Core:
               - Configuration: api/config.md
+              - Compute resources: api/resources.md
               - Introspection: api/introspect.md
               - Validation: api/validate.md
               - Scaffolding: api/scaffold.md

@@ -10,6 +10,7 @@ Config → bootstrap → run_step (cache | engine lifecycle) → filtering → P
 
 ## Core
 
+- [Compute resources](resources.md) — portable job requirements and offline workflow fit
 - [Configuration](config.md) — Pydantic models + YAML loader and legacy normalizer
 - [Introspection](introspect.md) — machine-readable view of the config schema and the
   engine registry

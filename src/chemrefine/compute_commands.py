@@ -35,6 +35,57 @@ def list_compute() -> None:
         typer.echo(json.dumps(inventory(), indent=2))
 
 
+def _count(value: int, unit: str) -> str:
+    """Format a job or worker count, retaining zero as a known quantity."""
+    return f"{value} {unit}" if value == 1 else f"{value} {unit}s"
+
+
+@app.command("resources")
+def resources(
+    config_path: Annotated[
+        str | None, typer.Option("--config", metavar="PATH", help="Assess a saved workflow.")
+    ] = None,
+    as_json: Annotated[
+        bool, typer.Option("--json", help="Print the complete JSON report.")
+    ] = False,
+) -> None:
+    """List compute resources and services offline, optionally checking workflow fit."""
+    from chemrefine.resource_report import describe
+
+    with report():
+        data = describe(config_path)
+    if as_json:
+        typer.echo(json.dumps(data, indent=2, ensure_ascii=False))
+        return
+    labels = {
+        "fits": "fits declared limits",
+        "blocked": "blocked",
+        "unknown": "fit unknown",
+        "unassessed": "not assessed",
+    }
+    for item in data["resources"]:
+        gpu = "GPU count unknown" if item["gpus"] is None else _count(item["gpus"], "GPU")
+        memory = "memory unknown" if item["memory_gb"] is None else f"{item['memory_gb']} GB RAM"
+        typer.echo(
+            f"{item['name']} ({item['kind']}) · {_count(item['cpus'], 'CPU')} · {gpu} · "
+            f"{memory} · {item['route']} · {labels[item['status']]}"
+        )
+        for step in item["steps"]:
+            mb = step["memory_mb"]
+            ram = "memory unspecified" if mb is None else f"{mb} MB RAM"
+            typer.echo(
+                f"  Step {step['step']} ({step['engine']}) per job · "
+                f"{_count(step['ntasks'], 'task')} · {_count(step['cpus_per_task'], 'CPU')}/task · "
+                f"{_count(step['gpus'], 'GPU')} · {ram}"
+            )
+        for issue in item["issues"]:
+            typer.echo(f"  Blocked · {issue}")
+        for unknown in item["unknowns"]:
+            typer.echo(f"  Unknown · {unknown}")
+    for service in data["services"]:
+        typer.echo(f"{service['name']} ({service['kind']} service) · {service['route']}")
+
+
 @app.command("setup-ibm")
 def setup_ibm_account(
     account: Annotated[str, typer.Option(help="New Qiskit saved account name.")],

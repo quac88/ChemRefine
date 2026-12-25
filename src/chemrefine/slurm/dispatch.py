@@ -195,7 +195,16 @@ def _inherited_devices() -> tuple[str, ...] | None:
     raw = os.environ.get("CUDA_VISIBLE_DEVICES")
     if raw is None:
         return None
-    return tuple(token for token in (part.strip() for part in raw.split(",")) if token)
+    # A repeated token still names one slot. The -1 sentinel hides everything
+    # after it, which must stay hidden when a child receives just one token.
+    devices: dict[str, None] = {}
+    for part in raw.split(","):
+        device = part.strip()
+        if device == "-1":
+            break
+        if device:
+            devices[device] = None
+    return tuple(devices)
 
 
 @functools.lru_cache(maxsize=1)
@@ -233,6 +242,12 @@ def _detected_devices() -> tuple[str, ...]:
     mig = [ln for ln in lines if ln.startswith("MIG")]
     gpus = [ln for ln in lines if ln.startswith("GPU")]
     return _index_tokens(max(1, len(mig) or len(gpus)))
+
+
+def inherited_gpu_count() -> int | None:
+    """Count explicitly granted slots without device discovery or revealing their IDs."""
+    devices = _inherited_devices()
+    return None if devices is None else len(devices)
 
 
 def resolve_gpu_budget(configured: int | None, *, local: bool) -> GpuBudget:

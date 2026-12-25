@@ -5,6 +5,47 @@ link an IBM account. A compute target selects where ChemRefine runs. A service
 profile refers to a provider account. To provision temporary workers, see
 [Cloud workers](cloud.md).
 
+## Check workflow fit
+
+Open a saved workflow in **Builder**, go to **Compute** and choose **Check workflow fit**.
+The check reads the file on disk. Save any edits you want included. Use the same
+check from a terminal with the following commands.
+
+```bash
+chemrefine compute resources
+chemrefine compute resources --config input.yaml
+chemrefine compute resources --config input.yaml --json
+```
+
+The report distinguishes four outcomes.
+
+| Result | Interpretation |
+| --- | --- |
+| Fits declared limits | The known requirements fit within the target's limits. |
+| Unknown | A required fact is missing, such as a GPU count or a template. Check the listed reason. |
+| Blocked | A limit or dispatch rule prevents this placement. Review the affected step or choose another resource. |
+| Not assessed | No workflow was supplied. |
+
+For a job requiring one GPU, a profile capped at zero is blocked. An unset GPU count
+is unknown unless the process inherited an explicit device allocation. An explicit
+limit of one allows the comparison to pass without establishing that a device is
+actually available. CPU limits on local profiles are narrowed to the CPU count
+available to this process. An inherited device list counts a repeated token once
+and stops at `-1`. Neither limit on the submission host restricts cluster capacity.
+
+The check evaluates each step as if its jobs were needed. It uses the engine's
+task and thread layout after applying the workflow and resource limits. A job
+requiring four tasks with two CPUs each consumes eight CPUs. If it needs 500 MB
+per job and two jobs can run concurrently, the cloud worker needs 1,000 MB for
+that step. The comparison uses 1,000 MB per GB.
+
+No job is launched or selected. The check does not query GPUs, schedulers or
+providers, inspect credentials, validate licenses, predict cache hits or calculate
+costs. It only checks for the Slurm client on PATH. Use `chemrefine validate` to
+check the workflow and [review a cloud plan](cloud.md) to check transfer eligibility,
+the full input manifest and estimated charges. Read the [Python and JSON
+reference](../api/resources.md) for the portable interface.
+
 ## Select a target
 
 For local work, select the built-in `here` target. To set your own limits, go to

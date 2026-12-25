@@ -3691,3 +3691,97 @@ def test_cloud_settings_changes_and_teardown_are_scoped():
     assert plan is None and calls == [{"run_id": "sample", "confirm": True}]
     assert result == "001/000003 · input"
     assert "Check SkyPilot" in progress
+
+
+def test_workflow_fit_is_explicit_read_only_and_uses_the_saved_path():
+    """No startup, playground or unsaved check. Draft contents and services stay separate."""
+    out = _run_component_in_node("""
+    (async()=>{
+      const b=builder(), calls=[];
+      b.api=async(method,url,body)=>{
+        calls.push([method,url,body]);
+        if(url.endsWith("/resources")) return {
+          schema:"chemrefine.resources/1",resources:[{name:"here",status:"unknown"}],
+          services:[{name:"lab",kind:"ibm",route:"check"}]
+        };
+        return {targets:[{name:"desk"}],services:[]};
+      };
+      await b.showPage("compute");
+      await b.checkWorkflowFit();
+      b.savedPath="/work/input.yaml";
+      b.savedText="original"; b.yamlText="unsaved edits";
+      b.compute.selected="desk";
+      b.staticMode=true;
+      await b.checkWorkflowFit();
+      b.staticMode=false;
+      await b.checkWorkflowFit();
+      console.log(JSON.stringify([calls,b.fit.resources,b.compute.selected,b.dirty()]));
+    })()
+    """)
+    calls, resources, selected, dirty = json.loads(out)
+    assert calls == [
+        ["GET", "/api/compute", None],
+        ["POST", "/api/compute/resources", {"config_path": "/work/input.yaml"}],
+    ]
+    assert resources == [{"name": "here", "status": "unknown"}]
+    assert selected == "desk" and dirty
+    assert "Unsaved edits are excluded." in INDEX.read_text(encoding="utf-8")
+
+
+def test_fit_messages_distinguish_unknowns_from_zero_and_bookmarks_from_workers():
+    """The report cannot infer availability from missing data or resource names."""
+    output = _run_component_in_node("""
+      const b=builder();
+      const resource={name:"group",kind:"elastic",route:"cloud",cpus:8,gpus:1,
+                      accelerator:"A100",memory_gb:32,provider:"aws",region:"north"};
+      console.log(JSON.stringify([
+        ["fits","blocked","unknown","unassessed"].map(s=>b.fitStatus(s)),
+        b.fitName(resource), b.fitName({name:"desk",route:"bookmark"}),
+        b.fitLimits(resource), b.fitLimits({cpus:8,gpus:null,memory_gb:null}),
+        b.fitStep({step:2,engine:"demo",ntasks:3,cpus_per_task:4,gpus:0,memory_mb:null})
+      ]));
+    """)
+    statuses, cloud, bookmark, limits, unknown, job = json.loads(output)
+    assert statuses == ["Fits declared limits", "Blocked", "Unknown", "Not assessed"]
+    assert "north" in cloud and "Bookmark only" in bookmark
+    assert "1 \u00d7 A100" in limits and "32 GB per worker" in limits
+    assert "GPU unknown" in unknown and "Memory unknown" in unknown
+    assert "3 tasks \u00d7 4 CPUs" in job and "GPU 0" in job and "Memory unspecified" in job
+
+
+def test_late_fit_cannot_replace_a_newer_check_or_survive_changes():
+    """Refreshing, leaving the page and saving the same path retire in-flight checks."""
+    out = _run_component_in_node("""
+    (async()=>{
+      const b=builder(), resolvers=[], states=[];
+      b.savedPath="/work/input.yaml"; b.page="compute";
+      b.api=async(method,url,body)=>{
+        if(url.endsWith("/resources")) return new Promise(resolve=>resolvers.push(resolve));
+        if(url.endsWith("/save")) return {path:b.savedPath};
+        return {targets:[],services:[]};
+      };
+      const report=name=>({schema:"chemrefine.resources/1",resources:[{name}]});
+      const old=b.checkWorkflowFit();
+      await b.checkWorkflowFit(); // double click
+      await b.refreshCompute();
+      const current=b.checkWorkflowFit();
+      resolvers[0](report("old")); await old;
+      states.push([b.fit.busy,b.fit.resources.length]);
+      resolvers[1](report("current")); await current;
+      states.push(b.fit.resources[0].name);
+      b.browse.path="/work"; await b.saveTo();
+      states.push(b.fit.resources.length);
+      const late=b.checkWorkflowFit();
+      await b.showPage("builder"); await b.showPage("compute");
+      resolvers[2](report("late")); await late;
+      states.push([b.fit.busy,b.fit.resources.length]);
+      const moved=b.checkWorkflowFit(); b.savedPath="/other/input.yaml";
+      resolvers[3](report("moved")); await moved;
+      states.push([b.fit.busy,b.fit.resources.length]);
+      b.api=async(method,url,body,opts)=>{opts.onFailure({error:"Missing template"});return null;};
+      await b.checkWorkflowFit();
+      states.push(b.fit.message);
+      console.log(JSON.stringify(states));
+    })()
+    """)
+    assert json.loads(out) == [[True, 0], "current", 0, [False, 0], [False, 0], "Missing template"]

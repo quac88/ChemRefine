@@ -26,6 +26,25 @@ def index() -> dict[str, Any]:
     return compute.inventory()
 
 
+@routes.get("/resources")
+@routes.post("/resources")
+def resources() -> dict[str, Any]:
+    """Read the offline resource report, assessing a saved workflow only on POST."""
+    from chemrefine.resource_report import describe
+
+    if request.method == "POST":
+        body = compute.decode_object(request.get_data())
+        path = body.get("config_path")
+        if (
+            body.keys() != {"config_path"}
+            or not isinstance(path, str)
+            or not (path.strip() and path.isprintable())
+        ):
+            raise ConfigError("Supply only a nonempty config_path string.")
+        return describe(path)
+    return describe()
+
+
 @routes.post("")
 def create() -> dict[str, Any]:
     """Create one profile from the same schema used for saved records."""

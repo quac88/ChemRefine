@@ -31,6 +31,10 @@ for those and the full map.
 
 ### Added
 
+- Immutable compute resources and job requirements, plus offline workflow fit checks
+  in Python, the Compute panel and `chemrefine compute resources`. Local profiles
+  honor process CPU affinity. Repeated or hidden GPU device IDs no longer add slots.
+
 - A Cloud tab and `chemrefine cloud` commands for SkyPilot worker profiles,
   offline batch estimates, explicit launch approval, result collection and teardown.
 

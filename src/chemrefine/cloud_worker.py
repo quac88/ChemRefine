@@ -75,6 +75,11 @@ exit "$failed"
 """
 
 
+def requires_image(engines: set[str], *, needs_gpu: bool, prepared: bool) -> bool:
+    """Use one default software policy for both a fit report and a reviewed launch."""
+    return not prepared and (needs_gpu or not engines.issubset(DEFAULT_ENGINES))
+
+
 def _script(profile: CloudProfile, workdir: Path) -> str:
     """Embed only the assigned numeric IDs and validated time limit in the runner."""
     entries = io.tree_entries(workdir)

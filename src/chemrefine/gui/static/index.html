@@ -161,6 +161,45 @@
     </div>
     <div class="library-layout">
       <div>
+        <div class="group-title">Workflow fit</div>
+        <div class="sheet fit-sheet">
+          <div class="resource">
+            <div class="item-main">
+              <b x-text="savedPath ? 'Saved workflow' : 'No saved workflow'"></b>
+              <span x-text="savedPath || 'Open or save a workflow in Builder to compare targets.'"></span>
+              <span class="fit-warning" x-show="savedPath && (dirty() || rawEdit || pendingReload)">Only the file on disk is checked. Unsaved edits are excluded.</span>
+            </div>
+            <button type="button" @click="checkWorkflowFit()" :disabled="!savedPath || compute.busy || fit.busy"
+                    x-text="fit.busy ? 'Checking…' : 'Check workflow fit'"></button>
+          </div>
+          <div role="status" class="fit-message" x-show="fit.message" x-text="fit.message"></div>
+          <div aria-live="polite" :aria-busy="fit.busy">
+            <template x-for="resource in fit.resources" :key="resource.name">
+              <div class="fit-item">
+                <div class="fit-heading">
+                  <b class="fit-title" x-text="fitName(resource)"></b>
+                  <span :data-fit="resource.status" x-text="fitStatus(resource.status)"></span>
+                </div>
+                <span class="fit-limits" x-text="fitLimits(resource)"></span>
+                <template x-for="(issue, i) in resource.issues || []" :key="i">
+                  <div class="fit-issue" x-text="issue"></div>
+                </template>
+                <template x-for="(unknown, i) in resource.unknowns || []" :key="i">
+                  <div class="fit-warning" x-text="unknown"></div>
+                </template>
+                <details class="file-details" x-show="resource.steps?.length">
+                  <summary>Step requirements per job</summary>
+                  <div class="fit-limits" x-show="resource.max_cores != null"
+                       x-text="'Concurrent limits · CPU ' + resource.max_cores + ' · GPU ' + (resource.max_gpus ?? 'auto')"></div>
+                  <template x-for="step in resource.steps || []" :key="step.step">
+                    <div x-text="fitStep(step)"></div>
+                  </template>
+                </details>
+              </div>
+            </template>
+          </div>
+        </div>
+        <p class="help">Checks declared limits only. It skips installed software, licenses, credentials and live availability.</p>
         <div class="group-title">Execution targets</div>
         <div class="sheet">
           <template x-for="machine in compute.targets" :key="machine.name">

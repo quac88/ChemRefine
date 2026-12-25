@@ -13,12 +13,13 @@ import re
 import socket
 import stat
 from pathlib import Path
-from typing import Annotated, Any, Literal, Self
+from typing import Annotated, Any, Literal, NamedTuple, Self
 
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError, model_validator
 
 from chemrefine import io, slurm
 from chemrefine.errors import ConfigError, WriteRefusedError
+from chemrefine.resources import ComputeResource, HostAlias, ResourceName
 
 _NAME = r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}"
 _RESERVED = "here"
@@ -33,11 +34,18 @@ class _Record(BaseModel):
 class Target(_Record):
     """A machine or scheduler and the run's resource ceilings."""
 
-    name: str = Field(pattern=rf"^{_NAME}$")
+    name: ResourceName
     kind: Literal["local", "slurm", "ssh", "cloud"]
     max_cores: int = Field(gt=0)
     max_gpus: int | None = Field(default=None, ge=0)
-    host: str | None = Field(default=None, pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,252}$")
+    host: HostAlias | None = None
+
+    def to_resource(self, *, local: ComputeResource) -> ComputeResource:
+        """Project a saved target, applying host limits only to local execution."""
+        cpus, gpus = self.max_cores, self.max_gpus
+        if self.kind == "local":
+            cpus, gpus = local.limits(cpus, gpus)
+        return ComputeResource(name=self.name, kind=self.kind, cpus=cpus, gpus=gpus)
 
     @model_validator(mode="after")
     def _check_host(self) -> Self:
@@ -77,7 +85,7 @@ def validate_ibm_selectors(account: str, instance: str) -> None:
 class Service(_IBMSelectors):
     """A named provider account paired with one instance name or CRN."""
 
-    name: str = Field(pattern=rf"^{_NAME}$")
+    name: ResourceName
     kind: Literal["ibm"]
 
 
@@ -103,7 +111,7 @@ _IMAGES = {
 class CloudProfile(_Record):
     """A bounded on-demand request for one provider and region, with no credentials."""
 
-    name: str = Field(pattern=rf"^{_NAME}$")
+    name: ResourceName
     kind: Literal["elastic"]
     provider: Literal["aws", "gcp", "azure", "do", "runpod", "oci"]
     region: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9-]{0,62}$")
@@ -116,6 +124,22 @@ class CloudProfile(_Record):
     hourly_usd: float = Field(ge=0.000001, le=100_000, allow_inf_nan=False)
     budget_usd: float = Field(ge=0.000001, le=10_000_000, allow_inf_nan=False)
     image_id: str | None = Field(None, min_length=1, max_length=512)
+
+    def to_resource(self) -> ComputeResource:
+        """Describe one worker without the image ID, rate, budget or any launch authority."""
+        return ComputeResource(
+            name=self.name,
+            kind=self.kind,
+            cpus=self.cpus,
+            gpus=self.gpus,
+            memory_gb=self.memory_gb,
+            accelerator=self.accelerator,
+            provider=self.provider,
+            region=self.region,
+            max_workers=self.max_workers,
+            max_minutes=self.max_minutes,
+            prepared_image=self.image_id is not None,
+        )
 
     @model_validator(mode="after")
     def _validate_resources(self) -> Self:
@@ -244,6 +268,60 @@ def get_cloud(name: str) -> CloudProfile:
     if not isinstance(entry, CloudProfile):
         raise ConfigError("Unknown cloud profile. Choose a saved elastic compute profile.")
     return entry
+
+
+class ServiceReference(NamedTuple):
+    """An engine service name and provider type, with no private account selectors."""
+
+    name: str
+    kind: str
+
+
+class ResourceInventory(NamedTuple):
+    """One offline snapshot. Services have names but cannot serve as compute targets."""
+
+    resources: tuple[ComputeResource, ...]
+    services: tuple[ServiceReference, ...]
+    sbatch: bool
+
+
+def _current_host() -> ComputeResource:
+    """Use CPU affinity and explicit GPU allocation only, never best-effort GPU guesses."""
+    return ComputeResource(
+        name=_RESERVED, kind="local", cpus=_here().max_cores, gpus=slurm.inherited_gpu_count()
+    )
+
+
+def _project(profile: Target | CloudProfile, here: ComputeResource) -> ComputeResource:
+    """Normalize each profile using the same host observation."""
+    if isinstance(profile, CloudProfile):
+        return profile.to_resource()
+    return profile.to_resource(local=here)
+
+
+def get_resource(name: str) -> ComputeResource:
+    """Return an immutable worker description without contacting a service or scheduler."""
+    _check_name(name)
+    here = _current_host()
+    if name == _RESERVED:
+        return here
+    entry = _read(_path()).get(name)
+    if not isinstance(entry, (Target, CloudProfile)):
+        raise ConfigError("Unknown compute target. Choose a saved resource, not a service.")
+    return _project(entry, here)
+
+
+def resource_inventory() -> ResourceInventory:
+    """List worker limits and service names. No credential, GPU, network or queue queries."""
+    here = _current_host()
+    workers = [here]
+    services = []
+    for profile in _read(_path()).values():
+        if isinstance(profile, Service):
+            services.append(ServiceReference(profile.name, profile.kind))
+        else:
+            workers.append(_project(profile, here))
+    return ResourceInventory(tuple(workers), tuple(services), slurm.sbatch_available())
 
 
 def _inventory(profiles: dict[str, _Profile]) -> dict[str, Any]:

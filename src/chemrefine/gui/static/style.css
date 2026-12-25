@@ -768,6 +768,44 @@ body:has(.workspace:not([style*="display: none"]))::before {
 .resource + .resource {
   border-top: 1px solid #e4ebf1;
 }
+.fit-item,
+.fit-message {
+  padding: 13px 19px;
+  border-top: 1px solid #e4ebf1;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.fit-heading {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  justify-content: space-between;
+  align-items: baseline;
+  margin-bottom: 3px;
+}
+.fit-title {
+  font-size: 14px;
+  font-weight: 630;
+}
+.fit-heading [data-fit] {
+  color: #536a80;
+  font-weight: 600;
+}
+.fit-heading [data-fit="fits"] {
+  color: var(--ok);
+}
+.fit-message,
+.fit-issue,
+.fit-heading [data-fit="blocked"] {
+  color: var(--err);
+}
+.fit-sheet .fit-warning,
+.fit-heading [data-fit="unknown"] {
+  color: #89580c;
+}
+.fit-limits {
+  color: #536a80;
+}
 .workflow-item[aria-pressed="true"] {
   box-shadow: inset 4px 0 #2264ad;
   background: #eef6fe;
@@ -909,6 +947,15 @@ body:has(.workspace:not([style*="display: none"]))::before {
   display: block;
   font-size: 12px;
   overflow-wrap: anywhere;
+}
+.fit-sheet .file-details {
+  padding: 6px 0 0;
+  border: 0;
+  margin: 0;
+}
+.fit-sheet .file-details div {
+  margin-top: 5px;
+  font-variant-numeric: tabular-nums;
 }
 .primary-wide {
   margin-top: 16px;

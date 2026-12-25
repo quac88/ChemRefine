@@ -302,6 +302,7 @@ function builder() {
       checked: "",
       result: "",
     },
+    fit: { generation: 0, busy: false, resources: [], message: "" },
     connection: {
       kind: "ibm",
       name: "",
@@ -559,6 +560,7 @@ function builder() {
     },
 
     async showPage(page) {
+      this.clearFit();
       clearTimeout(this.cloud.timer);
       this.page = page;
       if (page === "cloud") await this.openCloud();
@@ -692,8 +694,82 @@ function builder() {
       }
     },
 
+    // This is a read-only comparison against disk. It cannot select a target,
+    // authorize work, or test provider credentials. Forget even in-flight answers
+    // when a file, profile, or page changes (including saves to the same path).
+    clearFit() {
+      this.fit = { generation: this.fit.generation + 1, busy: false, resources: [], message: "" };
+    },
+    async checkWorkflowFit() {
+      if (
+        this.staticMode ||
+        this.page !== "compute" ||
+        !this.savedPath ||
+        this.compute.busy ||
+        this.fit.busy
+      )
+        return;
+      this.clearFit();
+      const { generation } = this.fit;
+      const path = this.savedPath;
+      this.fit.busy = true;
+      let failure = "Could not check the saved workflow. Check the connection and try again.";
+      try {
+        const report = await this.api(
+          "POST",
+          "/api/compute/resources",
+          { config_path: path },
+          {
+            quiet: true,
+            onFailure: (error) => {
+              failure = error.error || failure;
+            },
+          },
+        );
+        if (
+          this.fit.generation !== generation ||
+          this.savedPath !== path ||
+          this.page !== "compute"
+        )
+          return;
+        if (!report) this.fit.message = failure;
+        else if (report.schema !== "chemrefine.resources/1" || !Array.isArray(report.resources))
+          this.fit.message = "Unsupported resource report. Reload the GUI and try again.";
+        else if (!report.resources.length) this.fit.message = "No compute targets to compare.";
+        else this.fit.resources = report.resources;
+      } finally {
+        if (this.fit.generation === generation) this.fit.busy = false;
+      }
+    },
+    fitName(resource) {
+      if (resource.route === "cloud") return this.cloudLabel(resource);
+      if (resource.route === "bookmark") return `${resource.name} · Bookmark only`;
+      return this.targetName(resource);
+    },
+    fitStatus(status) {
+      return (
+        { fits: "Fits declared limits", blocked: "Blocked", unknown: "Unknown" }[status] ||
+        "Not assessed"
+      );
+    },
+    fitLimits(resource) {
+      const gpu = resource.accelerator
+        ? `${resource.gpus} × ${resource.accelerator}`
+        : (resource.gpus ?? "unknown");
+      const memory = resource.memory_gb == null ? "unknown" : `${resource.memory_gb} GB`;
+      const unit = resource.route === "cloud" ? " per worker" : "";
+      return `CPU ${resource.cpus} · GPU ${gpu} · Memory ${memory}${unit}`;
+    },
+    fitStep(step) {
+      const tasks = step.ntasks === 1 ? "1 task" : `${step.ntasks} tasks`;
+      const threads = step.cpus_per_task === 1 ? "1 CPU" : `${step.cpus_per_task} CPUs`;
+      const memory = step.memory_mb == null ? "Memory unspecified" : `${step.memory_mb} MB`;
+      return `Step ${step.step} · ${step.engine} · ${tasks} × ${threads} · GPU ${step.gpus} · ${memory}`;
+    },
+
     async updateInventory(method, url, body) {
       if (this.compute.busy) return false;
+      this.clearFit();
       this.compute.busy = true;
       this.compute.message = "";
       try {
@@ -1263,6 +1339,7 @@ function builder() {
     async scaffold() {
       const data = await this.api("POST", "/api/scaffold", { config_path: this.savedPath });
       if (data) {
+        this.clearFit();
         this.flash = `scaffold: ${data.written.length} written, ${data.kept.length} kept`;
       }
     },
@@ -1992,6 +2069,7 @@ function builder() {
     // and then failed, and a notice that said only "loaded" would read as a success.
     async loadConfigFrom(path, { force = false, reason = "agent", failure = "" } = {}) {
       if (this.staticMode) return true; // the playground has no server to read a file from
+      this.clearFit();
       if (!force && (this.dirty() || this.rawEdit)) {
         // rawEdit counts as dirty even when the text matches: syncYaml() early-returns
         // while raw editing, so adopting underneath it would desync the two panes.
@@ -2023,6 +2101,7 @@ function builder() {
     // the Run panel is toggled — and point the viewer at a step number the new config may
     // not have.
     forgetPreviousWorkflow() {
+      this.clearFit();
       this.runStatus = null;
       this.runFailures = null;
       this.runResults = null;
@@ -2305,11 +2384,13 @@ function builder() {
     },
     async saveTo() {
       const path = joinPath(this.browse.path, this.browse.filename || "input.yaml");
-      const data = await this.api("POST", "/api/save", { path, yaml_text: this.yamlText });
+      const yamlText = this.yamlText;
+      const data = await this.api("POST", "/api/save", { path, yaml_text: yamlText });
       if (data) {
+        this.clearFit();
         this.savedPath = data.path;
         // Exactly the string that was written, so dirty() is a comparison and not a guess.
-        this.savedText = this.yamlText;
+        this.savedText = yamlText;
         this.browse.open = false;
         this.flash = `saved ${data.path}`;
       }
@@ -2339,6 +2420,7 @@ function builder() {
         text: this.tmpl.text,
       });
       if (data) {
+        this.clearFit();
         this.flash = `saved ${data.path}`;
         this.tmpl.open = false;
       }
