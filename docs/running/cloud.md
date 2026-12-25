@@ -126,6 +126,10 @@ ChemRefine checks the exit status of every assigned workflow and requires a
 `success` marker for each zero exit. A worker reaches `complete` only after
 SkyPilot reports success, collection passes these checks and teardown is
 confirmed. Inspect `run.log`, `status` and `outputs/` to assess the calculations.
+The default bootstrap includes the [execution journal](executions.md). For a
+collected workflow, run `chemrefine history input.yaml` inside its six-digit
+directory to inspect the worker's own execution records. A custom image must
+include the journal feature to create those records.
 
 !!! warning "Recover immediately after a transfer failure"
     ChemRefine leaves the worker available for a retry when it cannot verify a
