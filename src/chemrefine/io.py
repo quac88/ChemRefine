@@ -34,6 +34,7 @@ rule — the directory above it is theirs too — through :func:`file_there`,
 from __future__ import annotations
 
 import contextlib
+import errno
 import logging
 import os
 import re
@@ -49,6 +50,7 @@ import numpy as np
 from ase import Atoms
 from numpy.typing import NDArray
 
+from chemrefine import _integrity
 from chemrefine.errors import CacheError, ConfigError, OutputTreeError, WriteRefusedError
 from chemrefine.quantities import HARTREE_TO_KCALMOL, boltzmann_weights
 
@@ -169,16 +171,30 @@ def atomic_write(path: Path, data: bytes, *, mode: int | None = None) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     try:
         fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".tmp_", suffix=".part")
+        staged = Path(tmp)
+        owned: os.stat_result | None = None
         try:
             with os.fdopen(fd, "wb") as fh:
+                owned = os.fstat(fh.fileno())
                 os.fchmod(fh.fileno(), 0o666 & ~_umask() if mode is None else mode)
                 fh.write(data)
                 fh.flush()
                 os.fsync(fh.fileno())
-            Path(tmp).replace(path)
+            # A replaced staging name is no longer ours to publish or remove.
+            observed = staged.lstat()
+            receipt = _integrity.Replacement(
+                os.path.samestat(owned, observed),
+                observed.st_nlink == 1,
+                observed.st_size == len(data),
+            )
+            if not receipt.allowed():
+                raise OSError(errno.EIO, "staged file changed before replacement", path)
+            staged.replace(path)
+            owned = None
         finally:
-            with cleanup():
-                Path(tmp).unlink(missing_ok=True)
+            with cleanup(), contextlib.suppress(FileNotFoundError):
+                if owned is not None and os.path.samestat(owned, staged.lstat()):
+                    staged.unlink(missing_ok=True)
     except OSError as e:
         if e.filename is None:
             raise
@@ -755,6 +771,22 @@ def embed_smiles(smiles: str, *, max_attempts: int = 10, random_seed: int = 42) 
     ``random_seed`` seeds RDKit's conformer embedding (which is otherwise
     non-deterministic), so repeated calls regenerate identical 3D geometries.
     """
+    mol, _ = embed_smiles_molecule(smiles, max_attempts=max_attempts, random_seed=random_seed)
+    return _conformer_rows(mol)
+
+
+def embed_smiles_molecule(
+    smiles: str,
+    *,
+    max_attempts: int = 10,
+    random_seed: int = 42,
+    preserve_explicit_h: bool = False,
+) -> tuple[Any, int]:
+    """Return the embedded RDKit molecule and its atom count before adding hydrogens.
+
+    Scientific imports keep explicit H atoms so their authored labels survive.
+    The coordinate-only API retains RDKit's default parsing and output ordering.
+    """
     from rdkit import Chem
 
     # Imported from the modules that define them rather than from ``rdkit.Chem.AllChem``,
@@ -763,14 +795,20 @@ def embed_smiles(smiles: str, *, max_attempts: int = 10, random_seed: int = 42) 
     from rdkit.Chem.rdDistGeom import EmbedMolecule
     from rdkit.Chem.rdForceFieldHelpers import UFFOptimizeMolecule
 
-    mol = Chem.MolFromSmiles(smiles)
+    if preserve_explicit_h:
+        params: Any = Chem.SmilesParserParams()
+        params.removeHs = False
+        mol = Chem.MolFromSmiles(smiles, params)
+    else:
+        mol = Chem.MolFromSmiles(smiles)
     if mol is None:
         raise ValueError(f"invalid SMILES: {smiles}")
+    original_count = mol.GetNumAtoms()
     mol = Chem.AddHs(mol)
     if EmbedMolecule(mol, maxAttempts=max_attempts, randomSeed=random_seed) != 0:
         raise ValueError(f"failed 3D embedding for SMILES: {smiles}")
     UFFOptimizeMolecule(mol)
-    return _conformer_rows(mol)
+    return mol, original_count
 
 
 def smiles_to_xyz(

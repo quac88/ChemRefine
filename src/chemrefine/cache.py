@@ -64,6 +64,7 @@ import hashlib
 import io
 import json
 import logging
+import math
 import zipfile
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -74,12 +75,13 @@ import numpy as np
 from ase import Atoms
 from numpy.typing import NDArray
 
-from chemrefine import ids
+from chemrefine import _decisions, _integrity, ids
 from chemrefine.config import STEP_OPTION_PATHS, StepConfig
 from chemrefine.errors import CacheError
 from chemrefine.io import remove_tree_file, write_tree_file
 from chemrefine.state import (
     FailureRecord,
+    RowInput,
     StepInputs,
     StepResults,
     Structure,
@@ -283,12 +285,18 @@ def aux_file_digests(references: Mapping[str, Path]) -> dict[str, str]:
     return digests
 
 
-def _hash_payload(payload: dict[str, Any]) -> str:
+def _hash_payload(payload: dict[str, Any], dependencies: _integrity.Dependencies) -> str:
     """A 16-char SHA-1 over a compact, key-sorted JSON encoding of ``payload``.
 
     The one encoder behind every key in this module, so two keys can never disagree
     about how a value is spelled into bytes.
     """
+    fields = _decisions.choose(dependencies, tuple(payload))
+    return _digest_json({name: payload[name] for name in fields})
+
+
+def _digest_json(payload: dict[str, Any]) -> str:
+    """Use the same canonical encoding for engine-owned identities and planner fields."""
     encoded = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()
     return hashlib.sha1(encoded, usedforsecurity=False).hexdigest()[:16]
 
@@ -339,7 +347,9 @@ def row_key(
         payload["option_digests"] = dict(option_digests)
     if aux_digests:
         payload["aux_digests"] = dict(aux_digests)
-    return _hash_payload(payload)
+    return _hash_payload(
+        payload, _integrity.Dependencies("row", bool(option_digests), bool(aux_digests))
+    )
 
 
 @dataclass(frozen=True)
@@ -385,10 +395,13 @@ def resolution_keys(resolution: ResolutionSpec | None) -> tuple[str, str, str]:
     """
     if resolution is None:
         return "", "", ""
-    criterion = _hash_payload({"criterion": dict(resolution.criterion)})
-    search = _hash_payload({"search": dict(resolution.search)})
+    criterion = _hash_payload(
+        {"criterion": dict(resolution.criterion)}, _integrity.Dependencies("criterion")
+    )
+    search = _hash_payload({"search": dict(resolution.search)}, _integrity.Dependencies("search"))
     full = _hash_payload(
-        {"criterion": dict(resolution.criterion), "search": dict(resolution.search)}
+        {"criterion": dict(resolution.criterion), "search": dict(resolution.search)},
+        _integrity.Dependencies("resolution"),
     )
     return full, criterion, search
 
@@ -501,12 +514,50 @@ def _require_paired(arrays: Any, document: dict[str, Any], path: Path) -> None:
     misreads coordinates also indexes past the end of a shorter sidecar.
     """
     found = _arrays_digest(arrays)
-    if found != document["arrays_digest"]:
+    stored = document["arrays_digest"]
+    identity = _decisions.Identity("sidecar", stored, found)
+    if not _decisions.choose(identity, found == stored):
         raise CacheError(
             f"step.json and arrays.npz at {path.parent} are from different saves "
             f"(document expects {document['arrays_digest']}, sidecar holds {found}); "
             f"rebuild the step"
         )
+
+
+def _check_layout(records: list[dict[str, Any]], arrays: Any, step_dir: Path) -> None:
+    """Check array axes and record ownership independently of the digest of raw bytes."""
+    mask = arrays["forces_present"]
+    if mask.dtype != np.bool_ or mask.shape != (len(records),):
+        raise CacheError(f"invalid force mask layout in {_arrays_path(step_dir)}")
+    fact = _decisions.Scientific(
+        tuple((len(r["symbols"]), bool(flag)) for r, flag in zip(records, mask, strict=True))
+    )
+    positions, forces = _decisions.choose(fact, fact.offsets())
+    for name, offsets, expected in (
+        ("positions", "position_offsets", positions),
+        ("forces", "forces_offsets", forces),
+    ):
+        data, index = arrays[name], arrays[offsets]
+        # A zero-atom structure passes through tolist() as [], historically
+        # yielding (0,) instead of the empty batch's (0, 3).
+        shapes = ((0,), (0, 3)) if expected[-1] == 0 else ((expected[-1], 3),)
+        if (
+            not all(
+                (
+                    data.dtype.kind == "f",
+                    data.itemsize == 8,
+                    data.shape in shapes,
+                    data.dtype.byteorder
+                    == index.dtype.byteorder
+                    == arrays["position_offsets"].dtype.byteorder,
+                    index.dtype.kind == "i",
+                    index.itemsize == 8,
+                    np.array_equal(index, expected),
+                )
+            )
+            or not np.isfinite(data).all()
+        ):
+            raise CacheError(f"invalid {name} layout in {_arrays_path(step_dir)}")
 
 
 def _join_arrays(records: list[dict[str, Any]], arrays: Any) -> None:
@@ -592,7 +643,14 @@ def _freq_record(table: dict[int, float] | None) -> dict[str, float] | None:
 
 def _freq_from_record(raw: Any) -> dict[int, float] | None:
     """The inverse of :func:`_freq_record` — mode indices back to the ints they are."""
-    return None if raw is None else {int(mode): cm1 for mode, cm1 in raw.items()}
+    if raw is None:
+        return None
+    if not isinstance(raw, dict):
+        raise ValueError("expected a mode table")
+    values = {int(mode): cm1 for mode, cm1 in raw.items()}
+    if len(values) != len(raw) or any(index < 0 for index in values):
+        raise ValueError("ambiguous or negative mode index")
+    return values
 
 
 def structure_from_record(d: dict[str, Any]) -> Structure:
@@ -659,12 +717,13 @@ def write_json(path: Path, data: Any, *, indent: int | None = 2) -> None:
     answer every file of the run's tree gives; :class:`CacheError` is this module's verdict
     on what it reads, proves or stores.
     """
+    write_tree_file(path, _json_text(data, indent), atomic=True)
+
+
+def _json_text(data: Any, indent: int | None) -> str:
+    """Prepare a complete JSON document before committing any member of a cache pair."""
     separators = None if indent is not None else _COMPACT_SEPARATORS
-    write_tree_file(
-        path,
-        json.dumps(data, indent=indent, separators=separators, allow_nan=False),
-        atomic=True,
-    )
+    return json.dumps(data, indent=indent, separators=separators, allow_nan=False)
 
 
 def _npz_bytes(arrays: _SidecarArrays) -> bytes:
@@ -700,7 +759,12 @@ def _read_arrays(path: Path) -> Any:
         # collector — a ``ResourceWarning`` on every torn sidecar. Owned by this ``with``,
         # the handle closes on every exit below.
         with path.open("rb") as handle, np.load(handle, allow_pickle=False) as loaded:
-            return {key: loaded[key] for key in loaded.files}
+            arrays = {key: loaded[key] for key in loaded.files}
+            if len(arrays) != len(loaded.files) or not all(
+                isinstance(block, np.ndarray) for block in arrays.values()
+            ):
+                raise ValueError("ambiguous or invalid array members")
+            return arrays
     except FileNotFoundError:
         raise CacheError(
             f"step cache at {path.parent} has no {path.name}; rebuild the step"
@@ -812,6 +876,7 @@ def save(
     records = [structure_record(s) for s in results.structures]
     # Moves the coordinates out of `records`, leaving the metadata document behind.
     arrays = _split_arrays(records)
+    _check_layout(records, arrays, step_dir)
     document = {
         "cache_format": CACHE_FORMAT_VERSION,
         "chemrefine_version": chemrefine_version,
@@ -834,8 +899,13 @@ def save(
     # `_cache/` atomic, and a step is re-saved whenever `resume` repairs one, which leaves the
     # previous document beside the new sidecar. `arrays_digest` is what makes the pair
     # provable rather than merely likely.
-    write_tree_file(_arrays_path(step_dir), _npz_bytes(arrays), atomic=True)
-    write_json(_cache_path(step_dir), document, indent=None)
+    # A serialization failure is knowable before either replace. Previously
+    # it could leave an older valid document beside a new, incompatible sidecar.
+    metadata = _json_text(document, None)
+    with _decisions.cache_write(results, "arrays"):
+        write_tree_file(_arrays_path(step_dir), _npz_bytes(arrays), atomic=True)
+    with _decisions.cache_write(results, "metadata"):
+        write_tree_file(_cache_path(step_dir), metadata, atomic=True)
     logger.info("saved step %d cache (fingerprint %s)", step_cfg.step, key.fingerprint)
 
 
@@ -924,6 +994,7 @@ class StepKey:
         engine_options: Mapping[str, Any] | None = None,
         resolution: ResolutionSpec | None = None,
         aux_files: Mapping[str, Path] | None = None,
+        row_inputs: Mapping[str, RowInput] | None = None,
     ) -> StepKey:
         """Derive the key for ``step_cfg`` run over ``parents`` with ``template``.
 
@@ -948,6 +1019,21 @@ class StepKey:
         parent_ids = tuple(s.id for s in parents)
         parent_digs = tuple(structure_digest(s) for s in parents)
         keyed = operation if operation is not None else step_cfg.operation
+
+        def dependencies(sid: str) -> dict[str, str]:
+            """Scope linked input changes to one job, leaving unlinked keys unchanged."""
+            if not row_inputs:
+                return aux_digs
+            row = row_inputs[sid]
+            local = aux_file_digests(row.files)
+            if len(local) != len(row.files):
+                raise CacheError(f"unreadable source for step {step_cfg.step}, structure {sid!r}")
+            return {
+                **aux_digs,
+                "source": _digest_json(dict(row.identity)),
+                **{f"source:{key}": value for key, value in local.items()},
+            }
+
         rows = tuple(
             row_key(
                 engine=step_cfg.engine,
@@ -957,10 +1043,10 @@ class StepKey:
                 multiplicity=multiplicity,
                 engine_options=dict(engine_options or {}),
                 option_digests=option_digs,
-                aux_digests=aux_digs,
+                aux_digests=dependencies(sid),
                 parent_digest=digest,
             )
-            for digest in parent_digs
+            for sid, digest in zip(parent_ids, parent_digs, strict=True)
         )
         res_key, _criterion_key, search_key = resolution_keys(resolution)
         step_fingerprint = _hash_payload(
@@ -969,7 +1055,8 @@ class StepKey:
                 "step": step_cfg.step,
                 "rows": list(rows),
                 "resolution": res_key,
-            }
+            },
+            _integrity.Dependencies("step"),
         )
         return cls(
             parent_ids=parent_ids,
@@ -999,11 +1086,54 @@ def load(step_dir: Path) -> StepCache | None:
                 f"expected {CACHE_FORMAT_VERSION}"
             )
         records = data["structures"]
+        if not isinstance(records, list) or not isinstance(data["parent_ids"], list):
+            raise ValueError("expected lists of structures and parents")
+        for row in records:
+            if not isinstance(row["symbols"], list) or not all(
+                isinstance(symbol, str) for symbol in row["symbols"]
+            ):
+                raise ValueError("invalid element symbols")
         # Arrays come from the sidecar or not at all: the document holds none, so an absent
         # sidecar is an error, not a fallback.
         arrays = _read_arrays(_arrays_path(step_dir))
         _require_paired(arrays, data, path)
+        _check_layout(records, arrays, step_dir)
         _join_arrays(records, arrays)
+        structures = tuple(structure_from_record(d) for d in records)
+        # json.loads accepts NaN and Infinity even though the writer forbids
+        # them. Never let one reach filtering or a downstream fingerprint.
+        for structure in structures:
+            if not isinstance(structure.id, str) or not _integrity.safe_component(structure.id):
+                raise CacheError(f"invalid structure ID in cache at {path}")
+            if any(
+                name is not None
+                and (not isinstance(name, str) or not _integrity.safe_component(name))
+                for name in (structure.parent_id, structure.resolved_from)
+            ):
+                raise CacheError(f"invalid structure lineage in cache at {path}")
+            if any(
+                flag is not None and type(flag) is not bool
+                for flag in (structure.converged, structure.terminated_normally)
+            ):
+                raise CacheError(f"invalid calculation status in cache at {path}")
+            energies = (
+                structure.energy_hartree,
+                structure.gibbs_hartree,
+                structure.enthalpy_hartree,
+                structure.energy_zpe_hartree,
+            )
+            modes = tuple(
+                value
+                for table in (structure.frequencies, structure.imaginary_freqs)
+                if table is not None
+                for value in table.values()
+            )
+            supplied = (*(e for e in energies if e is not None), *modes)
+            if not all(type(value) in (int, float) for value in supplied):
+                raise CacheError(f"invalid energy or frequency in cache at {path}")
+            finite = all(math.isfinite(value) for value in supplied)
+            if not _decisions.choose(_decisions.Measurements(energies, modes), finite):
+                raise CacheError(f"non-finite energy or frequency in cache at {path}")
         return StepCache(
             cache_format=data["cache_format"],
             chemrefine_version=data["chemrefine_version"],
@@ -1013,10 +1143,10 @@ def load(step_dir: Path) -> StepCache | None:
             engine=data["engine"],
             operation=data["operation"],
             parent_ids=tuple(data["parent_ids"]),
-            results=StepResults(structures=tuple(structure_from_record(d) for d in records)),
+            results=StepResults(structures=structures),
             on_failure=data["on_failure"],
         )
-    except (KeyError, TypeError, ValueError) as e:
+    except (KeyError, TypeError, ValueError, OverflowError) as e:
         raise CacheError(f"stale or corrupt cache at {path}: {e!r}") from e
 
 
@@ -1036,9 +1166,10 @@ def load_if_valid(*, key: StepKey, step_dir: Path) -> StepCache | None:
         cached = load(step_dir)
     except CacheError:
         return None
-    if cached is None or cached.fingerprint != key.fingerprint:
+    if cached is None:
         return None
-    return cached
+    identity = _decisions.Identity("fingerprint", cached.fingerprint, key.fingerprint)
+    return cached if _decisions.choose(identity, cached.fingerprint == key.fingerprint) else None
 
 
 def has_results(step_dir: Path) -> bool:
@@ -1193,6 +1324,13 @@ class _Manifest:
     records: tuple[_ManifestRecord, ...]
 
 
+def _job_id(value: object) -> str:
+    """Keep legacy numeric IDs without manufacturing names out of nulls or containers."""
+    if type(value) not in (str, int):
+        raise TypeError("invalid job ID")
+    return str(value)
+
+
 def _read_manifest(step_dir: Path) -> _Manifest | None:
     """Read a step's manifest once, for both public readers; ``None`` when there is none.
 
@@ -1211,17 +1349,20 @@ def _read_manifest(step_dir: Path) -> _Manifest | None:
     without ambiguity.
     """
     path = manifest_path(step_dir)
-    data = read_json(path, None, label="manifest")
-    if data is None:
+    absent = object()
+    data = read_json(path, absent, label="manifest")
+    if data is absent:
         return None
     if not isinstance(data, dict):
         raise CacheError(f"corrupt manifest at {path}: not a JSON object")
     try:
+        if not isinstance(data["files"], list):
+            raise TypeError("files must be a list")
         records = tuple(
             _ManifestRecord(
                 input=_anchor(rec["input"], step_dir),
                 output=_anchor(rec["output"], step_dir),
-                id=str(rec["id"]),
+                id=_job_id(rec["id"]),
                 row_key=str(rec["row_key"]) if "row_key" in rec else None,
                 parent_digest=str(rec.get("parent_digest", "")),
             )
@@ -1229,6 +1370,11 @@ def _read_manifest(step_dir: Path) -> _Manifest | None:
         )
     except (KeyError, TypeError) as e:
         raise CacheError(f"corrupt manifest at {path}: {e}") from e
+    if len({rec.id for rec in records}) != len(records):
+        raise CacheError(f"corrupt manifest at {path}: duplicate job ID")
+    for record in records:
+        if not _integrity.safe_component(record.id):
+            raise CacheError(f"corrupt manifest at {path}: invalid job ID")
     return _Manifest(
         fingerprint=str(data.get("fingerprint", "")),
         search_key=str(data.get("search_key", "")),
@@ -1247,10 +1393,21 @@ def load_manifest_provenance(step_dir: Path) -> ManifestProvenance:
     manifest of the wrong shape is :func:`_read_manifest`'s :class:`CacheError` — the same
     one :func:`load_manifest` raises over the same file.
     """
+    return load_manifest_snapshot(step_dir)[1]
+
+
+def load_manifest(step_dir: Path) -> StepInputs | None:
+    """Return the persisted job triples or None if no manifest exists."""
+    return load_manifest_snapshot(step_dir)[0]
+
+
+def load_manifest_snapshot(step_dir: Path) -> tuple[StepInputs | None, ManifestProvenance]:
+    """Bind job paths to one manifest read for incremental resume and explicit rebuild in step."""
     manifest = _read_manifest(step_dir)
     if manifest is None:
-        return ManifestProvenance(fingerprint="", search_key="", rows={})
-    return ManifestProvenance(
+        return None, ManifestProvenance(fingerprint="", search_key="", rows={})
+    inputs = StepInputs(files=tuple((r.input, r.output, r.id) for r in manifest.records))
+    provenance = ManifestProvenance(
         fingerprint=manifest.fingerprint,
         search_key=manifest.search_key,
         rows={
@@ -1259,26 +1416,54 @@ def load_manifest_provenance(step_dir: Path) -> ManifestProvenance:
             if rec.row_key is not None
         },
     )
+    return inputs, provenance
 
 
-def load_manifest(step_dir: Path) -> StepInputs | None:
-    """Rehydrate :class:`StepInputs` from the persisted manifest, or ``None``.
+def load_repair_inputs(step_dir: Path, key: StepKey) -> StepInputs | None:
+    """Recheck the manifest before step or NMS recovery repairs a cache hit.
 
-    The job triples of :func:`_read_manifest`'s reading: its anchoring is what lets a
-    moved tree find its own outputs, and its :class:`CacheError` for a malformed document
-    or a record missing a field is what makes a corrupt manifest fatal rather than
-    silently re-parsed as an empty batch.
+    An interrupted run can leave the previous cache alongside a newer manifest.
+    Refuse a missing or changed row before parsing, archiving or clearing the ledger.
+    Older manifests that carry only the layout still need the expected job IDs.
     """
-    manifest = _read_manifest(step_dir)
-    if manifest is None:
+    inputs, proof = load_manifest_snapshot(step_dir)
+    if inputs is None:
         return None
-    return StepInputs(files=tuple((rec.input, rec.output, rec.id) for rec in manifest.records))
+    current = key.manifest_rows()
+    if {job[2] for job in inputs.files} != current.keys():
+        raise CacheError(f"cannot repair {step_dir}: manifest jobs disagree with cached parents")
+    if proof.rows:
+        _integrity.check_inputs(current, proof.rows)
+        changed = sorted(
+            sid for sid in current if sid not in proof.rows or current[sid][0] != proof.rows[sid][0]
+        )
+        if _decisions.choose(_decisions.Rows("resume", current, proof.rows), changed):
+            raise CacheError(f"cannot repair {step_dir}: manifest rows disagree with the cache")
+    return inputs
 
 
 def _anchor(text: str, step_dir: Path) -> Path:
     """A manifest entry as a path: relative ones live under ``step_dir``."""
     path = Path(text)
-    return path if path.is_absolute() else step_dir / path
+    absolute = path.is_absolute()
+    target = path if absolute else step_dir / path
+    # Explicit absolute references are supported for hand-adopted outputs. A
+    # relative entry must remain inside the step when a tree is moved.
+    contained = False
+    if not absolute and "\0" not in text:
+        try:
+            # Python 3.13+ suppresses symlink loops on a non-strict resolve.
+            # Missing outputs still go to the existing recovery classifier.
+            try:
+                resolved = target.resolve(strict=True)
+            except (FileNotFoundError, PermissionError):
+                resolved = target.resolve()
+            contained = resolved.is_relative_to(step_dir.resolve())
+        except (OSError, RuntimeError) as exc:
+            raise CacheError(f"cannot resolve manifest entry under {step_dir}: {path}") from exc
+    if not _integrity.ManifestPath(absolute, path.parts, contained).allowed():
+        raise CacheError(f"unsafe manifest entry under {step_dir}: {path}")
+    return target
 
 
 # ---------------------------------------------------------------------------
@@ -1314,7 +1499,17 @@ def load_failure_records(step_dir: Path) -> list[FailureRecord]:
     path = failed_jobs_path(step_dir)
     raw = read_json(path, [], label="failed-jobs ledger")
     try:
-        return [FailureRecord.from_json(rec) for rec in raw]
+        if not isinstance(raw, list):
+            raise TypeError("expected a list")
+        records = [FailureRecord.from_json(rec) for rec in raw]
+        for record in records:
+            if (
+                not isinstance(record.structure_id, str)
+                or not _integrity.safe_component(record.structure_id)
+                or not isinstance(record.reason, str)
+            ):
+                raise ValueError("invalid failure record")
+        return records
     except (KeyError, TypeError, ValueError) as e:
         raise CacheError(f"corrupt failed-jobs ledger at {path}: {e!r}") from e
 

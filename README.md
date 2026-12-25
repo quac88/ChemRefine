@@ -20,8 +20,9 @@
 <!-- --8<-- [start:hero] -->
 Automated, interoperable manager for computational-chemistry workflows.
 ChemRefine chains quantum-chemistry and machine-learned-potential steps into a
-single YAML-described pipeline — ORCA and Q-Chem among the QM engines, FAIRChem
-and MACE among the potentials — with SLURM submission, fingerprint caching, and
+single YAML-described pipeline — ORCA and Q-Chem among the QM engines, Qiskit Nature
+for quantum molecular energies, FAIRChem and MACE among the potentials — with SLURM
+submission, fingerprint caching, and
 resumable runs built in.
 
 Potentials whose dependency stacks cannot share a Python process still share a
@@ -31,6 +32,19 @@ that the step resolves by name at run time.
 
 📖 **Full documentation:** <https://sterling-group.github.io/ChemRefine/>
 
+## Integrated fork
+
+This fork combines the [Qiskit engine](docs/engines/qiskit.md), [verified atom tracking](docs/api/scientific.md),
+[compute pools](docs/running/pools.md) and [recovery journals](docs/running/executions.md).
+Install from this checkout with `python -m pip install -e ".[gui]"` to use these features.
+Use `.[gui,qiskit]` to include the molecular Qiskit dependencies.
+
+The `main` branch includes the
+[Rust planner](rust/README.md). The compatible Linux x86-64 platform wheel
+uses it automatically. Source installs and the universal wheel use Python.
+The `codex/integrated-python` branch
+keeps the same workflow features and removes the native planner and build tooling.
+
 ## Install
 
 ```bash
@@ -38,12 +52,15 @@ pip install chemrefine
 
 # With the default potential backend (FAIRChem / UMA):
 pip install "chemrefine[mlip]"
+
+# With the molecular Qiskit Nature stack:
+pip install "chemrefine[qiskit]"
 ```
 
 <!-- --8<-- [start:requirements] -->
 - **Python 3.11–3.14.**
 - **Whatever each step needs to compute.** ORCA for `orca` and the ExtOpt
-  engines, Q-Chem for `qchem`; potential and PySCF steps need only a Python
+  engines, Q-Chem for `qchem`; potential, PySCF and Qiskit steps need a Python
   backend, which `chemrefine backends install` provisions for you.
 - **SLURM is optional** — the generated `.slurm` script runs unchanged under
   `bash` for local execution.
@@ -51,6 +68,64 @@ pip install "chemrefine[mlip]"
 
 The [install guide](https://sterling-group.github.io/ChemRefine/get-started/install/)
 lists every engine, backend and extra, and covers GPU setup.
+
+The [Qiskit guide](docs/engines/qiskit.md)
+covers single-point energies, electronic properties, dynamics, circuit analysis
+and resource estimates under `engine: qiskit`. The
+[H₂ tutorial](docs/tutorials/qiskit.md)
+shows how to reuse each surviving structure's circuit with `source: previous`.
+The [H₂ hardware benchmark](docs/engines/qiskit-hardware.md)
+compares exact, variational and sampled energies offline, including a noisy
+IBM device simulation. Its `mitigated.yaml` example independently controls
+TREX, zero-noise extrapolation and Z symmetry verification.
+Use `chemrefine qiskit estimate` to review the
+optional QPU workload. Real submissions require explicit authorization
+for the selected backend.
+
+## Workflow library and compute
+
+From a checkout of this branch, install the builder and launch it on the machine
+where you want to run ChemRefine.
+
+```bash
+python -m pip install -e ".[gui]"
+chemrefine gui
+```
+
+The [workflow library](docs/tutorials/library.md) lets you search examples by molecule,
+method or engine and copy their inputs into a new directory. In [Compute](docs/running/compute.md),
+select local or Slurm limits, [transfer work over SSH](docs/running/remote.md)
+or link a named IBM Quantum account
+for read-only device discovery. API keys stay out of the workflow.
+
+Use **Check workflow fit** or `chemrefine compute resources --config input.yaml`
+to check where a saved workflow fits before submitting anything. The same
+[resource interface](docs/api/resources.md) is available in Python and JSON.
+
+[Cloud](docs/running/cloud.md) uses SkyPilot to distribute independent workflows
+across temporary AWS, Google Cloud, Azure, DigitalOcean, RunPod or Oracle Cloud
+workers. Review inputs and estimated costs offline before approving a launch.
+Use a dedicated SkyPilot account environment per provider. Credentials on its
+server can be copied to workers. Keep the launch host online for result collection
+and verify teardown in your provider account.
+
+[Pools](docs/running/pools.md) compares cost and completion time for a batch
+of similar workflows. Combine the current machine, Slurm, SSH and optional
+temporary cloud workers. Review the destination of each folder before launch.
+Operators can [provision persistent SSH workers with OpenTofu](docs/running/opentofu.md)
+and [grant Linux users access to approved workflows](docs/running/sharing.md).
+
+## Execution history and recovery
+
+Use **Execution history** in Builder or `chemrefine history input.yaml` to
+see prior invocations and outstanding jobs. After an interruption,
+`chemrefine reconcile input.yaml` checks existing submissions without starting
+calculations. Once no work is pending, `chemrefine resume input.yaml` checks
+which results can be reused. See [recovery and journal storage](docs/running/executions.md).
+
+For an interrupted cloud supervisor, use `chemrefine cloud recover RUN_ID`
+promptly. It reconnects to known workers without creating new ones.
+The original idle teardown timer still applies.
 
 ## Run
 

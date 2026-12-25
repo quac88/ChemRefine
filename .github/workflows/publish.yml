@@ -46,7 +46,7 @@ jobs:
 
     # No step of this job's own fetches a package: whatever runs here can sign in this
     # repository's name, so beyond the checkout and the pinned build action there is only
-    # shell. The SBOM a release attaches is made in ci.yml's install job.
+    # shell and a Python standard-library check. CI supplies the release SBOM.
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -75,8 +75,15 @@ jobs:
           DIST: ${{ steps.baipp.outputs.dist }}
         run: |
           set -o pipefail
-          cd "$DIST"
-          sums="$(sha256sum -- *.tar.gz *.whl | base64 --wrap=0)"
+          # The build action leaves extracted metadata and a README next to the
+          # distributions. Stage every package, including any mistakenly built
+          # native wheel, and require the ordinary pair before authorizing upload.
+          shopt -s dotglob
+          stage="$(mktemp -d)"
+          cp -P -- "$DIST"/*.tar.gz "$DIST"/*.whl "$stage/"
+          python3 -I scripts/check_release_artifacts.py "$stage"
+          cd "$stage"
+          sums="$(sha256sum -- *.tar.gz *-py3-none-any.whl | base64 --wrap=0)"
           echo "sums=$sums" >> "$GITHUB_OUTPUT"
 
       # Where this run's artifact goes, decided once and read off the artifact. On a v* tag

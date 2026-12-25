@@ -26,6 +26,7 @@ from typing import ClassVar
 from ase import Atoms
 from ase.data import atomic_numbers
 
+from chemrefine import _decisions
 from chemrefine.engines import _execution
 from chemrefine.engines.api import (
     CompletionSink,
@@ -74,14 +75,16 @@ def build_structures(
     for sid, parsed in parsed_per_input:
         input_struct = prev_by_id.get(sid)
         is_fanout = len(parsed) > 1
-        for ps in parsed:
+        for index, ps in enumerate(parsed):
             _require_elements(ps.symbols, sid)
-            child_parent = (
-                sid if is_fanout else (input_struct.parent_id if input_struct is not None else None)
+            parent = input_struct.parent_id if input_struct is not None else None
+            child_id, child_parent = _decisions.choose(
+                _decisions.Lineage(sid, parent, len(parsed), index),
+                (next(child_ids), sid if is_fanout else parent),
             )
             out.append(
                 Structure(
-                    id=next(child_ids),
+                    id=child_id,
                     atoms=Atoms(symbols=list(ps.symbols), positions=ps.positions),
                     parent_id=child_parent,
                     energy_hartree=ps.energy_hartree,

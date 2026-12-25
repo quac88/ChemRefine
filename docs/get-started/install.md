@@ -2,8 +2,12 @@
 
 ChemRefine is a **light orchestrator core** plus optional **compute backends**. The core
 — the pipeline, ORCA and Q-Chem driving, SLURM submission — installs anywhere in seconds
-and needs no backend environment of its own. Machine-learned potentials and PySCF are
-added afterwards; see [Installing engines & backends](../engines/installing.md).
+and needs no backend environment of its own. Machine-learned potentials, PySCF and
+Qiskit are added afterwards; see [Installing engines & backends](../engines/installing.md).
+
+For molecular Qiskit calculations, install `chemrefine[qiskit]` or provision the
+managed `qiskit` backend. See [Qiskit installation](../engines/installing.md#qiskit-nature)
+for optional providers and [the H2 tutorial](../tutorials/qiskit.md) for a first run.
 
 ## Requirements
 

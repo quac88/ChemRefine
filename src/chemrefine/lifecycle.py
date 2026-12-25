@@ -36,7 +36,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Protocol
 
-from chemrefine import __version__, attempts, cache, ids, io, job_log
+from chemrefine import __version__, _decisions, _integrity, attempts, cache, ids, io, job_log
 from chemrefine.config import StepConfig
 from chemrefine.engines.api import CalculationEngine, StreamingSubmit, sweep
 from chemrefine.errors import (
@@ -79,10 +79,22 @@ def failure_kind(s: Structure) -> FailureKind:
     otherwise :attr:`FailureKind.FAILED` (a flag the engine set with no name of its own here).
     """
     if s.terminated_normally is False:
-        return FailureKind.NOT_TERMINATED_NORMALLY
-    if s.converged is False:
-        return FailureKind.NOT_CONVERGED
-    return FailureKind.FAILED
+        kind = FailureKind.NOT_TERMINATED_NORMALLY
+    elif s.converged is False:
+        kind = FailureKind.NOT_CONVERGED
+    else:
+        kind = FailureKind.FAILED
+    # Preserve the executor's exact "is False" rule even for engine scalar types.
+    evidence = _integrity.Diagnostic(
+        "frame", s.terminated_normally is not False, s.converged is not False
+    )
+    return FailureKind[_decisions.choose(evidence, kind.name)]
+
+
+def _parse_failure(sid: str, source: str, kind: FailureKind, detail: str = "") -> Failure:
+    """Record the same stable kind and preserve the engine's original diagnostics."""
+    checked = _decisions.choose(_integrity.Diagnostic(source), kind.name)
+    return Failure(sid, FailureKind[checked], None, detail=detail)
 
 
 def _parse_job(
@@ -113,23 +125,28 @@ def _parse_job(
     """
     _inp, out, sid = triple
     if io.absent(out):
-        return [], Failure(sid, FailureKind.MISSING_OUTPUT, None)
+        return [], _parse_failure(sid, "missing", FailureKind.MISSING_OUTPUT)
     try:
-        parsed = list(engine.parse(StepInputs(files=(triple,)), ctx).structures)
+        if ctx.path_reader is None:
+            parsed = list(engine.parse(StepInputs(files=(triple,)), ctx).structures)
+        else:
+            parsed = list(ctx.path_reader(sid))
     except OutputTerminationError as e:
-        return [], Failure(sid, FailureKind.NOT_TERMINATED_NORMALLY, None, detail=str(e))
+        return [], _parse_failure(
+            sid, "stopped", FailureKind.NOT_TERMINATED_NORMALLY, detail=str(e)
+        )
     except OutputParseError as e:
-        return [], Failure(sid, FailureKind.UNPARSEABLE, None, detail=str(e))
+        return [], _parse_failure(sid, "invalid", FailureKind.UNPARSEABLE, detail=str(e))
     except FileNotFoundError:
         # Gone since the question above, or a file the parse reads beside the output.
-        return [], Failure(sid, FailureKind.MISSING_OUTPUT, None)
+        return [], _parse_failure(sid, "missing", FailureKind.MISSING_OUTPUT)
     except OSError as e:
         if e.errno is None:
             # No refusal of the filesystem's: a decoder's own error, which is the engine's
             # to raise as OutputParseError and no reason to leave the job unrun.
             raise
         detail = _refused_file(e, out, ctx.step_dir)
-        return [], Failure(sid, FailureKind.UNREADABLE, None, detail=detail)
+        return [], _parse_failure(sid, "denied", FailureKind.UNREADABLE, detail=detail)
     parsed, died = _held_to_exit_status(parsed, triple, ctx)
     bad = [s for s in parsed if not succeeded(s)]
     if not bad:
@@ -192,14 +209,16 @@ def _held_to_exit_status(
     inp, out, _sid = triple
     runlog = job_log.runlog_path(out.parent, inp.stem)
     footer = job_log.read_footer(runlog)
-    if footer is None:
-        if not job_log.cut_short(runlog):
-            return parsed, ""
-        shows = "records a run that left no footer"
-    elif footer.exit_code == 0:
+    cut_short = footer is None and job_log.cut_short(runlog)
+    footer_ok = None if footer is None else footer.exit_code == 0
+    evidence = _integrity.ExitEvidence(footer_ok, cut_short)
+    if not _decisions.choose(evidence, cut_short or footer_ok is False):
         return parsed, ""
-    else:
-        shows = f"ends with exit_code={footer.exit_code}"
+    shows = (
+        "records a run that left no footer"
+        if footer is None
+        else f"ends with exit_code={footer.exit_code}"
+    )
     held = [replace(s, terminated_normally=False) if in_question(s) else s for s in parsed]
     return held, f"{ids.step_relative(runlog, ctx.step_dir)} {shows}"
 
@@ -328,7 +347,20 @@ def resubmit_unusable(
     ledger.absorb_all(engine, ctx, inputs)
     _successes, failures = ledger.emit()
 
-    unusable = {f.sid for f in failures if f.kind not in _NOT_RESUBMITTED} | condemned
+    # A stale row is recomputed even if parsing it produced no failure at all.
+    unusable = set(condemned)
+    for failure in failures:
+        stale_row = failure.sid in condemned
+        expected = "keep"
+        if stale_row or failure.kind not in _NOT_RESUBMITTED:
+            expected = "resubmit"
+        elif retryable_best(failure) is not None:
+            expected = "retry-best"
+        observation = _decisions.Retry(
+            "recover", failure.kind, failure.best is not None, stale=stale_row
+        )
+        if _decisions.choose(observation, expected) == "resubmit":
+            unusable.add(failure.sid)
     seeds = tuple(s for s in ctx.prev_state.structures if s.id in unusable)
     if not seeds:
         return ledger.emit()
@@ -366,6 +398,16 @@ def retryable_best(failure: Failure) -> Structure | None:
     return failure.best
 
 
+def _retry_geometry(failure: Failure, *, spent: bool = False) -> Structure | None:
+    """Select the existing best structure without transferring a geometry."""
+    best = retryable_best(failure)
+    observation = _decisions.Retry(
+        "retry" if spent else "fresh", failure.kind, failure.best is not None, spent=spent
+    )
+    expected = "retry-best" if best is not None and not spent else "keep"
+    return best if _decisions.choose(observation, expected) == "retry-best" else None
+
+
 def retry_unconverged(
     engine: CalculationEngine,
     ctx_for_prepare: StepContext,
@@ -400,7 +442,7 @@ def retry_unconverged(
     above all, which :func:`chemrefine.engines._job.build_structures` reads back off
     ``prev_state``, so a structure that merely needed a second attempt would leave the step
     an orphan, permanently, into the cache. That is not cosmetic downstream:
-    :func:`chemrefine.filtering._filter_by_parent` groups on ``parent_id or id``, so an
+    :func:`chemrefine.filtering.apply` groups on ``parent_id or id`` with ``by_parent``, so an
     orphan is indistinguishable from a seed, forms its own singleton group, and survives a
     filter that should have discarded it. They are frozen and nothing here mutates them, so
     there is nothing to copy — their stale result fields are overwritten by the re-parse, and
@@ -416,12 +458,22 @@ def retry_unconverged(
     bests: list[Structure] = []
     retried_sids: list[str] = []
     remaining: list[Failure] = []
-    for f in failures:
-        if (best := retryable_best(f)) is not None:
+    positions: list[int] = []
+    for i, f in enumerate(failures):
+        if (best := _retry_geometry(f)) is not None:
+            positions.append(i)
+            if ctx_for_prepare.verify_retry is not None:
+                best = ctx_for_prepare.verify_retry(best)
             bests.append(best)
             retried_sids.append(f.sid)
         else:
             remaining.append(f)
+    # Compare positions before archiving anything. A retry can use a child ID
+    # and the same ID can occur in separate jobs.
+    batch = _decisions.BatchRetry(
+        tuple((f.kind is FailureKind.NOT_CONVERGED, f.best is not None) for f in failures)
+    )
+    _decisions.choose(batch, positions)
     if not bests:
         return list(successes), remaining
     logger.info(
@@ -490,9 +542,8 @@ class _ResultLedger:
         half-documented on disk, which no caller could want. :meth:`read_only` is the one
         case that does not own it.
         """
-        self._order = [sid for _inp, _out, sid in manifest.files]
+        self.scope = _decisions.JobScope(tuple(sid for _inp, _out, sid in manifest.files), records)
         self._by_sid: dict[str, tuple[list[Structure], Failure | None]] = {}
-        self._records = records
 
     @classmethod
     def read_only(cls, manifest: StepInputs) -> _ResultLedger:
@@ -511,6 +562,8 @@ class _ResultLedger:
         job, so every frame it produced is superseded. Without this, a resubmitted fan-out
         would emit both attempts' children — two structures wearing the same id.
         """
+        action = _decisions.JobAction(self.scope, "restart", origin_sid)
+        _decisions.choose(action, origin_sid in self._by_sid)
         self._by_sid.pop(origin_sid, None)
 
     def absorb(
@@ -533,10 +586,20 @@ class _ResultLedger:
         :meth:`_JobScope.ctx_for` explains when and why.
         """
         structures, failure = _parse_job(engine, job, ctx)
-        if self._records and structures:
+        write = _decisions.JobWrite(self.scope, bool(structures))
+        if _decisions.choose(write, self.scope.writable and bool(structures)):
             # Written for failures too: an unconverged result is still a parsed one.
             cache.save_result_records(structures, job[1].parent, ctx.step_cfg.step)
         kept, _previous = self._by_sid.get(origin_sid, ([], None))
+        # Record only after the result files succeeded. A failed write must
+        # leave both ledgers at their previous append position.
+        report = _decisions.JobReport(
+            self.scope,
+            origin_sid,
+            tuple((s.terminated_normally is False, s.converged is False) for s in structures),
+            failure is not None,
+        )
+        _decisions.choose(report, len(kept))
         self._by_sid[origin_sid] = ([*kept, *structures], failure)
         return structures, failure
 
@@ -558,15 +621,25 @@ class _ResultLedger:
         """
         successes: list[Structure] = []
         failures: list[Failure] = []
-        for sid in self._order:
-            if sid not in self._by_sid:
+        expected: list[tuple[list[int], bool] | None] = []
+        for sid in self.scope.manifest:
+            if sid in self._by_sid:
+                frames, pending = self._by_sid[sid]
+                expected.append(
+                    ([i for i, s in enumerate(frames) if succeeded(s)], pending is not None)
+                )
+            else:
+                expected.append(None)
+        rows = _decisions.choose(_decisions.JobEmit(self.scope), expected)
+        for sid, row in zip(self.scope.manifest, rows, strict=True):
+            if row is None:
                 # Unreachable: no scheduler returns while work is outstanding. Raising
                 # because the alternative is dropping a structure — which shrinks the
                 # survivor set and shifts every downstream fingerprint, with nothing to
                 # show for it.
                 raise ChemRefineError(f"structure {sid} was submitted but never reported")
             structures, failure = self._by_sid[sid]
-            successes.extend(s for s in structures if succeeded(s))
+            successes.extend(structures[i] for i in row[0])
             if failure is not None:
                 failures.append(failure)
         return successes, failures
@@ -659,7 +732,8 @@ class _JobScope:
         Test and set in one call, so "at most once" is one statement rather than a check here
         and an add three lines later, with a return in between.
         """
-        if origin_sid in self.attempted:
+        action = _decisions.JobAction(self.ledger.scope, "claim", origin_sid)
+        if not _decisions.choose(action, origin_sid not in self.attempted):
             return False
         self.attempted.add(origin_sid)
         return True
@@ -687,6 +761,7 @@ class _QueueSink:
         self._engine = engine
         self._root = root
         self._children = children
+        self._decide = _decisions.current()
         self._pending = {inp: _Pending(root, sid, None) for inp, _out, sid in inputs.files}
         self._rounds: dict[str, _JobScope] = {}
 
@@ -696,18 +771,23 @@ class _QueueSink:
         Both, not either: a fan-out job contributes good frames *and* a bad one, so the good
         frames' rounds start now while the bad frame goes round the queue again.
         """
-        pending = self._pending[job[0]]
-        scope = pending.scope
-        structures, failure = scope.ledger.absorb(
-            self._engine, scope.ctx_for(pending.structure), job, pending.origin_sid
-        )
-        return (*self._retry(pending, failure), *self._follow(pending, structures))
+        # A streaming engine can report on a worker thread with an empty
+        # context. The completion belongs to the submitting queue's ledger.
+        with _decisions.using(self._decide):
+            pending = self._pending[job[0]]
+            scope = pending.scope
+            structures, failure = scope.ledger.absorb(
+                self._engine, scope.ctx_for(pending.structure), job, pending.origin_sid
+            )
+            return (*self._retry(pending, failure), *self._follow(pending, structures))
 
     def _retry(self, pending: _Pending, failure: Failure | None) -> tuple[JobTriple, ...]:
         """The job's own re-run, from the best geometry it reached — at most once."""
         if failure is None:
             return ()
-        best = retryable_best(failure)
+        owner = _decisions.JobAction(pending.scope.ledger.scope, "spent", pending.origin_sid)
+        spent = _decisions.choose(owner, pending.origin_sid in pending.scope.attempted)
+        best = _retry_geometry(failure, spent=spent)
         if best is None or not pending.scope.claim_retry(pending.origin_sid):
             return ()
         logger.info("structure %s did not converge — retrying from its best geometry", failure.sid)
@@ -743,7 +823,11 @@ class _QueueSink:
         """
         out: list[JobTriple] = []
         for parent in parents:
-            if not succeeded(parent) or parent.id in self._rounds:
+            scope_id = self._root.ledger.scope
+            eligible = _decisions.ChildEligible(scope_id, parent.id, succeeded(parent))
+            if not _decisions.choose(
+                eligible, eligible.successful and parent.id not in self._rounds
+            ):
                 continue
             run = children.children_for(parent)
             if run is None:
@@ -755,6 +839,7 @@ class _QueueSink:
             )
             prepared = self._engine.prepare(child_ctx)
             scope = _JobScope(child_ctx, _ResultLedger(prepared))
+            _decisions.choose(_decisions.JobAction(scope_id, "register-round", parent.id), True)
             self._rounds[parent.id] = scope
             for triple in prepared.files:
                 self._pending[triple[0]] = _Pending(scope, triple[2], None)
@@ -781,6 +866,8 @@ def _retry_input(
     Prepares but does not submit: the caller owns the queue, which is the whole point — the
     re-run goes in behind whatever is already waiting rather than jumping the batch.
     """
+    if ctx.verify_retry is not None:
+        best = ctx.verify_retry(best)
     attempts.archive_previous(ctx.step_dir, (best.id,))
     files = engine.prepare(replace(ctx, prev_state=PipelineState((best,)))).files
     if len(files) != 1:
@@ -935,6 +1022,7 @@ def apply_failure_policy(
         case "skip" | "stop":
             # `stop` keeps the successes too; the run is halted afterwards by
             # `chemrefine.step.halt_if_pending`, once this cache is written.
+            _decisions.choose(_decisions.Retention(step_cfg.on_failure, False, False), "successes")
             return tuple(successes)
 
 
@@ -958,10 +1046,17 @@ def _backfill_for(failure: Failure, prev_by_id: dict[str, Structure]) -> Structu
     result afresh; nothing recomputes a backfill. A field declared without a default is a
     type error here until this call names it.
     """
-    if failure.best is not None:
-        return failure.best
     submitted = prev_by_id.get(failure.sid)
-    if submitted is None:
+    observation = _decisions.Retention("best", failure.best is not None, submitted is not None)
+    expected = (
+        "best"
+        if failure.best is not None
+        else ("input" if submitted is not None else "unavailable")
+    )
+    source = _decisions.choose(observation, expected)
+    if source == "best":
+        return failure.best
+    if source == "unavailable" or submitted is None:
         return None
     return Structure(id=submitted.id, atoms=submitted.atoms, parent_id=submitted.parent_id)
 
@@ -1004,7 +1099,16 @@ def _in_parent_order(
         frame = sid[len(origin) + 1 :] if sid.startswith(f"{origin}-") else ""
         return (index.get(origin, len(index)), int(frame) if frame.isdecimal() else -1)
 
-    return tuple(sorted(structures, key=rank))
+    rows = tuple(structures)
+    ranks = [rank(s) for s in rows]
+    # Python handles Unicode decimal suffixes and arbitrary-precision frame
+    # numbers. The native planner independently resolves origins and stable ties.
+    order = _decisions.ParentOrder(
+        tuple(s.id for s in parents.structures),
+        tuple((s.id, s.parent_id, key[1]) for s, key in zip(rows, ranks, strict=True)),
+    )
+    indices = _decisions.choose(order, sorted(range(len(rows)), key=ranks.__getitem__))
+    return tuple(rows[i] for i in indices)
 
 
 def finalize(
@@ -1069,18 +1173,27 @@ def finalize(
             # here: what an earlier run ledgered stays as it is until the cache is saved.
             failed = {record.structure_id for record in records}
             ledgered = [*(r for r in earlier if r.structure_id not in failed), *records]
+
+    sequence = _decisions.CommitSequence(len(records), None if ledgered is None else len(ledgered))
+    if ledgered is not None:
+        with sequence.effect("merge"):
             cache.save_failure_records(ctx.step_dir, ledgered)
-    kept = apply_failure_policy(successes, failures, ctx, step_cfg)
-    results = StepResults(structures=_in_parent_order(kept, ctx.prev_state))
-    cache.save(
-        step_cfg=step_cfg,
-        key=key,
-        results=results,
-        step_dir=ctx.step_dir,
-        chemrefine_version=__version__,
-    )
-    if not records:
+    with sequence.effect("prepare"):
+        kept = apply_failure_policy(successes, failures, ctx, step_cfg)
+        results = StepResults(structures=_in_parent_order(kept, ctx.prev_state))
+    with sequence.saving(results):
+        cache.save(
+            step_cfg=step_cfg,
+            key=key,
+            results=results,
+            step_dir=ctx.step_dir,
+            chemrefine_version=__version__,
+        )
+    # The native planner has to see both successful cache writes before cleanup.
+    expected = "clear" if not records else "replace" if ledgered != records else "keep"
+    cleanup = _decisions.choose(sequence.progress, expected)
+    if cleanup == "clear":
         cache.clear_failed_jobs(ctx.step_dir)
-    elif ledgered != records:
+    elif cleanup == "replace":
         cache.save_failure_records(ctx.step_dir, records)
     return results

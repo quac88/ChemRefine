@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, codex/chemrefine-core, codex/ci-chemrefine-core, codex/integrated-python]
   pull_request:
     branches: [main]
   # Weekly, on what `main` holds. Every job below installs today's releases of what it
@@ -72,6 +72,174 @@ jobs:
       - name: Run the hooks
         run: pre-commit run --show-diff-on-failure --color=always --all-files
 
+  # The pure rules are portable. This job neither builds nor distributes wheels.
+  core-portability:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Test the pure Rust core without Python
+        working-directory: rust
+        run: |
+          rustup toolchain install 1.87.0 --profile minimal
+          cargo +1.87.0 test --locked --release -p chemrefine-core
+
+  # Experimental recovery planner. Keep its wheel outside the release artifacts,
+  # and require a successful native import for every comparison.
+  rust-planner:
+    runs-on: ubuntu-latest
+    env:
+      RUSTUP_TOOLCHAIN: "1.87.0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Prepare isolated planner dependencies
+        run: |
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component rustfmt,clippy
+          python -m pip install -e . 'pytest>=8' 'maturin==1.17.0'
+      - name: Check the planner and its test binding
+        working-directory: rust
+        run: |
+          cargo fmt --all -- --check
+          cargo clippy --workspace --locked --all-targets -- -D warnings
+          cargo test --locked -p chemrefine-core
+          cargo test --release --locked -p chemrefine-core
+      - name: Compare Rust with the Python dispatcher and pipeline
+        run: |
+          maturin build --release --locked --manifest-path rust/chemrefine-python/Cargo.toml \
+            --interpreter "$(command -v python)" --out "$RUNNER_TEMP/planner"
+          python -m pip install --no-deps --no-index "$RUNNER_TEMP"/planner/chemrefine_planner_test-*.whl
+          python -m pytest -q rust/parity/compare_planner.py rust/parity/recorded_workflows.py \
+            rust/parity/scoped_replay.py rust/parity/cache_cases.py rust/parity/recovery_cases.py \
+            rust/parity/artifact_cases.py rust/parity/retry_cases.py \
+            rust/parity/commit_cases.py rust/parity/commit_faults.py rust/parity/commit_crashes.py \
+            rust/parity/job_cases.py rust/parity/job_queue_cases.py rust/parity/job_result_cases.py \
+            rust/parity/resource_cases.py rust/parity/resource_queue_cases.py rust/parity/array_cases.py \
+            rust/parity/scientific_cases.py rust/parity/scientific_cache_cases.py \
+            rust/parity/scientific_recordings.py \
+            rust/parity/handoff_cases.py rust/parity/handoff_workflows.py \
+            rust/parity/resolution_cases.py rust/parity/ownership_cases.py \
+            rust/parity/evidence_cases.py rust/parity/integrity_cases.py \
+            rust/packaging/test_release_artifacts.py --junitxml=planner.xml
+          python - <<'PY'
+          from xml.etree import ElementTree
+          skipped = ElementTree.parse("planner.xml").findall(".//skipped")
+          if skipped:
+              raise SystemExit(f"{len(skipped)} planner comparison(s) skipped")
+          PY
+
+  # Offline consumers see no compiler. Only the two matching fork wheels may
+  # leave this job. The synthetic upgrade and rollback versions stay local.
+  planner-packaging:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.12", "3.13", "3.14"]
+    env:
+      RUSTUP_TOOLCHAIN: "1.87.0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+      - name: Stage Python and native candidates without publishing
+        run: |
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+          python -m pip install build 'hatchling>=1.27' 'wheel==0.48.0' 'maturin==1.17.0' abi3audit
+          python -I rust/packaging/build_candidate.py "$RUNNER_TEMP/packages"
+          python -I scripts/check_release_artifacts.py "$RUNNER_TEMP/packages/pure"
+          abi3audit --strict --summary "$RUNNER_TEMP"/packages/{candidate,upgrade}/*.whl
+      - name: Download dependencies for clean offline consumers
+        run: |
+          python - <<'PY' > "$RUNNER_TEMP/requirements.txt"
+          import tomllib
+          with open("pyproject.toml", "rb") as f:
+              project = tomllib.load(f)
+          for requirement in project["project"]["dependencies"] + project["build-system"]["requires"]:
+              print(requirement)
+          PY
+          python -m pip download --only-binary=:all: --dest "$RUNNER_TEMP/dependencies" \
+            -r "$RUNNER_TEMP/requirements.txt" editables 'pytest>=8'
+      - name: Verify clean installs, upgrade, downgrade and rollback without Rust
+        run: python -I rust/packaging/rehearse.py "$RUNNER_TEMP/packages" "$RUNNER_TEMP/dependencies"
+      - name: Stage the fork's matching wheels outside release packages
+        id: stage-fork
+        if: >-
+          github.repository == 'quac88/ChemRefine' && github.event_name == 'push' &&
+          contains(fromJSON('["refs/heads/main","refs/heads/codex/chemrefine-core"]'), github.ref) && matrix.python-version == '3.12'
+        run: |
+          cd "$RUNNER_TEMP/packages"
+          sha256sum --check SHA256SUMS
+          mkdir "$RUNNER_TEMP/wheels"
+          cp pure/*-py3-none-any.whl candidate/*-cp311-abi3-manylinux*_x86_64.whl "$RUNNER_TEMP/wheels/"
+          cd "$RUNNER_TEMP/wheels"
+          sha256sum *.whl > SHA256SUMS
+      - name: Keep the fork wheels for installation checks
+        if: steps.stage-fork.outcome == 'success'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ChemRefine-fork-wheels
+          path: ${{ runner.temp }}/wheels
+          if-no-files-found: error
+
+  # Run the full suite against the exact same ABI3 wheel on every interpreter.
+  # The checkout's editable tests below independently exercise the Python path.
+  fork-installed:
+    if: >-
+      github.repository == 'quac88/ChemRefine' && github.event_name == 'push' &&
+      contains(fromJSON('["refs/heads/main","refs/heads/codex/chemrefine-core"]'), github.ref)
+    needs: planner-packaging
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.12", "3.13", "3.14"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ChemRefine-fork-wheels
+          path: ${{ runner.temp }}/wheels
+      - name: Resolve locally and run all standard tests with the bundled planner
+        run: |
+          (cd "$RUNNER_TEMP/wheels" && sha256sum --check SHA256SUMS)
+          python -I -m pip download --no-index --no-deps --only-binary=:all: --pre \
+            --find-links "$RUNNER_TEMP/wheels" --dest "$RUNNER_TEMP/selected" chemrefine
+          selected=("$RUNNER_TEMP"/selected/*-cp311-abi3-manylinux*_x86_64.whl)
+          test -f "${selected[0]}"
+          python -I -m pip install "${selected[0]}[test]"
+          python -I - <<'PY'
+          import inspect
+          import sys
+          from pathlib import Path
+          from chemrefine import _native, _workflow
+          assert Path(_native.__file__).is_relative_to(sys.prefix)
+          with _workflow.selection():
+              planner = _workflow.candidate.get()
+              assert planner is not None and inspect.isbuiltin(planner.binding.plan_v1)
+          PY
+          python -I -m pytest -q
+
   test:
     runs-on: ubuntu-latest
     strategy:
@@ -93,7 +261,22 @@ jobs:
         run: pip install -e ".[test]"
 
       - name: Run tests with coverage
-        run: pytest --cov=chemrefine --cov-report=term-missing --cov-report=xml --cov-fail-under=100 -q
+        env:
+          COVERAGE_FILE: ${{ github.workspace }}/.coverage.full-${{ matrix.python-version }}
+          OMP_NUM_THREADS: "1"
+        # Preserve main's coverage gate for the shared package on every Python.
+        # Optional Qiskit branches are enforced by the combined provider report.
+        run: |
+          pytest --cov --cov-report=term-missing --cov-report=xml --cov-fail-under=0 -q
+          coverage report --omit='*/engines/qiskit/*' --fail-under=100
+
+      - name: Preserve coverage data for the complete provider graph
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coverage-data-full-${{ matrix.python-version }}
+          path: .coverage.full-*
+          include-hidden-files: true
+          if-no-files-found: error
 
       # 100% -> 100% over a different set of lines is invisible in the gate alone;
       # keeping the report makes a drop reviewable after the fact.
@@ -387,10 +570,10 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
-          python-version: "3.13"
+          python-version: "3.12"
           cache: pip
       - name: Install package
-        run: pip install -e ".[test]"
+        run: pip install -e ".[test,qiskit-toolkit]"
       - name: Break each critical predicate and require a red test
         run: python scripts/mutation_gate.py
 
@@ -461,7 +644,8 @@ jobs:
       # prints the packaged introspection document, `engines --json` the registry.
       - name: Install the wheel and exercise the entry point
         run: |
-          pip install dist/*.whl
+          python -I scripts/check_release_artifacts.py dist
+          pip install dist/*-py3-none-any.whl
           chemrefine --version
           chemrefine --help > /dev/null
           chemrefine validate examples/first_run/input.yaml
@@ -479,7 +663,7 @@ jobs:
       - name: Describe what the wheel brings with it
         run: |
           python -m venv --without-pip "$RUNNER_TEMP/installed"
-          pip --python "$RUNNER_TEMP/installed/bin/python" install --quiet dist/*.whl
+          pip --python "$RUNNER_TEMP/installed/bin/python" install --quiet dist/*-py3-none-any.whl
           python -m venv "$RUNNER_TEMP/sbom-tool"
           "$RUNNER_TEMP/sbom-tool/bin/pip" install --quiet cyclonedx-bom
           "$RUNNER_TEMP/sbom-tool/bin/cyclonedx-py" environment \
@@ -561,11 +745,47 @@ jobs:
           pip install ".[test]"
           python -m pytest -q -p no:cacheprovider
 
+  quantum-providers:
+    uses: ./.github/workflows/quantum-providers.yml
+
+  coverage:
+    needs: [test, quantum-providers]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.13"
+      - run: pip install 'coverage>=7.10'
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: coverage-data-*
+          merge-multiple: true
+          path: coverage-data
+      - name: Enforce complete line and branch coverage across provider workers
+        run: |
+          coverage combine coverage-data
+          coverage report --fail-under=100
+          coverage xml
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coverage-complete
+          path: coverage.xml
+          if-no-files-found: error
+
   required-checks-pass:
     if: always()
     needs:
       - pre-commit
+      - core-portability
+      - rust-planner
+      - planner-packaging
+      - fork-installed
       - test
+      - quantum-providers
+      - coverage
       - extras-resolve
       - floors
       - type-check
@@ -579,3 +799,6 @@ jobs:
         uses: re-actors/alls-green@b5b5b37504aa4183270bd3d855c52a67f212be35 # v1.3.0
         with:
           jobs: ${{ toJSON(needs) }}
+          allowed-skips: >-
+            ${{ github.repository == 'quac88/ChemRefine' && github.event_name == 'push' &&
+                contains(fromJSON('["refs/heads/main","refs/heads/codex/chemrefine-core"]'), github.ref) && '[]' || 'fork-installed' }}

@@ -1,0 +1,243 @@
+# Curated bundles. Only these files are installed and copied, never a run directory.
+
+[[workflow]]
+id = "first-run"
+version = "1.0.0"
+title = "Conformer screening"
+system = "Ethylene glycol"
+category = "Refinement"
+description = "Screen with GFN2-xTB, then refine the lowest-energy conformers with DFT."
+folder = "first_run"
+files = [
+  "input.yaml",
+  "step1.xyz",
+  "templates/cpu.slurm.header",
+  "templates/dft_opt.inp",
+  "templates/screen.inp",
+]
+
+[[workflow]]
+id = "transition-state"
+version = "1.0.0"
+title = "Transition state search"
+system = "Click reaction"
+category = "Reaction paths"
+description = "Scan a potential energy surface, optimize candidate saddles and check imaginary modes."
+folder = "tutorials/transition_state"
+doi = "10.1021/acs.jctc.5c01881"
+authors = "Migliaro, Weiss & Sterling (2026)"
+files = [
+  "input.yaml",
+  "step1.xyz",
+  "templates/cpu.slurm.header",
+  "templates/cuda.slurm.header",
+  "templates/step1.inp",
+  "templates/step2.inp",
+  "templates/step3.inp",
+  "templates/step4.inp",
+]
+
+[[workflow]]
+id = "host-guest"
+version = "1.0.0"
+title = "Host–guest docking"
+system = "Macrocycle and chloride"
+category = "Binding"
+description = "Dock chloride, refine poses with an ML potential and DFT, then add explicit solvent."
+folder = "tutorials/host_guest"
+doi = "10.1021/acs.jctc.5c01881"
+authors = "Migliaro, Weiss & Sterling (2026)"
+files = [
+  "input.yaml",
+  "step1.xyz",
+  "templates/cl.xyz",
+  "templates/cpu.slurm.header",
+  "templates/cuda.slurm.header",
+  "templates/step1.inp",
+  "templates/step2.inp",
+  "templates/step3.inp",
+  "templates/step4.inp",
+  "templates/step5.inp",
+]
+
+[[workflow]]
+id = "pyscf-water"
+version = "1.0.0"
+title = "Single-point energy"
+system = "Water"
+category = "Refinement"
+description = "Calculate a PBE/def2-SVP energy using a PySCF script template."
+folder = "tutorials/pyscf_refine"
+files = [
+  "input.yaml",
+  "step1.xyz",
+  "templates/cpu.slurm.header",
+  "templates/step1.py",
+]
+
+[[workflow]]
+id = "conformers"
+version = "1.0.0"
+title = "Conformer sampling"
+system = "Pd(PPh₃)₄"
+category = "Refinement"
+description = "Explore conformers with GOAT, filter the ensemble and refine with ML and DFT."
+folder = "tutorials/conformational_sampling"
+doi = "10.1021/acs.jctc.5c01881"
+authors = "Migliaro, Weiss & Sterling (2026)"
+files = [
+  "input.yaml",
+  "step1.xyz",
+  "templates/cpu.slurm.header",
+  "templates/cuda.slurm.header",
+  "templates/step1.inp",
+  "templates/step2.inp",
+  "templates/step3.inp",
+  "templates/step4.inp",
+  "templates/step5.inp",
+]
+
+[[workflow]]
+id = "redox-amines"
+version = "1.0.0"
+title = "Redox screening"
+system = "Eight amines"
+category = "Redox"
+description = "Start from SMILES and compare charge and spin states across an amine series."
+folder = "tutorials/redox/amines"
+files = [
+  "input.yaml",
+  "oxidation_smiles.csv",
+  "templates/cpu.slurm.header",
+  "templates/cuda.slurm.header",
+  "templates/step1.inp",
+  "templates/step2.inp",
+  "templates/step3.inp",
+  "templates/step4.inp",
+  "templates/step5.inp",
+  "templates/step6.inp",
+  "templates/step7.inp",
+  "templates/step8.inp",
+]
+
+[[workflow]]
+id = "redox-dma"
+version = "1.0.0"
+title = "Oxidation and reduction"
+system = "N,N-Dimethylaniline"
+category = "Redox"
+description = "Compare neutral, oxidized and reduced states with an ML potential and DFT."
+folder = "tutorials/redox/dimethylaniline"
+files = [
+  "input.yaml",
+  "step1.xyz",
+  "templates/cpu.slurm.header",
+  "templates/cuda.slurm.header",
+  "templates/step1.inp",
+  "templates/step2.inp",
+  "templates/step3.inp",
+  "templates/step4.inp",
+  "templates/step5.inp",
+  "templates/step6.inp",
+  "templates/step7.inp",
+  "templates/step8.inp",
+]
+
+[[workflow]]
+id = "spin-gap"
+version = "1.0.0"
+title = "Singlet–triplet gap"
+system = "Benzophenone"
+category = "Spin states"
+description = "Screen conformers and refine singlet and triplet states for a photophysical comparison."
+folder = "tutorials/spin/benzophenone"
+files = [
+  "input.yaml",
+  "step1.xyz",
+  "templates/cpu.slurm.header",
+  "templates/cuda.slurm.header",
+  "templates/step1.inp",
+  "templates/step2.inp",
+  "templates/step3.inp",
+  "templates/step4.inp",
+  "templates/step5.inp",
+  "templates/step6.inp",
+  "templates/step7.inp",
+]
+
+[[workflow]]
+id = "heme-spin"
+version = "1.0.0"
+title = "Spin state ladder"
+system = "Iron heme catalyst"
+category = "Spin states"
+description = "Optimize quintet, triplet and singlet states with DFT and refine with an ML potential."
+folder = "tutorials/spin/heme_catalyst"
+files = [
+  "input.yaml",
+  "step1.xyz",
+  "templates/cpu.slurm.header",
+  "templates/cuda.slurm.header",
+  "templates/step1.inp",
+  "templates/step2.inp",
+  "templates/step3.inp",
+  "templates/step4.inp",
+  "templates/step5.inp",
+  "templates/step6.inp",
+  "templates/step7.inp",
+]
+
+[[workflow]]
+id = "mace-training"
+version = "1.0.0"
+title = "Train a MACE model"
+system = "Decane"
+category = "Model training"
+description = "Generate training geometries by normal-mode sampling, label them with DFT and test the model."
+folder = "tutorials/mlip_training"
+files = [
+  "input.yaml",
+  "step1.xyz",
+  "templates/cpu.slurm.header",
+  "templates/cuda.slurm.header",
+  "templates/step1.inp",
+  "templates/step2.inp",
+  "templates/step3.inp",
+  "templates/step4.yaml",
+  "templates/step5.inp",
+]
+
+[[workflow]]
+id = "fairchem-training"
+version = "1.0.0"
+title = "Fine-tune FAIRChem"
+system = "Water conformers"
+category = "Model training"
+description = "Label a small water dataset with UMA, fine-tune on CPU and use the new checkpoint."
+folder = "tutorials/fairchem_finetune"
+files = [
+  "input.yaml",
+  "templates/cpu.slurm.header",
+  "templates/step1.py",
+  "templates/step2.yaml",
+  "templates/step3.py",
+  "waters.xyz",
+]
+
+[[workflow]]
+id = "schema-tour"
+version = "1.0.0"
+title = "Multi-level refinement"
+system = "N,N-Dimethylaniline"
+category = "Refinement"
+description = "Follow an annotated workflow from ML screening through DFT and normal-mode sampling."
+folder = "schema_tour"
+files = [
+  "input.yaml",
+  "step1.xyz",
+  "templates/cpu.slurm.header",
+  "templates/cuda.slurm.header",
+  "templates/dft_refine.inp",
+  "templates/high_level.inp",
+  "templates/screen.py",
+]

@@ -63,7 +63,7 @@ exclude_docs: |
   _includes/
 
 # tables.py fills the `<!-- chemrefine:… -->` directives from the registry, so no page
-# hand-maintains a list of engines, backends or extras. viewers.py does the same for the
+# hand-maintains workflow, engine, backend or extra lists. viewers.py does the same for the
 # 3D panes: a structure or a normal mode is inlined from a file in this tree, so no figure
 # depends on a network fetch and no page hand-types a wavenumber. playground.py runs
 # post-build to copy the GUI assets to site/playground/ with a baked schema.json, so the
@@ -140,10 +140,12 @@ nav:
       - Upgrading from v1: get-started/upgrading-from-v1.md
   - Tutorials:
       - tutorials/index.md
+      - Workflow library: tutorials/library.md
       - Conformer sampling: tutorials/conformer_sampling.md
       - Transition states: tutorials/ts_finding.md
       - Host-guest docking: tutorials/host_guest.md
       - Training a potential: tutorials/mlip_training.md
+      - Qiskit energies and measurements: tutorials/qiskit.md
       - Redox properties: tutorials/redox.md
       - Spin states: tutorials/spin.md
   - Writing a workflow:
@@ -154,10 +156,44 @@ nav:
       - AI agents: workflow/agents.md
   - Engines & backends:
       - engines/index.md
+      - Qiskit:
+          - Workflow and YAML reference: engines/qiskit.md
+          - Reports and linked inputs: engines/qiskit-experiment.md
+          - H₂ benchmark and IBM hardware: engines/qiskit-hardware.md
+          - Single-point energy:
+              - Molecular calculations: engines/qiskit-sp.md
+              - Adaptive solvers: engines/qiskit-adaptive.md
+              - Spectra: engines/qiskit-spectra.md
+              - Sampled states: engines/qiskit-states.md
+              - Symmetry tapering: engines/qiskit-tapering.md
+          - Electronic properties:
+              - Fermionic shadows: engines/qiskit-shadows.md
+              - RDM reconstruction: engines/qiskit-rdm-reconstruction.md
+          - Quantum dynamics:
+              - Lattice encodings: engines/qiskit-encodings.md
+              - Variational dynamics: engines/qiskit-dynamics.md
+              - Double-factorized evolution: engines/qiskit-double-factorized.md
+          - Circuit analysis:
+              - Circuit cutting: engines/qiskit-cutting.md
+              - Spacetime postselection: engines/qiskit-spacetime.md
+          - Resource estimation: engines/qiskit-resources.md
+          - Execution and reproducibility:
+              - Capabilities and limitations: engines/qiskit-status.md
+              - Data handoffs: engines/qiskit-handoffs.md
+              - Reproducible checkpoints: engines/qiskit-checkpoints.md
+              - IBM Runtime: engines/qiskit-runtime.md
+              - Provider recovery: engines/qiskit-recovery.md
       - Installing engines & backends: engines/installing.md
   - Running a workflow:
       - Command line: running/cli.md
+      - Compute profiles: running/compute.md
+      - SSH workstations and VMs: running/remote.md
+      - Compute pools: running/pools.md
+      - Cloud workers: running/cloud.md
+      - OpenTofu deployments: running/opentofu.md
+      - Sharing a pool: running/sharing.md
       - Local & cluster (SLURM): running/clusters.md
+      - Execution history: running/executions.md
       - Caching & resume: running/caching.md
       - When a run fails: running/when-a-run-fails.md
   - Internals:
@@ -167,10 +203,12 @@ nav:
           - api/index.md
           - Core:
               - Configuration: api/config.md
+              - Compute resources: api/resources.md
               - Introspection: api/introspect.md
               - Validation: api/validate.md
               - Scaffolding: api/scaffold.md
               - Runtime State: api/state.md
+              - Verified energy and forces: api/scientific.md
               - Errors: api/errors.md
               - Quantities: api/quantities.md
           - Pipeline:
@@ -181,6 +219,7 @@ nav:
               - Normal-Mode Sampling: api/nms.md
               - Filtering: api/filtering.md
               - Recovery Actions: api/recovery.md
+              - Execution history: api/executions.md
           - Engines:
               - Contract & Registry: api/engines_api.md
               - Job & Script Engines: api/engines_job.md
@@ -188,6 +227,7 @@ nav:
               - MLIP: api/engines_mlip.md
               - PySCF: api/engines_pyscf.md
               - Q-Chem: api/engines_qchem.md
+              - Qiskit: api/engines_qiskit.md
           - Agent Integration:
               - Agent Tools: api/agent_tools.md
               - MCP Server: api/mcp_server.md
@@ -196,12 +236,14 @@ nav:
               - SLURM: api/slurm.md
               - Throttle: api/throttle.md
               - Cache: api/cache.md
+              - Declared input files: api/input_files.md
               - Filesystem I/O: api/io.md
               - Identifiers: api/ids.md
               - Job Log: api/job_log.md
   - Contributing:
       - Contributing: developer/contributing.md
       - Adding an engine: developer/adding-an-engine.md
+      - Extending Qiskit components: developer/qiskit-components.md
   - About:
       - Changelog: changelog.md
       - Security policy: security-policy.md

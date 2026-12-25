@@ -147,18 +147,9 @@ _BUNDLED: tuple[Mutation, ...] = (
     Mutation(
         id="nms-record-before-promote",
         path="src/chemrefine/nms.py",
-        old=(
-            "    _write_resolution(attempt_dir, source_id, criterion_key)\n"
-            "    attempts.seal(ctx.step_dir / parent_id, attempt_dir)\n"
-            "    attempts.promote(attempt_dir, step=step, source_id=source_id, "
-            "target_id=parent_id)\n"
-        ),
-        new=(
-            "    attempts.seal(ctx.step_dir / parent_id, attempt_dir)\n"
-            "    attempts.promote(attempt_dir, step=step, source_id=source_id, "
-            "target_id=parent_id)\n"
-            "    _write_resolution(attempt_dir, source_id, criterion_key)\n"
-        ),
+        old='    with sequence.effect("record"):\n'
+        "        _write_resolution(attempt_dir, source_id, criterion_key)\n",
+        new="",
         tests="tests/test_recovery.py",
         breaks="an install stopped once the winner's output is at the canonical path leaves "
         "it unnamed, and the next resume caches the promoted child as an untouched round-1 "
@@ -335,8 +326,8 @@ _BUNDLED: tuple[Mutation, ...] = (
     Mutation(
         id="best-backfills-best-not-seed",
         path="src/chemrefine/lifecycle.py",
-        old="    if failure.best is not None:\n        return failure.best\n",
-        new="    if failure.best is not None:\n        return prev_by_id.get(failure.sid)\n",
+        old='    if source == "best":\n        return failure.best\n',
+        new='    if source == "best":\n        return prev_by_id.get(failure.sid)\n',
         tests="tests/test_step.py",
         breaks="`on_failure: best` silently carries the submitted seed geometry downstream "
         "instead of the best geometry the failed run reached — ids and counts unchanged, "
@@ -400,13 +391,133 @@ _BUNDLED: tuple[Mutation, ...] = (
         "moves no row key and `resume` serves results computed from the old coordinates",
     ),
     Mutation(
+        id="repair-missing-parent",
+        path="src/chemrefine/cache.py",
+        old="if {job[2] for job in inputs.files} != current.keys():",
+        new="if False:",
+        tests="tests/test_integrity.py",
+        breaks="repair can clear a pending failure without examining the missing parent's job",
+    ),
+    Mutation(
+        id="manifest-unique-job",
+        path="src/chemrefine/cache.py",
+        old="if len({rec.id for rec in records}) != len(records):",
+        new="if False:",
+        tests="tests/test_integrity.py",
+        breaks="duplicate job IDs multiply the results of an explicit rebuild",
+    ),
+    Mutation(
+        id="scheduler-unique-receipt",
+        path="src/chemrefine/engines/_execution.py",
+        old="    if job_id in active:",
+        new="    if False:",
+        tests="tests/test_execution.py",
+        breaks="two live jobs share one resource charge and completion receipt",
+    ),
+    Mutation(
+        id="integrity-staging-identity",
+        path="src/chemrefine/_integrity.py",
+        old="self.same_file and self.single_link and self.complete",
+        new="self.single_link and self.complete",
+        tests="tests/test_integrity.py",
+        breaks="a replacement at the staging name can be promoted over a trusted result",
+    ),
+    Mutation(
+        id="integrity-parent-digest",
+        path="src/chemrefine/_integrity.py",
+        old="same and known and not agrees",
+        new="False",
+        tests="tests/test_integrity.py",
+        breaks="a manifest can contradict the parent digest of the row it names",
+    ),
+    Mutation(
+        id="integrity-source-pin",
+        path="src/chemrefine/_evidence.py",
+        old="if hashlib.sha256(self.document).hexdigest() != self.sha256:",
+        new="if False:",
+        tests="tests/test_scientific_evidence.py",
+        breaks="input data can claim the identity of a different verified document",
+    ),
+    Mutation(
+        id="integrity-thread-owner",
+        path="src/chemrefine/pipeline.py",
+        old="same_thread = _THREADS.get(lock) is threading.current_thread()",
+        new="same_thread = True",
+        tests="tests/test_ownership_decisions.py",
+        breaks="an independent thread in the same process can enter a tree in use",
+    ),
+    Mutation(
+        id="handoff-force-revision",
+        path="src/chemrefine/step.py",
+        old="hashlib.sha256(forces.tobytes()).hexdigest()",
+        new="hashlib.sha256().hexdigest()",
+        tests="tests/test_handoffs.py",
+        breaks="a model trained on the old force vectors survives a change to the labels",
+    ),
+    Mutation(
+        id="handoff-provenance",
+        path="src/chemrefine/_handoff.py",
+        old="elif actual != revision:",
+        new="elif False:",
+        tests="tests/test_handoffs.py",
+        breaks="two evaluations with different revisions can be treated as a single input",
+    ),
+    Mutation(
+        id="handoff-parent-group",
+        path="src/chemrefine/filtering.py",
+        old='key = (row.parent_id or row.id) if grouped else ""',
+        new='key = ""',
+        tests="tests/test_filtering.py",
+        breaks="selection across the whole ensemble can remove every child of a parent",
+    ),
+    Mutation(
+        id="labels-need-one-evaluation",
+        path="src/chemrefine/_scientific.py",
+        old="elif energy != forces or not _valid(energy) or not _valid(forces):",
+        new="elif not _valid(energy) or not _valid(forces):",
+        tests="tests/test_scientific_decisions.py",
+        breaks="valid atom maps are enough to join labels from different evaluations",
+    ),
+    Mutation(
+        id="nonfinite-cache-metadata",
+        path="src/chemrefine/cache.py",
+        old="if not _decisions.choose(_decisions.Measurements(energies, modes), finite):",
+        new="if False:",
+        tests="tests/test_scientific_decisions.py",
+        breaks="a non-finite energy or frequency stored in JSON is used as a valid result",
+    ),
+    Mutation(
+        id="cache-cartesian-shape",
+        path="src/chemrefine/cache.py",
+        old="                    data.shape in shapes,",
+        new="                    True,",
+        tests="tests/test_scientific_decisions.py",
+        breaks="a transposed force block can be paired with the correct atoms on the wrong axis",
+    ),
+    Mutation(
         id="cache-pair-is-checked",
         path="src/chemrefine/cache.py",
-        old='if found != document["arrays_digest"]:',
+        old="if not _decisions.choose(identity, found == stored):",
         new="if False:",
         tests="tests/test_cache.py",
         breaks="a `step.json` left by one save is read with the `arrays.npz` of another, so "
         "each structure keeps its own energy and adopts a different structure's geometry",
+    ),
+    Mutation(
+        id="array-group-respects-slots",
+        path="src/chemrefine/engines/_execution.py",
+        old="    width = min(remaining, slots)\n",
+        new="    width = remaining\n    slots = max(remaining, slots)\n",
+        tests="tests/test_execution.py",
+        breaks="every array starts at least one task even when the group exceeds max_cores",
+    ),
+    Mutation(
+        id="array-respects-explicit-gpu-limit",
+        path="src/chemrefine/engines/_execution.py",
+        old="        slots = min(slots, ctx.max_gpus // gpus)\n",
+        new="        pass\n",
+        tests="tests/test_execution.py",
+        breaks="the array task count ignores a narrower explicit GPU budget",
     ),
     Mutation(
         id="array-task-id-matching",
@@ -441,13 +552,10 @@ _BUNDLED: tuple[Mutation, ...] = (
     Mutation(
         id="lock-reentry-is-decided-in-the-process",
         path="src/chemrefine/pipeline.py",
-        old=(
-            "        if mine is not None and mine.pid == os.getpid() and "
-            "_lock_holder(lock) == mine:\n"
-        ),
+        old="        mine = _HELD.get(lock)\n",
         new=(
             "        mine = _lock_holder(lock)\n"
-            "        if mine is not None and mine[:2] == (socket.gethostname(), os.getpid()):\n"
+            "        _THREADS[lock] = threading.current_thread()\n"
         ),
         tests="tests/test_pipeline.py",
         breaks="a driver whose pid is the same number as the holder's in another container "
@@ -604,8 +712,8 @@ _BUNDLED: tuple[Mutation, ...] = (
     Mutation(
         id="resume-artifact-adoption",
         path="src/chemrefine/step.py",
-        old="    if provenance.fingerprint != key.fingerprint:\n        return None\n",
-        new="    if False:\n        return None\n",
+        old='expected = "run" if provenance.fingerprint != key.fingerprint else "inspect"',
+        new='expected = "inspect"',
         tests="tests/test_step_artifact.py",
         breaks="resume adopts whatever trained model is on disk under any configuration, so "
         "a retuned training is never run and later steps compute with the previous model",
@@ -785,14 +893,14 @@ _BUNDLED: tuple[Mutation, ...] = (
         id="finalize-orders-what-it-stores",
         path="src/chemrefine/lifecycle.py",
         old=(
-            "    kept = apply_failure_policy(successes, failures, ctx, step_cfg)\n"
-            "    results = StepResults(structures=_in_parent_order(kept, ctx.prev_state))\n"
+            "        kept = apply_failure_policy(successes, failures, ctx, step_cfg)\n"
+            "        results = StepResults(structures=_in_parent_order(kept, ctx.prev_state))\n"
         ),
         new=(
-            "    kept = apply_failure_policy(\n"
-            "        _in_parent_order(successes, ctx.prev_state), failures, ctx, step_cfg\n"
-            "    )\n"
-            "    results = StepResults(structures=kept)\n"
+            "        kept = apply_failure_policy(\n"
+            "            _in_parent_order(successes, ctx.prev_state), failures, ctx, step_cfg\n"
+            "        )\n"
+            "        results = StepResults(structures=kept)\n"
         ),
         tests="tests/test_lifecycle.py",
         breaks="`on_failure: best` stores its backfills after the survivors, in whatever "
@@ -802,31 +910,15 @@ _BUNDLED: tuple[Mutation, ...] = (
     Mutation(
         id="ledger-settles-after-the-cache",
         path="src/chemrefine/lifecycle.py",
-        old=(
-            "    cache.save(\n"
-            "        step_cfg=step_cfg,\n"
-            "        key=key,\n"
-            "        results=results,\n"
-            "        step_dir=ctx.step_dir,\n"
-            "        chemrefine_version=__version__,\n"
-            "    )\n"
-            "    if not records:\n"
-            "        cache.clear_failed_jobs(ctx.step_dir)\n"
-            "    elif ledgered != records:\n"
-            "        cache.save_failure_records(ctx.step_dir, records)\n"
-        ),
+        # Retire repaired rows before saving. The normal later cleanup cannot
+        # restore the evidence if the cache write fails.
+        old="    with sequence.saving(results):\n",
         new=(
             "    if not records:\n"
             "        cache.clear_failed_jobs(ctx.step_dir)\n"
             "    elif ledgered != records:\n"
             "        cache.save_failure_records(ctx.step_dir, records)\n"
-            "    cache.save(\n"
-            "        step_cfg=step_cfg,\n"
-            "        key=key,\n"
-            "        results=results,\n"
-            "        step_dir=ctx.step_dir,\n"
-            "        chemrefine_version=__version__,\n"
-            "    )\n"
+            "    with sequence.saving(results):\n"
         ),
         tests="tests/test_recovery.py",
         breaks="a resume stopped at its cache write has already taken what it repaired off "
@@ -871,8 +963,8 @@ _BUNDLED: tuple[Mutation, ...] = (
     Mutation(
         id="exit-status-answers-for-no-verdict",
         path="src/chemrefine/lifecycle.py",
-        old='    elif footer.exit_code == 0:\n        return parsed, ""\n',
-        new='    elif True:\n        return parsed, ""\n',
+        old="cut_short or footer_ok is False",
+        new="cut_short",
         tests="tests/test_lifecycle.py",
         breaks="a program that died after printing an energy and a geometry is cached as a "
         "success wherever its engine reads no verdict off the output — ranked and handed to "
@@ -881,8 +973,8 @@ _BUNDLED: tuple[Mutation, ...] = (
     Mutation(
         id="a-run-cut-short-is-no-success",
         path="src/chemrefine/lifecycle.py",
-        old='        if not job_log.cut_short(runlog):\n            return parsed, ""\n',
-        new='        if True:\n            return parsed, ""\n',
+        old="cut_short or footer_ok is False",
+        new="footer_ok is False",
         tests="tests/test_lifecycle.py",
         breaks="a job stopped and cut down before its handler finished — an interrupt past "
         "the kill grace, a walltime, a node that went down — leaves an output written up to "

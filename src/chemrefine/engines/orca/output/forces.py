@@ -11,6 +11,7 @@ import re
 import numpy as np
 from numpy.typing import NDArray
 
+from chemrefine import _decisions
 from chemrefine.quantities import HARTREE_PER_BOHR_TO_EV_PER_A
 
 # Whole lines, each read one way. Lines that ``.*?`` could also split under DOTALL give a
@@ -60,6 +61,11 @@ def parse_forces_from_text(
     blocks = _GRAD_BLOCK_RE.findall(text)
     if not blocks:
         return None
+    target = "ev/angstrom" if to_ev_per_A else "hartree/bohr"
+    scale = _decisions.choose(
+        _decisions.UnitScale("hartree/bohr", target, gradient_to_force=True),
+        -HARTREE_PER_BOHR_TO_EV_PER_A if to_ev_per_A else -1.0,
+    )
     rows: list[list[float]] = []
     for line in blocks[-1].strip().splitlines():
         m = _GRAD_LINE_RE.match(line)
@@ -71,12 +77,7 @@ def parse_forces_from_text(
         dx, dy, dz = (float(m.group(i).replace("D", "E").replace("d", "e")) for i in (2, 3, 4))
         if not np.isfinite([dx, dy, dz]).all():
             raise ValueError(f"non-finite gradient component in {line.strip()!r}")
-        fx, fy, fz = -dx, -dy, -dz
-        if to_ev_per_A:
-            fx *= HARTREE_PER_BOHR_TO_EV_PER_A
-            fy *= HARTREE_PER_BOHR_TO_EV_PER_A
-            fz *= HARTREE_PER_BOHR_TO_EV_PER_A
-        rows.append([fx, fy, fz])
+        rows.append([dx * scale, dy * scale, dz * scale])
     if len(rows) != n_atoms:
         raise ValueError(
             f"read {len(rows)} gradient row(s) for a {n_atoms}-atom structure — a row the "

@@ -49,9 +49,11 @@ from pydantic import (
 from pydantic_core import PydanticCustomError
 from werkzeug.exceptions import HTTPException
 
-from chemrefine import agent_tools, introspect, io
+from chemrefine import agent_tools, introspect, io, workflows
 from chemrefine.errors import ChemRefineError, ConfigError
 from chemrefine.gui import STATIC_DIR
+from chemrefine.gui.compute import routes as compute_routes
+from chemrefine.gui.fleet import routes as fleet_routes
 from chemrefine.io import expand_user_path
 
 
@@ -307,9 +309,18 @@ class _ResultsRequest(_FailuresRequest):
     offset: _Count = _tool_default(agent_tools.get_results, "offset")
 
 
+class _CopyRequest(_Request):
+    """Choose a catalog revision and a new folder on the GUI host."""
+
+    identifier: str
+    version: str
+    destination: str
+
+
 class _RunRequest(_ConfigRequest):
     """``/api/run``: the action, its step target, and the two budgets a child's argv carries."""
 
+    compute_profile: str | None = None
     action: str = _tool_default(agent_tools.start_run, "action")
     target: Any = None
     max_cores: _CountOrUnset = None
@@ -384,6 +395,8 @@ def create_app(*, token: str, config_path: Path | None = None) -> Flask:
         raise ValueError("the GUI needs a session token; an empty one opens every endpoint")
     app = Flask("chemrefine-gui", static_folder=str(STATIC_DIR), static_url_path="/static")
     app.config["PROPAGATE_EXCEPTIONS"] = True
+    app.register_blueprint(compute_routes)
+    app.register_blueprint(fleet_routes)
 
     def _authorized() -> bool:
         """Whether this request carries the session token."""
@@ -623,6 +636,27 @@ def create_app(*, token: str, config_path: Path | None = None) -> Flask:
         body = _read(_StatusRequest, _body())
         return jsonify(agent_tools.run_status(body.config_path, log_tail_lines=body.log_tail_lines))
 
+    @app.post("/api/executions")
+    def executions() -> Any:
+        """Read run history or one run's attempts. Only the CLI can reconcile records."""
+        from chemrefine.compute import decode_object
+        from chemrefine.config import load_config
+        from chemrefine.execution_history import history
+        from chemrefine.history_commands import journal_id
+
+        body = decode_object(request.get_data())
+        path = body.get("config_path")
+        if (
+            body.keys() - {"config_path", "run_id"}
+            or not isinstance(path, str)
+            or not (path.strip() and path.isprintable())
+        ):
+            raise ConfigError("Supply only a nonempty config_path and an optional run_id.")
+        run_id = journal_id(body.get("run_id"))
+        response = jsonify(history(load_config(expand_user_path(path)), run_id=run_id))
+        response.cache_control.no_store = True
+        return response
+
     @app.post("/api/results")
     def results() -> Any:
         """A paginated slice of steps.csv for the dashboard's results table."""
@@ -858,6 +892,23 @@ def create_app(*, token: str, config_path: Path | None = None) -> Flask:
             return jsonify(chat.ended(result.all_messages(), started, cards=cards, reply=None))
         return jsonify(chat.ended(result.all_messages(), started, reply=result.output))
 
+    @app.get("/api/workflows")
+    def library() -> Any:
+        """Preview installed examples without opening a user's workflow."""
+        rows = workflows.search()
+        for row in rows:
+            row["xyz"] = workflows.preview_xyz(row)
+        return jsonify({"workflows": rows})
+
+    @app.post("/api/workflows/copy")
+    def copy_from_library() -> Any:
+        """Keep input data and templates beside the working copy of the YAML."""
+        body = _read(_CopyRequest, _body())
+        path = workflows.copy_workflow(
+            body.identifier, Path(body.destination), version=body.version
+        )
+        return jsonify({"path": str(path)})
+
     @app.post("/api/run")
     def run() -> Any:
         """Launch a detached run — same semantics as the agent's start_run.
@@ -878,6 +929,7 @@ def create_app(*, token: str, config_path: Path | None = None) -> Flask:
                 body.config_path,
                 action=body.action,
                 target=body.target,
+                compute_profile=body.compute_profile,
                 max_cores=body.max_cores,
                 max_gpus=body.max_gpus,
             )

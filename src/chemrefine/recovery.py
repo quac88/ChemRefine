@@ -33,8 +33,9 @@ import logging
 from collections.abc import Callable
 from enum import StrEnum
 
-from chemrefine import cache, pipeline
+from chemrefine import _decisions, _workflow, cache, execution, pipeline
 from chemrefine.config import Config, StepConfig
+from chemrefine.engines.api import require_hardware_access
 from chemrefine.errors import ChemRefineError, ConfigError
 from chemrefine.step import RunPlan, StepMode
 
@@ -148,11 +149,36 @@ def invalidate_step(config: Config, step_cfg: StepConfig) -> None:
     logger.info("discarded cached state for %s", step_cfg.dir_name())
 
 
+def _drive(
+    config: Config,
+    action: Action,
+    plan: RunPlan,
+    target: StepConfig | None = None,
+    discard: tuple[StepConfig, ...] = (),
+) -> None:
+    """Authorize the entire request before discarding any previously computed work."""
+    planner = _workflow.candidate.get()
+    if planner is None:
+        for step in discard:
+            invalidate_step(config, step)
+        pipeline.run(config, plan)
+        return
+
+    decision = planner.prepare(
+        tuple(step.step for step in config.steps), action.value, target.step if target else None
+    )
+    expected = _workflow.Dispatch(tuple(step.step for step in discard), plan)
+    if decision != expected or tuple(decision.plan.overrides) != tuple(plan.overrides):
+        raise ChemRefineError("workflow planner disagrees with the requested action")
+    with _workflow.bind(decision.plan, planner):
+        for number in decision.discard:
+            invalidate_step(config, config.steps[number - 1])
+        pipeline.run(config, decision.plan)
+
+
 def _action_run(config: Config, _target: str | int | None) -> None:
     """Invalidate every step's cache, then run from scratch."""
-    for step_cfg in config.steps:
-        invalidate_step(config, step_cfg)
-    pipeline.run(config, RunPlan(default=StepMode.EXECUTE))
+    _drive(config, Action.RUN, RunPlan(default=StepMode.EXECUTE), discard=tuple(config.steps))
 
 
 def _action_resume(config: Config, _target: str | int | None) -> None:
@@ -161,7 +187,7 @@ def _action_resume(config: Config, _target: str | int | None) -> None:
     Every step is in ``RESUME`` mode, so whichever ``on_failure: stop`` step is
     pending gets its failures re-attempted.
     """
-    pipeline.run(config, RunPlan(default=StepMode.RESUME))
+    _drive(config, Action.RESUME, RunPlan(default=StepMode.RESUME))
 
 
 def _action_rerun(config: Config, target: str | int | None) -> None:
@@ -174,8 +200,7 @@ def _action_rerun(config: Config, target: str | int | None) -> None:
     successful ones, use ``resume`` (incremental).
     """
     target_step = _resolve_target_or_last(config, target)
-    invalidate_step(config, target_step)
-    pipeline.run(config, RunPlan(default=StepMode.RESUME))
+    _drive(config, Action.RERUN, RunPlan(), target_step, discard=(target_step,))
 
 
 def _action_rerun_errors(config: Config, target: str | int | None) -> None:
@@ -216,8 +241,9 @@ def _action_rerun_errors(config: Config, target: str | int | None) -> None:
             target_step.on_failure,
             target_step.step,
         )
-    pipeline.run(
+    _drive(
         config,
+        Action.RERUN_ERRORS,
         RunPlan(
             default=StepMode.CACHE_ONLY,
             overrides={
@@ -226,6 +252,7 @@ def _action_rerun_errors(config: Config, target: str | int | None) -> None:
                 if step_cfg.step >= target_step.step
             },
         ),
+        target_step,
     )
 
 
@@ -254,7 +281,8 @@ def _action_rebuild_cache(config: Config, target: str | int | None) -> None:
     ``StepCache`` rewritten. Use after a parser or cache change to avoid re-running finished
     jobs. See :func:`_rebuild_plan` for what that does to the steps around it.
     """
-    pipeline.run(config, _rebuild_plan(_resolve_target_or_last(config, target)))
+    step = _resolve_target_or_last(config, target)
+    _drive(config, Action.REBUILD_CACHE, _rebuild_plan(step), step)
 
 
 def _nms_target(config: Config, target: str | int | None) -> StepConfig:
@@ -301,7 +329,8 @@ def _action_rebuild_nms(config: Config, target: str | int | None) -> None:
 
     Aimed at the NMS step rather than the last one — see :func:`_nms_target`.
     """
-    pipeline.run(config, _rebuild_plan(_nms_target(config, target)))
+    step = _nms_target(config, target)
+    _drive(config, Action.REBUILD_NMS, _rebuild_plan(step), step)
 
 
 _HANDLERS: dict[Action, Callable[[Config, str | int | None], None]] = {
@@ -330,16 +359,34 @@ def execute(
     handler = _HANDLERS.get(action)
     if handler is None:
         raise ChemRefineError(f"unknown action: {action!r}")
-    with pipeline.run_lock(config.output_dir):
-        # Before the handler, not inside `pipeline.run`'s own (reentrant) turn, for two
-        # reasons. A refusal must land before anything mutates: `run` and `rerun`
-        # discard caches and manifests ahead of `pipeline.run`, and a fence that fired
-        # only inside it would leave a refused command having destroyed state on the
-        # way to being refused — the tree must be exactly as found. And no mutation may
-        # happen while a dead driver's jobs still write into the tree, which is what the
-        # fence is asking. (The invalidation touches only step.json, arrays.npz and the
-        # manifest; the lease ledgers survive it, so the inner fence re-reads the same
-        # evidence and finds it already swept.)
-        pipeline.require_no_live_jobs(config)
-        handler(config, target)
+    with _workflow.selection():
+        planner = _workflow.candidate.get()
+        with (
+            _decisions.using(planner.recovery if planner is not None else None),
+            pipeline.run_lock(config.output_dir),
+        ):
+            # Before the handler, not inside `pipeline.run`'s own (reentrant) turn, for two
+            # reasons. A refusal must land before anything mutates: `run` and `rerun`
+            # discard caches and manifests ahead of `pipeline.run`, and a fence that fired
+            # only inside it would leave a refused command having destroyed state on the
+            # way to being refused — the tree must be exactly as found. And no mutation may
+            # happen while a dead driver's jobs still write into the tree, which is what the
+            # fence is asking. (The invalidation touches only step.json, arrays.npz and the
+            # manifest; the lease ledgers survive it, so the inner fence re-reads the same
+            # evidence and finds it already swept.)
+            pipeline.require_no_live_jobs(config)
+            # Check destructive actions before they discard cached results.
+            # Read-only recovery checks just the steps that could submit.
+            if action in (Action.RUN, Action.RERUN):
+                require_hardware_access(config.steps)
+            step = None
+            action = Action(action)
+            if action.takes_target:
+                step = (
+                    _nms_target(config, target)
+                    if action == Action.REBUILD_NMS
+                    else _resolve_target_or_last(config, target)
+                ).step
+            with execution.recording(config, action.value, step):
+                handler(config, target)
     return 0

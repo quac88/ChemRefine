@@ -21,10 +21,12 @@ the configuration vocabulary and on nothing above it.
 
 from __future__ import annotations
 
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from enum import StrEnum
 from functools import cached_property
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 from ase import Atoms
@@ -165,6 +167,18 @@ class PipelineState:
         return {s.id: s for s in self.structures}
 
 
+PathReader = Callable[[str], tuple[Structure, ...]]
+
+
+@dataclass(frozen=True)
+class RowInput:
+    """Worker settings and portable provenance for one upstream result."""
+
+    options: Mapping[str, Any]
+    files: Mapping[str, Path]
+    identity: Mapping[str, Any]
+
+
 @dataclass(frozen=True)
 class StepContext:
     """Per-step input bundle handed to ``engine.prepare`` / ``engine.parse``.
@@ -225,6 +239,18 @@ class StepContext:
     ``None`` waits indefinitely."""
     dispatch: Dispatch = "auto"
     """Job dispatch mode (``Config.dispatch``): auto / local / slurm."""
+    verify_retry: Callable[[Structure], Structure] | None = field(
+        default=None, repr=False, compare=False, kw_only=True
+    )
+    """Optional atom transfer check before archiving and submitting a convergence retry."""
+    verify_displacements: (
+        Callable[[Structure, tuple[Structure, ...], Path], tuple[Structure, ...]] | None
+    ) = field(default=None, repr=False, compare=False, kw_only=True)
+    """Optional verification and atom labeling before preparing displaced children."""
+    path_reader: PathReader | None = field(default=None, repr=False, compare=False, kw_only=True)
+    """Opt-in complete path reader for one prepared structure, keyed separately."""
+    row_inputs: Mapping[str, RowInput] = field(default_factory=dict)
+    """Validated upstream inputs by surviving structure ID, populated before keying."""
 
 
 JobTriple = tuple[Path, Path, str]

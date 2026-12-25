@@ -61,12 +61,30 @@ def _rows(table: str) -> list[str]:
     return [line for line in table.splitlines() if line.startswith("|")][2:]
 
 
-@pytest.mark.parametrize("directive", ["engines", "backends", "extras"])
+@pytest.mark.parametrize("directive", ["engines", "backends", "extras", "workflows"])
 def test_each_table_has_a_header_and_at_least_one_row(directive: str):
     """The empty-table failure the build itself cannot see."""
     table = _render(directive)
     assert table.startswith("| "), f"{directive} did not render a markdown table:\n{table}"
     assert _rows(table), f"{directive} rendered a header with no rows"
+
+
+def test_catalog_documents_each_bundled_workflow():
+    """Keep the published ID, revision, requirements and attribution aligned with the CLI."""
+    from chemrefine.workflows import search
+
+    page = _REPO_ROOT / "docs" / "tutorials" / "library.md"
+    assert "<!-- chemrefine:workflows -->" in page.read_text(encoding="utf-8")
+    rows = _rows(_render("workflows"))
+    for item, row in zip(search(), rows, strict=True):
+        assert f"`{item['id']}`" in row and item["version"] in row
+        assert item["title"] in row and item["system"] in row
+        assert all(f"`{engine}`" in row for engine in item["engines"])
+        assert ("| Yes |" in row) == item["gpu"]
+        if doi := item.get("doi"):
+            assert f"](https://doi.org/{doi})" in row and item["authors"] in row
+        else:
+            assert "| Example |" in row
 
 
 def test_every_registered_engine_is_in_the_engine_table():
@@ -103,6 +121,20 @@ def test_every_backend_extra_and_task_name_is_in_the_backend_table():
     assert not missing, f"backend extras {missing} are installable but absent from the table"
     absent = sorted(t for t in registered_backends() if f"`{t}`" not in table)
     assert not absent, f"task names {absent} resolve to a backend but are absent from the table"
+
+
+def test_non_training_engines_appear_on_every_declared_backend_row():
+    """Artifact-producing experiments are not restricted to MLIP trainer backends."""
+    from chemrefine.introspect import describe_engines
+
+    rows = {line.split("|")[1].strip().strip("`"): line for line in _rows(_render("backends"))}
+    for engine in describe_engines():
+        if engine.name == "mlip-train":
+            continue
+        for extra in engine.backend_extras:
+            assert f"`{engine.name}`" in rows[extra], (
+                f"{extra}: {engine.name} declares this backend but its table row omits the engine"
+            )
 
 
 def test_the_extras_table_names_every_extra_pyproject_declares():

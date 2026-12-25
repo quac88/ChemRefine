@@ -12,13 +12,13 @@ run stopped by a signal exits with the shell's code for that signal.
 | `1` | Generic failure | A step halted under `on_failure: stop`, or an error with no more specific code | Read the last log lines; if a step halted, see [pending failures](#a-step-halted-with-pending-failures) |
 | `2` | Config invalid | A typo in `input.yaml` — unknown key, wrong type, non-contiguous `step:` numbers, a directory path with a shell metacharacter in it | The message quotes the offending field; fix and re-run |
 | `3` | Unknown engine | `engine:` names something not in the registry | Check the spelling against the [configuration reference](../workflow/configuration.md); legacy names (`mlff`, `dft`) are rewritten automatically |
-| `4` | Job submission refused | `sbatch` rejected the script — bad partition, over a QoS limit, missing account | The message includes what `sbatch` said. To run without SLURM, set `dispatch: local`. An `sbatch` that failed on a controller timeout may have queued the job all the same: the next run finds it in the queue and [stops until it has drained](#a-previous-runs-jobs-are-still-queued-or-running) |
+| `4` | Job submission refused | `sbatch` rejected the script — bad partition, over a QoS limit, missing account | The message includes what `sbatch` said. To run without SLURM, set `dispatch: local`. A controller timeout can leave a job queued without a receipt. [Check the submission](executions.md#resolve-pending-submissions) before retrying. |
 | `5` | Job ran but failed | A backend reported failure the pipeline could not recover from | Look at the structure's `.runlog` and `.err` under `outputs/stepN/<id>/` |
 | `6` | Output unparseable | The calculation produced a file ChemRefine could not read — usually truncated by a time limit or a node failure | Inspect the `.out`; re-run the affected structures with `chemrefine rerun-errors N` |
-| `7` | Cache corrupt or unreadable | A `_cache/` file, a directory of the run's tree or a step's product (a trained model) this account cannot read, an interrupted save, or a cache written by a different ChemRefine version | *Unreadable*: restore read access (or run as the tree's owner), then repeat the command. *Corrupt* or another version: `chemrefine rebuild-cache N` re-parses from the outputs already on disk without re-running anything. A job-lease ledger (`active_jobs.json`) is the exception: its message says when to delete it |
+| `7` | Cache corrupt or unreadable | A `_cache/` file, a directory of the run's tree or a step's product (a trained model) this account cannot read, an interrupted save, or a cache written by a different ChemRefine version | *Unreadable*: restore read access (or run as the tree's owner), then repeat the command. *Corrupt* or another version: `chemrefine rebuild-cache N` re-parses from the outputs already on disk without re-running anything. For a damaged [execution journal](executions.md#storage-and-privacy), restore a consistent backup. Job leases require a separate [liveness check](#a-previous-runs-jobs-are-still-queued-or-running) |
 | `8` | Wait deadline expired | Nothing finished for `job_timeout_seconds` | The queue has stalled, not merely slowed — a step that keeps completing jobs restarts the clock each time. Check whether the jobs are stuck (`squeue -u $USER`), or raise the limit. Only reachable when you set `job_timeout_seconds`; the default waits indefinitely |
 | `9` | Backend env could not be built | `chemrefine backends install <extra>` failed — no network on the node, a resolver conflict, a full disk, or an env tool that is a shell function rather than a binary on `PATH` | The message quotes the command that failed, or names the directory it could not create. Run it on a machine with internet (on HPC: a login node); the half-built env is removed, so a re-run starts clean |
-| `10` | Another run holds this output tree | A second `chemrefine` was pointed at an `output_dir` a first one is still working in — a double-submitted driver script, or a second terminal because the first "looks hung" while waiting on the queue | Wait for the other run. If it is known dead, see [another run holds this output tree](#another-run-holds-this-output-tree) |
+| `10` | Output tree in use or job status uncertain | A driver holds the lock, a job may still be active or a submission lacks a receipt | Check the [driver lock](#another-run-holds-this-output-tree) and [unresolved submissions](executions.md#resolve-pending-submissions) before retrying. |
 | `11` | Write refused by the filesystem | A full disk or quota, a read-only mount, or a directory this account cannot write — under `output_dir` during a run, or where `chemrefine scaffold`, the builder or an agent was asked to save a config, a template or a seed | The message names the file, and the one the filesystem refused when that was another. *A file you named* (`WriteRefusedError`): free space, fix the permissions or name another place, then ask again — a config or a template that was there is as it was, while a seed directory may be left without seeds. *A run's output tree* (`OutputTreeError`): when the message also names a run whose lock a reclaim swept up, wait for that run to end or stop it before anything else. Free space, remount read-write or fix the permissions, then run the command that stopped again: `run` and `rerun` begin by discarding caches, so `resume` in their place would serve what they were asked to discard. A `run`, `resume`, `rerun` or `rerun-errors` that stopped inside its steps continues with `chemrefine resume`, which reads back what the jobs had already finished — a trained model included — and runs only the rest |
 | `130` | Interrupted | `Ctrl-C` (SIGINT) stopped the driver | On its way out the run stopped its local jobs and released the output tree. `chemrefine resume` continues it — see [the run was interrupted mid-step](#the-run-was-interrupted-mid-step) |
 | `143` | Terminated | SIGTERM stopped the driver: `scancel`, the walltime of the batch job it ran in, a plain `kill` | As for `130`. Jobs the run had submitted to SLURM run on, and `chemrefine resume` refuses with code `10` while one of them is still queued or running: wait for them, or `scancel` them |
@@ -50,23 +50,20 @@ the [conformer-sampling tutorial](../tutorials/conformer_sampling.md)) it has a
 walltime of its own, and a pipeline that outlives it is killed partway through a
 step — as it is by a node failure or a `Ctrl-C`.
 
-Just resume:
+Check `chemrefine history input.yaml` first. After the driver stops, use
+[`chemrefine reconcile input.yaml`](executions.md#resolve-pending-submissions)
+if any submissions remain unresolved. A new run stops with exit code 10
+when the journal cannot establish inactivity, before discarding caches.
+For a cloud supervisor interruption, use [cloud recovery](cloud.md#recover-existing-workers).
 
-```bash
-chemrefine resume input.yaml
-```
+When the tree is safe, continue with `chemrefine resume input.yaml`.
 
-The calculations that had already finished are **re-parsed from disk, not
-resubmitted**. ChemRefine can tell the difference because the step's manifest —
-written before any job is submitted — records each **row's own key**, so an
-output on disk is provably the one this configuration would compute for that
-structure. Adoption is per row: if the config changed in a way that reaches some
-jobs (an edited template, a different effective charge, a changed upstream
-parent), exactly those rows re-run and the rest are read back. That is not
-mixing two configurations — a row is adopted only under proof its job *is* this
-configuration's job. An NMS step continues the same way: adopted round-1 rows
-feed the resolution, clean parents pass through, and parents not at the target
-fan out fresh displacement children.
+Before submitting jobs, ChemRefine records each row's key in a manifest.
+On `resume`, it **reparses usable outputs** whose keys still match. A changed
+template, charge or upstream geometry can force affected rows to run again.
+For normal-mode sampling, matching first-round results remain reusable.
+If a parent was still unresolved when work stopped, ChemRefine can launch
+fresh displacement children, even when some of the earlier children finished.
 
 A training step continues at its own grain: it has one job and one product. When
 the manifest shows the model on disk was trained for this configuration, and the
@@ -76,8 +73,7 @@ did not come home whole, is trained again, and the log says which it was. A mode
 nothing vouches for — its runlog is gone, or you copied it home from scratch by
 hand — is adopted by `chemrefine rebuild-cache N`, on your word.
 
-One thing deliberately does *not* reuse that work: `chemrefine run` means start
-over, and always does.
+`chemrefine run` deliberately starts over after the safety checks pass.
 
 If you would rather drive it by hand — to inspect what survived before
 continuing — `chemrefine rebuild-cache N` re-parses step N's outputs without
@@ -129,49 +125,37 @@ holder:
   From anywhere else it cannot be probed, so the lock stays, and the message
   says so.
 
-In the last two cases, once you know that run is dead, delete the lock file and
-re-run:
-
-```bash
-rm outputs/.chemrefine.lock
-chemrefine resume input.yaml
-```
+In the last two cases, remove the stale lock only after verifying on the original
+host that the owning driver has stopped. Its jobs may still be active. Check
+[execution history](executions.md) and the job leases below before resuming.
 
 ## A previous run's jobs are still queued or running
 
-A dead driver is not the whole story: the SLURM jobs it submitted keep running
-after it is gone (that is the scheduler's job), and so do locally dispatched
-jobs after a `kill -9`. The jobs in flight are therefore recorded in the step's
-`_cache/active_jobs.json`, and a new run checks those records — with the same
-exit code `10` — before touching the tree, because those jobs' exit traps still
-copy results into it.
+Slurm jobs can outlive the driver. Local jobs can also survive a hard kill.
+Before executing an action, ChemRefine checks the output tree's
+[execution journal](executions.md), then each configured step's job leases in
+`_cache/active_jobs.json`. A lease can still block a run after reconciliation.
+Legacy trees may have leases alone.
 
-- **SLURM jobs**: a batch records a tag of its own before it asks `sbatch` for
-  its first job, and every job of the batch is submitted under a name that ends
-  in it — `step1_0.cr1f3a9c21b0` for structure `0` of step 1, an array as
-  `step1_array.cr1f3a9c21b0`. A plain `squeue` cuts a name to its first eight
-  characters; `squeue -u $USER -o "%i %j"` prints it whole. Each job's id joins
-  the tag in the record as `sbatch` returns it. The new run asks `squeue` once,
-  for the recorded ids and for any job named under a recorded tag, so it also
-  finds a job whose id never reached the record: the driver was killed, or
-  `sbatch` failed, after the scheduler had taken the job. It asks about every
-  account's jobs, so a colleague's run in a shared tree is found too — on a
-  cluster that hides other users' jobs, ask them before you resume theirs. The
-  message names the jobs the queue listed. Wait for them to drain (or `scancel`
-  them), then re-run. The queue answers for the jobs it lists: after a `kill -9`
-  of a run that was submitting, see that no `sbatch` of it is still waiting for
-  the scheduler before you run again. When `squeue` itself fails, the run stops
-  and says so: run the command again once the scheduler answers. On a host with
-  no `squeue` nothing can be checked; the run warns and proceeds, so a tree
-  copied off-cluster stays usable.
-- **Local jobs**: probed by pid on the host that submitted them. From any other
-  host, or from outside the container that started them, they cannot be probed —
-  once you know that run's jobs are dead, delete the named `active_jobs.json`
-  and re-run.
+- **Slurm** records a job ID once `sbatch` returns it. ChemRefine also records
+  a batch tag **before** the first submission and appends it to job names such
+  as `step1_0.cr1f3a9c21b0` and `step1_array.cr1f3a9c21b0`. Use
+  `squeue -u "$USER" -o "%i %j"` to inspect the full names. The lease check
+  looks for both IDs and tags across visible accounts. If access is restricted,
+  check with other submitters. Wait for jobs to drain and verify that no
+  outstanding `sbatch` command is still waiting on the controller.
+- **Missing queue information** leaves journal attempts unresolved. A failed
+  `squeue` query also stops the lease check. If `squeue` is absent altogether,
+  the older lease check alone warns and proceeds. Independently verify the
+  cluster's state before using an old tree off-site.
+- **Local jobs** require checks on the original host and in the original PID
+  namespace. If a stale lease still blocks recovery, establish that every
+  job it names has stopped before removing the named `active_jobs.json`.
+  Keep the execution journal intact.
 
-A record the filesystem refuses stops the run with code `11`, and the batch's
-SLURM jobs are on record all the same, under the tag written before the first of
-them was asked for. A local job stops with the run.
+If the filesystem refuses a write, inspect the [exit code](#exit-codes) and
+the original host or queue. The scheduler may have accepted a job even when
+the receipt could not be saved.
 
 ## A structure keeps failing to converge
 

@@ -1,0 +1,176 @@
+"""Compute profile endpoints protected by the GUI's session token gate."""
+
+from __future__ import annotations
+
+from typing import Any, Self
+
+from flask import Blueprint, Response, request
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
+
+from chemrefine import compute
+from chemrefine.errors import ConfigError
+
+routes = Blueprint("compute", __name__, url_prefix="/api/compute")
+
+
+@routes.after_request
+def private(response: Response) -> Response:
+    """Keep account references, hostnames and device lists out of HTTP caches."""
+    response.cache_control.no_store = True
+    return response
+
+
+@routes.get("")
+def index() -> dict[str, Any]:
+    """List profiles and local capabilities without any provider requests."""
+    return compute.inventory()
+
+
+@routes.get("/resources")
+@routes.post("/resources")
+def resources() -> dict[str, Any]:
+    """Read the offline resource report, assessing a saved workflow only on POST."""
+    from chemrefine.resource_report import describe
+
+    if request.method == "POST":
+        body = compute.decode_object(request.get_data())
+        path = body.get("config_path")
+        if (
+            body.keys() != {"config_path"}
+            or not isinstance(path, str)
+            or not (path.strip() and path.isprintable())
+        ):
+            raise ConfigError("Supply only a nonempty config_path string.")
+        return describe(path)
+    return describe()
+
+
+@routes.post("")
+def create() -> dict[str, Any]:
+    """Create one profile from the same schema used for saved records."""
+    return compute.add(compute.decode_object(request.get_data()))
+
+
+@routes.delete("/<name>")
+def delete(name: str) -> dict[str, Any]:
+    """Remove a saved reference by name."""
+    return compute.remove(name)
+
+
+@routes.post("/check")
+def check() -> dict[str, Any]:
+    """Query the named account only when explicitly requested."""
+    from chemrefine.compute_ibm import check_ibm
+
+    body = compute.decode_object(request.get_data())
+    if body.keys() != {"name"}:
+        raise ConfigError("Supply only the name of a saved service.")
+    service = compute.get_service(body["name"])
+    return check_ibm(service.account, service.instance)
+
+
+@routes.post("/check-cloud")
+def check_cloud_profile() -> dict[str, bool]:
+    """Check one saved provider's compute access without launching any resources."""
+    from chemrefine.cloud_provider import check_cloud
+
+    body = compute.decode_object(request.get_data())
+    if body.keys() != {"name"}:
+        raise ConfigError("Supply only the name of a saved cloud profile.")
+    check_cloud(compute.get_cloud(body["name"]))
+    return {"ok": True}
+
+
+class _Request(BaseModel):
+    """Strict request bodies with no coercion, duplicate keys or echoed inputs."""
+
+    model_config = ConfigDict(strict=True, extra="forbid", hide_input_in_errors=True)
+
+    @classmethod
+    def read(cls) -> Self:
+        """Validate the JSON before inspecting local inputs or contacting a provider."""
+        try:
+            return cls.model_validate(compute.decode_object(request.get_data()))
+        except ValidationError:
+            raise ConfigError(
+                "Invalid cloud request. Check the required fields and values."
+            ) from None
+
+
+class _Plan(_Request):
+    """Select a profile and an input directory for a fixed worker count."""
+
+    name: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
+    directory: str = Field(pattern=r"^[^\x00-\x1f]+$", max_length=4096)
+    workers: int = Field(ge=1, le=256)
+
+
+class _Launch(_Plan):
+    """The launch must carry an explicit, single-use plan approval."""
+
+    approve: str = Field(pattern=r"^[a-f0-9]{64}$")
+
+
+class _Status(_Request):
+    """Select a single local record by run ID."""
+
+    run_id: str = Field(pattern=r"^[a-f0-9]{20}$")
+
+
+class _Down(_Status):
+    """The caller must confirm termination separately from choosing the run."""
+
+    confirm: bool
+
+
+@routes.post("/plan")
+def plan() -> dict[str, Any]:
+    """Show the files, estimate and approval for a proposed cloud run."""
+    from chemrefine import cloud_run
+
+    body = _Plan.read()
+    return cloud_run.preview(body.name, body.directory, body.workers)
+
+
+@routes.post("/launch")
+def launch() -> dict[str, Any]:
+    """Submit only the exact reviewed plan."""
+    from chemrefine import cloud_run
+
+    body = _Launch.read()
+    return cloud_run.launch(body.name, body.directory, body.workers, body.approve)
+
+
+@routes.post("/status")
+def status() -> dict[str, Any]:
+    """Read the latest local snapshot of one run."""
+    from chemrefine import cloud_run
+
+    return cloud_run.status(_Status.read().run_id)
+
+
+@routes.post("/recover")
+def recover() -> dict[str, Any]:
+    """Request recovery of an existing run. Only its recorded workers are eligible."""
+    from chemrefine import cloud_run
+
+    return cloud_run.recover(_Status.read().run_id)
+
+
+@routes.post("/down")
+def down() -> dict[str, Any]:
+    """Terminate one run only on an explicit boolean confirmation."""
+    from chemrefine import cloud_run
+
+    body = _Down.read()
+    if not body.confirm:
+        raise ConfigError("Confirm termination of this run's cloud workers.")
+    return cloud_run.down(body.run_id)
+
+
+@routes.get("/runs")
+def runs() -> dict[str, Any]:
+    """List recent cloud runs for this user."""
+    from chemrefine import cloud_run
+
+    return {"runs": cloud_run.recent()}

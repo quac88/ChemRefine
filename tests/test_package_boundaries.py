@@ -214,8 +214,12 @@ def _underscored_engine_imports(tree: ast.AST) -> list[str]:
 
 #: Core files that may name an engine, each with the reason it must.
 _CORE_MAY_NAME: dict[str, str] = {
+    "compute_ibm.py": "the external IBM Runtime SDK names its distribution and account file",
+    "cloud_worker.py": "pins the bundled software extra installed on default cloud workers",
     "config_legacy.py": "translates v1.3.1's spellings into the engines that replace them, "
     "which is naming them",
+    "data/workflows.toml": "catalog titles and descriptions identify the engines taught by "
+    "the bundled examples",
     "data/agent_guide.md": "tells an agent which shipped engine serves which job, which it "
     "cannot do without their names",
 }
@@ -283,6 +287,9 @@ def _core_files() -> Iterator[tuple[str, str]]:
         if not path.is_file() or "__pycache__" in rel.parts:
             continue
         if rel.parts[0] == "engines" and len(rel.parts) > 2 and not rel.parts[1].startswith("_"):
+            continue
+        # Wheels also contain the example inputs as text. These are workflow files.
+        if rel.parts[:2] == ("data", "examples") and path.suffix == ".txt":
             continue
         if rel.parts[:3] == ("gui", "static", "vendor"):
             continue
@@ -457,6 +464,18 @@ _RAW_WRITERS: dict[tuple[str, str], str] = {
     "program, written inside the job",
     ("engines/pyscf/_runtime.py", "save_tensors"): "the tensors a calculation saves, written "
     "inside the job",
+    ("engines/qiskit/bundles.py", "write_bundle"): "the atomically published native NPZ/JSON "
+    "product, written by a worker or the standalone quantum artifact API",
+    ("engines/qiskit/cutting.py", "plan_cutting"): "temporary QPY/JSON IPC files for an "
+    "isolated planner, outside every run tree",
+    ("engines/qiskit/cutting_worker.py", "generate_plan"): "the planner's QPY/JSON response, "
+    "written inside its isolated worker",
+    ("engines/qiskit/journal.py", "RequestJournal.__init__"): "a provider journal directory, "
+    "created inside the quantum worker or standalone provider API",
+    ("engines/qiskit/journal.py", "RequestJournal._submission_claim"): "an exclusive provider "
+    "submission claim, acquired and released inside the quantum worker",
+    ("engines/qiskit/journal.py", "RequestJournal._write"): "atomic provider intent/result "
+    "records, written and fsynced inside the quantum worker",
 }
 
 
@@ -787,6 +806,13 @@ _INSIDE_THE_JOB = "a file of the job's own, asked inside the job"
 #: a run's tree while driving it.
 _RAW_ASKERS: dict[tuple[str, str], str] = {
     ("agent_tools.py", "build_structures"): _A_PERSONS_SEEDS,
+    ("engines/qiskit/aer_diagnostics.py", "aer_build_identity"): _A_MANAGED_ENVIRONMENT,
+    ("engines/qiskit/cutting.py", "plan_cutting"): "the isolated planner's temporary "
+    "response, outside every run tree",
+    ("engines/qiskit/journal.py", "read_journal"): "provider intent/result records read by "
+    "a worker or a read-only status API, without driving the pipeline",
+    ("engines/qiskit/provenance.py", "source_identity"): "the installed package's own Git "
+    "checkout metadata, not an input or a run tree",
     **dict.fromkeys(
         [
             ("agent_tools.py", "_latest_log"),

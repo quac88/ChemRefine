@@ -1,0 +1,424 @@
+"""Private compute profiles for one user, separate from projects and run outputs.
+
+Inventory is offline. A service names an account in the provider's own store.
+Only the explicit connection check needs to consult that account.
+"""
+
+from __future__ import annotations
+
+import fcntl
+import json
+import os
+import re
+import socket
+import stat
+from pathlib import Path
+from typing import Annotated, Any, Literal, NamedTuple, Self
+
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError, model_validator
+
+from chemrefine import io, slurm
+from chemrefine.errors import ConfigError, WriteRefusedError
+from chemrefine.resources import ComputeResource, HostAlias, ResourceName
+
+_NAME = r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}"
+_RESERVED = "here"
+
+
+class _Record(BaseModel):
+    """Closed schema shared by the on-disk and HTTP representations."""
+
+    model_config = ConfigDict(frozen=True, strict=True, extra="forbid", hide_input_in_errors=True)
+
+
+class Target(_Record):
+    """A machine or scheduler and the run's resource ceilings."""
+
+    name: ResourceName
+    kind: Literal["local", "slurm", "ssh", "cloud"]
+    max_cores: int = Field(gt=0)
+    max_gpus: int | None = Field(default=None, ge=0)
+    host: HostAlias | None = None
+
+    def to_resource(self, *, local: ComputeResource) -> ComputeResource:
+        """Project a saved target, applying host limits only to local execution."""
+        cpus, gpus = self.max_cores, self.max_gpus
+        if self.kind == "local":
+            cpus, gpus = local.limits(cpus, gpus)
+        return ComputeResource(name=self.name, kind=self.kind, cpus=cpus, gpus=gpus)
+
+    @model_validator(mode="after")
+    def _check_host(self) -> Self:
+        """Allow only a single SSH alias, and only for a remote machine."""
+        if (self.kind in ("ssh", "cloud")) != (self.host is not None):
+            raise ValueError("Only SSH and cloud targets require an SSH alias.")
+        return self
+
+
+class _IBMSelectors(_Record):
+    """The two references shared by provider setup and linked services."""
+
+    account: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$")
+    instance: str = Field(
+        pattern=r"^([A-Za-z0-9]([A-Za-z0-9_. -]{0,126}[A-Za-z0-9_.-])?|"
+        r"crn:v1:[A-Za-z0-9.\-_/+:]{1,505})$"
+    )
+
+    @model_validator(mode="after")
+    def _explicit_instance(self) -> Self:
+        """Require a specific instance for both setup and lookup."""
+        if self.instance.casefold() == "auto":
+            raise ValueError("Choose an explicit instance name or CRN.")
+        return self
+
+
+def validate_ibm_selectors(account: str, instance: str) -> None:
+    """Check the account and instance before setup using the saved service schema."""
+    try:
+        _IBMSelectors(account=account, instance=instance)
+    except ValidationError:
+        raise ConfigError(
+            "Provide an IBM account alias and an explicit instance name or CRN."
+        ) from None
+
+
+class Service(_IBMSelectors):
+    """A named provider account paired with one instance name or CRN."""
+
+    name: ResourceName
+    kind: Literal["ibm"]
+
+
+# Accept identifiers only, with no URL, embedded credentials, path traversal or shell syntax.
+# The cloud still verifies that the image exists in the selected region.
+_IMAGE_PART = r"[A-Za-z0-9][A-Za-z0-9_.-]*"
+_CONTAINER = rf"{_IMAGE_PART}(?:/{_IMAGE_PART})*(?::{_IMAGE_PART})?"
+_IMAGES = {
+    "aws": r"ami-[a-zA-Z0-9-]+",
+    "gcp": rf"projects/{_IMAGE_PART}/global/(?:images|machineImages)/{_IMAGE_PART}",
+    "azure": (
+        rf"{_IMAGE_PART}(?::{_IMAGE_PART}){{3}}|"
+        rf"/CommunityGalleries/{_IMAGE_PART}/Images/{_IMAGE_PART}|"
+        rf"/subscriptions/{_IMAGE_PART}/resourceGroups/{_IMAGE_PART}/providers/"
+        rf"Microsoft\.Compute/galleries/{_IMAGE_PART}/images/{_IMAGE_PART}/versions/{_IMAGE_PART}"
+    ),
+    "do": _IMAGE_PART,
+    "runpod": _CONTAINER,
+    "oci": rf"ocid1\.image\.{_IMAGE_PART}(?::{_IMAGE_PART})?",
+}
+
+
+class CloudProfile(_Record):
+    """A bounded on-demand request for one provider and region, with no credentials."""
+
+    name: ResourceName
+    kind: Literal["elastic"]
+    provider: Literal["aws", "gcp", "azure", "do", "runpod", "oci"]
+    region: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9-]{0,62}$")
+    cpus: int = Field(ge=1, le=1024)
+    memory_gb: int = Field(ge=1, le=16384)
+    accelerator: str | None = Field(None, pattern=rf"^{_NAME}$")
+    gpus: int = Field(0, ge=0, le=16)
+    max_workers: int = Field(ge=1, le=256)
+    max_minutes: int = Field(ge=1, le=1440)
+    hourly_usd: float = Field(ge=0.000001, le=100_000, allow_inf_nan=False)
+    budget_usd: float = Field(ge=0.000001, le=10_000_000, allow_inf_nan=False)
+    image_id: str | None = Field(None, min_length=1, max_length=512)
+
+    def to_resource(self) -> ComputeResource:
+        """Describe one worker without the image ID, rate, budget or any launch authority."""
+        return ComputeResource(
+            name=self.name,
+            kind=self.kind,
+            cpus=self.cpus,
+            gpus=self.gpus,
+            memory_gb=self.memory_gb,
+            accelerator=self.accelerator,
+            provider=self.provider,
+            region=self.region,
+            max_workers=self.max_workers,
+            max_minutes=self.max_minutes,
+            prepared_image=self.image_id is not None,
+        )
+
+    @model_validator(mode="after")
+    def _validate_resources(self) -> Self:
+        """Keep GPU selections consistent and accept only provider-specific image references."""
+        if (self.accelerator is None) != (self.gpus == 0):
+            raise ValueError("Specify a GPU model and a positive GPU count together.")
+        if self.provider == "runpod" and self.gpus == 0:
+            raise ValueError("Select a GPU for a RunPod profile.")
+        if self.image_id is not None:
+            image = self.image_id
+            if self.provider != "oci" and image.startswith("docker:"):
+                pattern, image = _CONTAINER, image.removeprefix("docker:")
+            else:
+                pattern = _IMAGES[self.provider]
+            if not re.fullmatch(pattern, image):
+                raise ValueError("Invalid image identifier for this provider.")
+        return self
+
+
+_Profile = Annotated[Target | Service | CloudProfile, Field(discriminator="kind")]
+_PROFILE: TypeAdapter[_Profile] = TypeAdapter(_Profile)
+
+
+class _Store(_Record):
+    """Require an explicit supported version even for an empty document."""
+
+    version: int = Field(ge=1, le=1)
+    profiles: list[_Profile]
+
+
+def decode_object(data: bytes) -> dict[str, Any]:
+    """Read a store or GUI request, rejecting duplicate keys and hiding parser inputs."""
+
+    def unique(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+        result = dict(pairs)
+        if len(result) != len(pairs):
+            raise ValueError
+        return result
+
+    try:
+        obj = json.loads(data.decode("utf-8"), object_pairs_hook=unique)
+        if not isinstance(obj, dict):
+            raise ValueError
+    except (ValueError, RecursionError):
+        raise ConfigError("Expected a JSON object with unique fields.") from None
+    return obj
+
+
+def config_directory() -> Path:
+    """Honor only an absolute XDG location, never a directory relative to the project."""
+    base = Path(os.environ.get("XDG_CONFIG_HOME", ""))
+    if not base.is_absolute():
+        base = Path.home() / ".config"
+    return base / "chemrefine"
+
+
+def _path() -> Path:
+    """Location of the versioned profile store."""
+    return config_directory() / "compute.json"
+
+
+def check_config_directory(path: Path, *, create: bool = False) -> None:
+    """Reject symlinks and directories another user could write to."""
+    if create:
+        with io.user_write(path):
+            path.mkdir(mode=0o700, parents=True, exist_ok=True)
+    info = path.lstat()
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o022:
+        raise ConfigError("Use a user-owned ChemRefine config directory writable only by you.")
+
+
+def _read(path: Path) -> dict[str, _Profile]:
+    """Read a complete snapshot. Only a missing file permits starting from scratch."""
+    try:
+        check_config_directory(path.parent)
+        info = path.lstat()
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o077:
+            raise ConfigError("Use a user-owned regular compute.json file with mode 0600.")
+        data = path.read_bytes()
+    except FileNotFoundError:
+        return {}
+    except OSError:
+        raise ConfigError("Cannot read compute.json. Check the config directory.") from None
+
+    try:
+        store = _Store.model_validate(decode_object(data))
+        profiles = {entry.name: entry for entry in store.profiles}
+        if len(profiles) != len(store.profiles) or _RESERVED in profiles:
+            raise ValueError
+    except (ValueError, ConfigError):
+        raise ConfigError("Invalid or unsupported compute.json. Check saved profiles.") from None
+    return profiles
+
+
+def _here() -> Target:
+    """Restrict the built-in CPU count to the process's affinity mask when available."""
+    try:
+        cpus = len(os.sched_getaffinity(0))
+    except (AttributeError, OSError):
+        cpus = os.cpu_count() or 1
+    return Target(name=_RESERVED, kind="local", max_cores=cpus)
+
+
+def _check_name(name: str) -> None:
+    """Validate names supplied separately from the profile, including deletions."""
+    if not isinstance(name, str) or not re.fullmatch(_NAME, name):
+        raise ConfigError("Invalid compute profile name.")
+
+
+def get_target(name: str) -> Target:
+    """Resolve a run target without consulting a provider or connecting to a host."""
+    _check_name(name)
+    if name == _RESERVED:
+        return _here()
+    entry = _read(_path()).get(name)
+    if not isinstance(entry, Target):
+        raise ConfigError("Unknown compute target. Choose a saved machine or scheduler.")
+    return entry
+
+
+def get_service(name: str) -> Service:
+    """Resolve an account reference, never its credentials."""
+    _check_name(name)
+    entry = _read(_path()).get(name)
+    if not isinstance(entry, Service):
+        raise ConfigError("Unknown compute service. Choose a saved IBM connection.")
+    return entry
+
+
+def get_cloud(name: str) -> CloudProfile:
+    """Read a saved elastic request without contacting SkyPilot or a cloud provider."""
+    _check_name(name)
+    entry = _read(_path()).get(name)
+    if not isinstance(entry, CloudProfile):
+        raise ConfigError("Unknown cloud profile. Choose a saved elastic compute profile.")
+    return entry
+
+
+class ServiceReference(NamedTuple):
+    """An engine service name and provider type, with no private account selectors."""
+
+    name: str
+    kind: str
+
+
+class ResourceInventory(NamedTuple):
+    """One offline snapshot. Services have names but cannot serve as compute targets."""
+
+    resources: tuple[ComputeResource, ...]
+    services: tuple[ServiceReference, ...]
+    sbatch: bool
+
+
+def _current_host() -> ComputeResource:
+    """Use CPU affinity and explicit GPU allocation only, never best-effort GPU guesses."""
+    return ComputeResource(
+        name=_RESERVED, kind="local", cpus=_here().max_cores, gpus=slurm.inherited_gpu_count()
+    )
+
+
+def _project(profile: Target | CloudProfile, here: ComputeResource) -> ComputeResource:
+    """Normalize each profile using the same host observation."""
+    if isinstance(profile, CloudProfile):
+        return profile.to_resource()
+    return profile.to_resource(local=here)
+
+
+def get_resource(name: str) -> ComputeResource:
+    """Return an immutable worker description without contacting a service or scheduler."""
+    _check_name(name)
+    here = _current_host()
+    if name == _RESERVED:
+        return here
+    entry = _read(_path()).get(name)
+    if not isinstance(entry, (Target, CloudProfile)):
+        raise ConfigError("Unknown compute target. Choose a saved resource, not a service.")
+    return _project(entry, here)
+
+
+def resource_inventory() -> ResourceInventory:
+    """List worker limits and service names. No credential, GPU, network or queue queries."""
+    here = _current_host()
+    workers = [here]
+    services = []
+    for profile in _read(_path()).values():
+        if isinstance(profile, Service):
+            services.append(ServiceReference(profile.name, profile.kind))
+        else:
+            workers.append(_project(profile, here))
+    return ResourceInventory(tuple(workers), tuple(services), slurm.sbatch_available())
+
+
+def _inventory(profiles: dict[str, _Profile]) -> dict[str, Any]:
+    """Describe the exact snapshot read or written, keeping local detection separate."""
+    here = _here()
+    targets = [here.model_dump()]
+    services: list[dict[str, Any]] = []
+    clouds: list[dict[str, Any]] = []
+    for entry in profiles.values():
+        if isinstance(entry, Target):
+            targets.append(entry.model_dump())
+        elif isinstance(entry, Service):
+            services.append(entry.model_dump())
+        else:
+            clouds.append(entry.model_dump())
+    return {
+        "targets": targets,
+        "services": services,
+        "clouds": clouds,
+        "machine": {
+            "hostname": socket.gethostname(),
+            "cpus": here.max_cores,
+            "slurm": slurm.sbatch_available(),
+        },
+    }
+
+
+def inventory() -> dict[str, Any]:
+    """Return local capabilities and saved connections without creating files."""
+    return _inventory(_read(_path()))
+
+
+def _update(name: str, entry: list[_Profile] | None) -> dict[str, Any]:
+    """Serialize edits across processes on a stable lock file, then replace atomically."""
+    if name == _RESERVED:
+        raise ConfigError("The built-in target cannot be changed.")
+    path = _path()
+    try:
+        with io.user_write(path):
+            check_config_directory(path.parent, create=True)
+            flags = os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW
+            with os.fdopen(os.open(path.with_suffix(".lock"), flags, 0o600), "r+b") as lock:
+                fcntl.flock(lock, fcntl.LOCK_EX)
+                profiles = _read(path)
+                if entry is None:
+                    if profiles.pop(name, None) is None:
+                        raise ConfigError("Unknown compute profile. Refresh the list.")
+                else:
+                    for item in entry:
+                        if item.name in profiles or item.name == _RESERVED:
+                            raise ConfigError("That profile name is already in use.")
+                        profiles[item.name] = item
+                store = _Store(version=1, profiles=list(profiles.values()))
+                io.atomic_write(path, store.model_dump_json(indent=2).encode(), mode=0o600)
+    except WriteRefusedError:
+        raise ConfigError("Cannot save compute.json. Check permissions and free space.") from None
+    return _inventory(profiles)
+
+
+def add(payload: object) -> dict[str, Any]:
+    """Create a profile without replacing any existing binding or echoing invalid fields."""
+    try:
+        entry = _PROFILE.validate_python(payload)
+    except ValidationError:
+        raise ConfigError(
+            "Invalid compute profile. Check the name, required fields and limits. "
+            "Use saved account names only. Never enter a key or token."
+        ) from None
+    return _update(entry.name, [entry])
+
+
+def remove(name: str) -> dict[str, Any]:
+    """Forget a local reference without changing any provider account or running job."""
+    _check_name(name)
+    return _update(name, None)
+
+
+def add_hosts(prefix: str, aliases: list[str], cpus: int, gpus: int) -> list[str]:
+    """Register a complete set of SSH aliases in one locked profile-store transaction."""
+    if not 1 <= len(aliases) <= 256 or len({a.casefold() for a in aliases}) != len(aliases):
+        raise ConfigError("Expected 1 to 256 distinct SSH aliases.")
+    try:
+        entries = [
+            Target(
+                name=f"{prefix}-{i:03d}", kind="cloud", host=alias, max_cores=cpus, max_gpus=gpus
+            )
+            for i, alias in enumerate(aliases)
+        ]
+    except ValidationError:
+        raise ConfigError("Invalid SSH alias, profile prefix or resource limits.") from None
+    _update(entries[0].name, list(entries))
+    return [entry.name for entry in entries]

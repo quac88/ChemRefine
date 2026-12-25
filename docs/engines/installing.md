@@ -1,8 +1,8 @@
 # Installing engines & backends
 
 ORCA and Q-Chem are programs you install yourself and point ChemRefine at with
-`executables:`. Everything else — the machine-learned potentials and PySCF — is a Python
-stack, and ChemRefine can install it for you.
+`executables:`. Everything else — the machine-learned potentials, PySCF and Qiskit —
+is a Python stack, and ChemRefine can install it for you.
 
 ## One environment, or one per backend
 
@@ -55,7 +55,7 @@ first (or let the extra resolve the default build). FAIRChem's default checkpoin
 deliberately share one, because the GPU extra is a strict superset and two would duplicate
 a large libcint/libxc tree for nothing.
 
-`task_name` is the only key that selects a backend. To run a model you fine-tuned
+For MLIP engines, `task_name` is the only key that selects a backend. To run a model you fine-tuned
 yourself, name the library that trained it and point `model_path` at the checkpoint —
 there is no `custom_<library>` task for any of them.
 
@@ -144,11 +144,96 @@ backends:
 
 <!-- chemrefine:extras -->
 
-`[server]` is flask + waitress — the ExtOpt HTTP server — and every backend extra pulls it
-in. `[gui]` is the [workflow builder](../workflow/builder.md), `[mcp]` and `[agent]` the
+`[server]` is flask + waitress — the ExtOpt HTTP server — and MLIP and PySCF extras
+pull it in. `[gui]` is the [workflow builder](../workflow/builder.md), `[mcp]` and `[agent]` the
 two [AI agent](../workflow/agents.md) routes; `[dev]`, `[docs]` and `[test]` are for
 working on ChemRefine itself. `[pyscf-gpu]` targets CUDA 12 — CUDA-11 hosts swap in the
 `-cuda11x` wheels.
+
+## Qiskit Nature
+
+Install the molecular stack directly or provision its managed backend:
+
+```bash
+pip install "chemrefine[qiskit]"
+# From a source checkout: pip install -e ".[qiskit]"
+chemrefine backends install qiskit
+```
+
+The integral-input API can use `[qiskit-core]` without PySCF. It declares Qiskit
+`>=1.4,<2.6`, Nature `>=0.8,<0.9`, Algorithms `>=0.4,<0.5` and SciPy `>=1.13.0`.
+`[qiskit]` adds the PySCF adapter for XYZ-driven calculations. Optional providers
+have separate extras and managed backend names:
+
+| Managed backend / extra | Additional provider requirements | Base profile |
+| --- | --- | --- |
+| `qiskit-aer` | CPU Aer `>=0.17,<0.18` | `qiskit` |
+| `qiskit-fermionic` | Qiskit `>=2.5,<2.6`, ffsim `>=0.0.84,<0.0.85`, Fermions `>=0.1,<0.2`, Addon SQD `>=0.13.1,<0.14` | `qiskit-aer` |
+| `qiskit-runtime` | IBM Runtime `>=0.50,<0.51`, Mitigation `>=0.1.1,<0.2`, Samplomatic `>=0.21,<0.22` | `qiskit-aer` |
+| `qiskit-cutting` | Addon Cutting `>=0.10,<0.11` | `qiskit-aer` |
+| `qiskit-rdm` | CVXPY `>=1.6.5,<2`, SCS `>=3.2.7.post2,<4` | `qiskit` |
+| `qiskit-toolkit` | Fermionic, Runtime, cutting and RDM providers together | Their complete dependency sets |
+| `qiskit-resources` | OpenFermion resources `>=1.8.1,<2`, Qualtran `>=0.7.0,<0.8`; Python `>=3.12` | `qiskit` |
+
+Install a profile with `pip install "chemrefine[PROFILE]"` or
+`chemrefine backends install PROFILE`. The component graph selects the smallest
+profile containing all consumed providers; separately provisioned interpreters
+cannot be combined into one worker. `options.backend_python` can name a compatible
+custom interpreter. Provision resource estimation separately with
+`chemrefine backends install qiskit-resources --python 3.12`.
+
+The `statevector` and `basic_backend` estimators need the core molecular stack;
+`aer_statevector` and `aer_shots` need Aer. These all execute locally. IBM hardware
+uses the separate [Runtime provider](qiskit-runtime.md). See the
+[support status](qiskit-status.md) for method restrictions and unverified hardware paths.
+
+### Aer CUDA: working paths and known failures
+
+GPU simulation needs a CUDA-enabled Aer build within `>=0.17,<0.18`. CPU Aer and
+GPU wheels share the `qiskit_aer` import directory, so use one distribution per
+environment. The older `qiskit-aer-gpu==0.15.1` wheel is outside this range and
+was found incompatible with Qiskit 2.5. A tested Linux alternative is Conda Forge's
+CUDA build of Aer 0.17.2:
+
+```bash
+conda create -n chemrefine-cuda -c conda-forge python=3.12 'qiskit-aer=0.17.2=*cuda*' cuda-version=12
+conda activate chemrefine-cuda
+python -m pip install -e '.[qiskit-toolkit]'
+python -m pip check
+python -c 'from qiskit_aer import AerSimulator; print(AerSimulator().available_devices())'
+```
+
+The Conda distribution satisfies the pip Aer requirement; do not force-reinstall
+CPU Aer over it. Verify an actual GPU circuit and requested method before scheduling
+production work. See the [Aer build instructions](https://github.com/Qiskit/qiskit-aer/blob/main/CONTRIBUTING.md)
+for other compatible builds.
+
+Local validation covered statevector and density-matrix GPU simulation. Some
+tensor-network sampling workloads failed with `CUTENSORNET_STATUS_INTERNAL_ERROR`
+and unusable shot memory. Explicitly choose statevector or density matrix within
+its memory budget for affected workloads; ChemRefine preserves the provider failure
+and does not replace the configured method automatically.
+
+Set `device: cuda`, select a CUDA-capable estimator or sampler, and supply a GPU
+budget (`max_gpus: 1` for local dispatch or a GPU-requesting SLURM header). A custom
+worker must use compatible SDKs and the same ChemRefine source/version as the
+orchestrator. CUDA Aer is a classical simulator; hardware submission uses Runtime.
+
+### Keep the executing environment with the checkpoint
+
+Record package versions from the worker interpreter that ran the calculation:
+
+```bash
+python -m pip check
+python -m pip freeze > checkpoint-python-packages.txt
+python -c 'import platform, sys; print(sys.version); print(platform.platform())' > checkpoint-platform.txt
+# Retain native package builds for a Conda CUDA environment:
+conda list --explicit > checkpoint-conda-explicit.txt
+```
+
+Preserve the ChemRefine revision, GPU/driver identity, execution options and seeds
+alongside [integral and bound-circuit checkpoints](qiskit-checkpoints.md). Package
+inventories alone cannot reconstruct the prepared Hamiltonian or uncommitted source.
 
 ## FAIRChem model access
 

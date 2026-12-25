@@ -25,6 +25,7 @@ import secrets
 import shutil
 import signal
 import socket
+import stat
 import subprocess
 import time
 from collections.abc import Callable, Collection, Iterable
@@ -32,8 +33,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TextIO
 
-from chemrefine import ids, io, job_log
+from chemrefine import _decisions, _ownership, ids, io, job_log
 from chemrefine.errors import CacheError, ConfigError, JobSubmissionError
+from chemrefine.hardware_access import worker_environment
 from chemrefine.slurm.script import array_fallback_log, sbatch_literal
 from chemrefine.throttle import GpuBudget, StallDeadline
 
@@ -195,7 +197,16 @@ def _inherited_devices() -> tuple[str, ...] | None:
     raw = os.environ.get("CUDA_VISIBLE_DEVICES")
     if raw is None:
         return None
-    return tuple(token for token in (part.strip() for part in raw.split(",")) if token)
+    # A repeated token still names one slot. The -1 sentinel hides everything
+    # after it, which must stay hidden when a child receives just one token.
+    devices: dict[str, None] = {}
+    for part in raw.split(","):
+        device = part.strip()
+        if device == "-1":
+            break
+        if device:
+            devices[device] = None
+    return tuple(devices)
 
 
 @functools.lru_cache(maxsize=1)
@@ -233,6 +244,12 @@ def _detected_devices() -> tuple[str, ...]:
     mig = [ln for ln in lines if ln.startswith("MIG")]
     gpus = [ln for ln in lines if ln.startswith("GPU")]
     return _index_tokens(max(1, len(mig) or len(gpus)))
+
+
+def inherited_gpu_count() -> int | None:
+    """Count explicitly granted slots without device discovery or revealing their IDs."""
+    devices = _inherited_devices()
+    return None if devices is None else len(devices)
 
 
 def resolve_gpu_budget(configured: int | None, *, local: bool) -> GpuBudget:
@@ -325,7 +342,7 @@ def _submit_local(script_path: str | Path, *, env: dict[str, str] | None = None)
             ["bash", str(script_path)],  # noqa: S607
             stdout=out_handle,
             stderr=err_handle,
-            env={**os.environ, **env} if env else None,
+            env=worker_environment(env),
             start_new_session=True,
         )
         stack.pop_all()
@@ -333,6 +350,12 @@ def _submit_local(script_path: str | Path, *, env: dict[str, str] | None = None)
     _LOCAL_PROCS[job_id] = (proc, out_handle, err_handle)
     logger.info("launched %s locally as job %s (pid %s)", script_path, job_id, proc.pid)
     return job_id
+
+
+def local_pid(job_id: str) -> int | None:
+    """Return the live registry's process ID for a local receipt, if known."""
+    entry = _LOCAL_PROCS.get(job_id)
+    return entry[0].pid if entry is not None else None
 
 
 def _local_is_finished(job_id: str) -> bool:
@@ -494,6 +517,14 @@ def lease_path(step_dir: Path) -> Path:
     return ids.cache_dir(step_dir) / ACTIVE_JOBS_NAME
 
 
+def _lease_row(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    """Do not let a second job ID, host, or PID silently replace the original."""
+    row = dict(pairs)
+    if len(row) != len(pairs):
+        raise ValueError("duplicate lease field")
+    return row
+
+
 def load_leases(step_dir: Path) -> list[JobLease]:
     """The leases recorded under ``step_dir`` (``[]`` when none were).
 
@@ -510,16 +541,27 @@ def load_leases(step_dir: Path) -> list[JobLease]:
     """
     path = lease_path(step_dir)
     try:
-        raw = json.loads(path.read_text(encoding="utf-8"))
-        return [
-            JobLease(
-                str(r["id"]),
-                str(r["host"]),
-                _recorded_pid(r.get("pid")),
-                _recorded_namespace(r.get("pidns")),
+        if not stat.S_ISREG(path.lstat().st_mode):
+            raise ValueError("expected a regular lease file")
+        raw = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=_lease_row)
+        if not isinstance(raw, list):
+            raise TypeError("expected a list of job leases")
+        leases = []
+        seen: set[str] = set()
+        for row in raw:
+            job_id, host = row["id"], row["host"]
+            if not all(isinstance(s, str) and s and s.strip() == s for s in (job_id, host)):
+                raise TypeError("expected a job ID and host as nonempty strings")
+            if job_id in seen:
+                raise ValueError("duplicate job lease")
+            seen.add(job_id)
+            lease = JobLease(
+                job_id, host, _recorded_pid(row.get("pid")), _recorded_namespace(row.get("pidns"))
             )
-            for r in raw
-        ]
+            if not lease.local and (lease.pid is not None or lease.namespace is not None):
+                raise ValueError("scheduler lease carries a local process identity")
+            leases.append(lease)
+        return leases
     except FileNotFoundError:
         return []
     except OSError as e:
@@ -529,7 +571,7 @@ def load_leases(step_dir: Path) -> list[JobLease]:
             f"unreadable job lease at {path}: {e.strerror or e} — restore read access, or "
             f"delete it if the run that wrote it is known dead"
         ) from e
-    except (ValueError, KeyError, TypeError, AttributeError) as e:
+    except (ValueError, KeyError, TypeError, RecursionError) as e:
         raise CacheError(
             f"corrupt job lease at {path}: {e!r} — delete it if the run that wrote it is known dead"
         ) from e
@@ -564,7 +606,10 @@ def _write_leases(path: Path, leases: list[JobLease]) -> None:
         | ({} if j.namespace is None else {"pidns": j.namespace})
         for j in leases
     ]
-    io.write_tree_file(path, json.dumps(rows), atomic=True)
+    # A submission may already be live. Persist the receipt and run cleanup
+    # even if the optional planner failed. Python still checks the staged file.
+    with _decisions.using(None):
+        io.write_tree_file(path, json.dumps(rows), atomic=True)
 
 
 def lease_batch(step_dir: Path) -> str:
@@ -613,8 +658,8 @@ def record_leases(step_dir: Path, job_ids: Iterable[str], *, batch: str | None) 
     namespace = pid_namespace()
     leases = [JobLease(batch, host)] if batch is not None else []
     leases += [
-        JobLease(j, host, _LOCAL_PROCS[j][0].pid, namespace)
-        if j in _LOCAL_PROCS
+        JobLease(j, host, pid, namespace)
+        if (pid := local_pid(j)) is not None
         else JobLease(j, host)
         for j in job_ids
     ]
@@ -747,6 +792,7 @@ def submit(
                 *_logged(sbatch_literal(runlog), sbatch_literal(errlog)),
                 str(script_path),
             ],
+            env=worker_environment(),
             capture_output=True,
             text=True,
             check=True,
@@ -871,16 +917,29 @@ def poll_jobs(
     # A row is the job's id and, when names were asked for, the rest of the line.
     queued = [row.split(maxsplit=1) for row in map(str.strip, result.stdout.splitlines()) if row]
     running = [row[0] for row in queued]
+    active: set[str] = set()
     for jid in scheduled:
         if jid in batches:
             mine = {row[0] for row in queued if row[-1].endswith(_name_tail(jid))}
         else:
             mine = {line for line in running if line == jid or line.startswith(f"{jid}_")}
         if mine:
-            rows |= mine
+            active |= mine
         else:
             done.add(jid)
-    return QueueState(frozenset(done), frozenset(rows))
+    if _decisions.current() is not None:
+        # Keep duplicate queue rows and opaque tags by occurrence. Names never
+        # leave the query unless a tag is requested.
+        keys = tuple(sorted(scheduled))
+        evidence = _ownership.QueueRows(keys, tuple((row[0], row[-1]) for row in queued))
+        _decisions.choose(
+            evidence,
+            (
+                [i for i, jid in enumerate(keys) if jid in done],
+                [i for i, jid in enumerate(running) if jid in active],
+            ),
+        )
+    return QueueState(frozenset(done), frozenset(rows | active))
 
 
 def finished_jobs(job_ids: Collection[str], *, squeue_cmd: str = "squeue") -> set[str]:
@@ -928,12 +987,21 @@ def wait_for_jobs(
     while pending:
         state = poll(pending)
         remaining = pending - state.finished
-        if not remaining:
-            return
-        # A poll that never reached the scheduler carries the last known rows forward, so it
-        # compares equal and cannot be mistaken for the queue moving.
+        # A failed poll carries the last known rows forward and cannot
+        # count as progress merely because the scheduler stopped answering.
         seen = rows if state.rows is None else state.rows
-        if remaining != pending or seen != rows:
+        observation = _ownership.WaitState(
+            bool(remaining), remaining != pending, state.rows is not None, state.rows != rows
+        )
+        expected = "waiting"
+        if not remaining:
+            expected = "finished"
+        elif remaining != pending or seen != rows:
+            expected = "progress"
+        route = _decisions.choose(observation, expected)
+        if route == "finished":
+            return
+        if route == "progress":
             deadline.progress()
         pending, rows = remaining, seen
         deadline.check(f"{len(pending)} job(s) to finish: {sorted(pending)}")
@@ -957,10 +1025,8 @@ def submit_array(
     sbatch splits that on commas, so a comma in the output path would truncate the
     variable and every task would read a manifest that does not exist; the argument
     channel reserves no character. ``%max_concurrent`` is the scheduler-enforced concurrency cap
-    (the caller computes this chunk's *share* of ``max_cores // PAL``, so all
-    of a step's arrays together respect the same core budget the per-job
-    throttler enforces — a per-array limit alone would grant it once per
-    chunk). The log a task writes to before it has redirected itself is named on the
+    (the caller divides available CPU and GPU slots among the arrays in
+    the current group). The log a task writes to before it has redirected itself is named on the
     command line, as a job's two logs are (:func:`_logged`). Raises
     :class:`~chemrefine.errors.JobSubmissionError` like :func:`submit`.
     There is no local fallback — the engine only takes this path under SLURM.
@@ -979,6 +1045,7 @@ def submit_array(
                 str(script_path),
                 str(manifest),
             ],
+            env=worker_environment(),
             capture_output=True,
             text=True,
             check=True,

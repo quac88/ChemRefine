@@ -18,7 +18,7 @@ Three ideas shape the rest, and everything below is a consequence of one of them
 ## Module layering
 
 ```
-cli → recovery → pipeline → step → {cache, filtering}
+cli → recovery → pipeline → step → {cache, filtering, input_files}
                                   → nms (a peer of step, not a leaf under it:
                                          it drives its own two rounds through
                                          lifecycle, cache, attempts, filtering, io)
@@ -61,6 +61,11 @@ under `WriteRefusedError`, the class `OutputTreeError` specialises.
 `test_the_run_tree_is_written_only_through_io` keeps the boundary honest, and lists by
 function each writer that stands in neither net — a process inside a job, the build of
 a managed environment. Engines receive a focused `StepContext`, never the whole `Config`.
+
+`input_files` resolves engine-declared file options against the configuration
+folder and preserves authored references for portable fingerprints. Engines enumerate
+any manifest payloads; the cache hashes these named files without interpreting the
+engine's formats. See [Declared Input Files](../api/input_files.md).
 
 ## Entry points
 

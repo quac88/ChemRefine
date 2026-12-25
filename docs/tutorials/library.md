@@ -1,0 +1,49 @@
+# Workflow library
+
+Start from an example that ships with your installation. Search by molecule, method,
+engine or DOI in **Workflow library** in the [local GUI](../workflow/builder.md).
+Filter by engine or choose **Paper examples** to see entries with citations. Check the
+included files, enter a new folder on the displayed host and select **Copy and open in builder**.
+
+## Find and copy a workflow
+
+For a single-point energy of water, search for PySCF and copy the matching workflow.
+
+```bash
+chemrefine workflows list --query "water pyscf"
+chemrefine workflows copy pyscf-water water-study
+chemrefine validate water-study/input.yaml
+chemrefine resume water-study/input.yaml --compute here --dry-run
+```
+
+The copy includes the YAML, starting structures and templates. Choose a directory that
+doesn't exist yet under a writable parent. These commands leave existing work alone and
+submit no calculations. Before running, review [the templates](../internals/security.md),
+set a writable scratch path (or remove `scratch_dir` to use the output tree), install the
+[required engines](../engines/installing.md) and select a [compute profile](../running/compute.md).
+
+## Bundled workflows
+
+This table uses the same catalog as `chemrefine workflows list --json`. **CUDA** marks
+a GPU request reported by the engine’s options model. A dash leaves hardware requirements to the
+selected engines and templates. The source links identify cited studies. **Example**
+marks an entry without a publication listed in the catalog.
+
+<!-- chemrefine:workflows -->
+
+## Use the library from Python
+
+`search` matches all query words regardless of case. `load` returns metadata for one
+workflow. Supply a version to require that exact revision in the installed library.
+
+```python
+from pathlib import Path
+from chemrefine import workflows
+
+for item in workflows.search("water pyscf"):
+    print(item["id"], item["version"], item["engines"])
+
+study = workflows.load("pyscf-water", version="1.0.0")
+path = workflows.copy_workflow(study["id"], Path("water-python"), version=study["version"])
+print(path)  # path to the copied input.yaml
+```

@@ -1,0 +1,10 @@
+[workspace]
+members = ["chemrefine-core", "chemrefine-python"]
+default-members = ["chemrefine-core"]
+resolver = "2"
+
+[workspace.package]
+edition = "2021"
+license = "AGPL-3.0-or-later"
+publish = false
+version = "0.1.0"

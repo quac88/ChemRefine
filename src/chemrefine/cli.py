@@ -41,21 +41,33 @@ Legacy v1.3.1 flag-style invocations (``chemrefine CONFIG --rebuild_cache N``,
 
 Every run command takes ``--maxcores INT`` / ``--maxgpus INT``, which override
 ``max_cores`` / ``max_gpus`` in the YAML, and ``--dry-run``, which loads and
-validates the config without executing. ``-v`` is the one global flag and goes
+validates the config without executing. For actions that may submit jobs,
+``--compute NAME`` selects a private target and caps the resulting budgets.
+``-v`` is the one global flag and goes
 before the subcommand; it turns on debug logging.
 """
 
 from __future__ import annotations
 
 import logging
+from importlib import import_module
 from pathlib import Path
-from typing import TYPE_CHECKING, Annotated
+from pkgutil import iter_modules
+from typing import TYPE_CHECKING, Annotated, Any
 
 import typer
+from typer.core import TyperGroup
 from typer.main import get_group
 
-from chemrefine import __version__, cli_legacy
+from chemrefine import __version__, cli_legacy, history_commands
+from chemrefine.cloud_commands import app as cloud_app
+from chemrefine.compute_commands import app as compute_app
+from chemrefine.compute_commands import workflows_app
 from chemrefine.errors import ChemRefineError, refusal_text
+from chemrefine.pool_commands import app as pool_app
+from chemrefine.remote_commands import app as remote_app
+from chemrefine.sharing_commands import app as share_app
+from chemrefine.tofu_commands import app as tofu_app
 
 if TYPE_CHECKING:
     from chemrefine.config import Config
@@ -146,6 +158,8 @@ def _dispatch(
     maxgpus: int | None,
     target: str | None,
     dry_run: bool,
+    allow_hardware: str | None = None,
+    compute: str | None = None,
 ) -> int:
     """Load the config, then either describe the would-be execution (``--dry-run``) or run it.
 
@@ -159,6 +173,10 @@ def _dispatch(
     """
     try:
         config = _load(config_path, maxcores=maxcores, maxgpus=maxgpus)
+        if compute is not None:
+            from chemrefine.compute_run import bind_compute
+
+            config = bind_compute(config, compute)
         if target is not None:
             # Resolved here, once, before the dry-run branch: `--dry-run` promises to
             # validate, and it echoed a target no step matched as though it would run —
@@ -168,7 +186,12 @@ def _dispatch(
 
             resolve_target(config, target)
         if dry_run:
+            from chemrefine.engines.api import preview_work
+
+            notes = preview_work(config)
             typer.echo(f"[dry-run] action={action_name}")
+            if compute is not None:
+                typer.echo(f"[dry-run] compute={compute} dispatch={config.dispatch}")
             typer.echo(f"[dry-run] output_dir={config.output_dir}")
             typer.echo(f"[dry-run] max_cores={config.max_cores}")
             typer.echo(
@@ -179,12 +202,17 @@ def _dispatch(
                     f"[dry-run] step {step_cfg.step}: "
                     f"{step_cfg.dir_name()} engine={step_cfg.engine} op={step_cfg.operation}"
                 )
+                if step_cfg.step in notes:
+                    typer.echo(f"[dry-run]   {notes[step_cfg.step]}")
             if target is not None:
                 typer.echo(f"[dry-run] target step: {target}")
             return 0
+        from chemrefine import execution
+        from chemrefine.hardware_access import allow_hardware as hardware_permission
         from chemrefine.recovery import Action
 
-        return execute(config, Action(action_name), target=target)
+        with execution.selected(compute), hardware_permission(allow_hardware):
+            return execute(config, Action(action_name), target=target)
     except ChemRefineError as e:
         logger.error("%s", refusal_text(e))
         raise typer.Exit(code=e.exit_code) from e
@@ -209,11 +237,23 @@ MaxGpusOpt = Annotated[
     # auto-resolve).
     typer.Option("--maxgpus", help="Override max_gpus from the YAML."),
 ]
+ComputeOpt = Annotated[
+    str | None,
+    typer.Option("--compute", help="Use a named local or Slurm target and its resource limits."),
+]
 DryRunOpt = Annotated[
     bool,
     typer.Option(
         "--dry-run",
         help="Validate the config and describe actions; do not execute.",
+    ),
+]
+HardwareOpt = Annotated[
+    str | None,
+    typer.Option(
+        "--allow-hardware",
+        metavar="BACKEND",
+        help="Allow submissions to this exact device for this invocation. May incur charges.",
     ),
 ]
 TargetArg = Annotated[
@@ -228,11 +268,20 @@ def run(
     maxcores: MaxCoresOpt = None,
     maxgpus: MaxGpusOpt = None,
     dry_run: DryRunOpt = False,
+    allow_hardware: HardwareOpt = None,
+    compute: ComputeOpt = None,
 ) -> None:
     """Run the full pipeline from step 1, invalidating any existing cache."""
     raise typer.Exit(
         _dispatch(
-            "run", config_path, maxcores=maxcores, maxgpus=maxgpus, target=None, dry_run=dry_run
+            "run",
+            config_path,
+            maxcores=maxcores,
+            maxgpus=maxgpus,
+            target=None,
+            dry_run=dry_run,
+            allow_hardware=allow_hardware,
+            compute=compute,
         )
     )
 
@@ -243,11 +292,20 @@ def resume(
     maxcores: MaxCoresOpt = None,
     maxgpus: MaxGpusOpt = None,
     dry_run: DryRunOpt = False,
+    allow_hardware: HardwareOpt = None,
+    compute: ComputeOpt = None,
 ) -> None:
     """Resume the pipeline, hitting the on-disk cache for unchanged steps."""
     raise typer.Exit(
         _dispatch(
-            "resume", config_path, maxcores=maxcores, maxgpus=maxgpus, target=None, dry_run=dry_run
+            "resume",
+            config_path,
+            maxcores=maxcores,
+            maxgpus=maxgpus,
+            target=None,
+            dry_run=dry_run,
+            allow_hardware=allow_hardware,
+            compute=compute,
         )
     )
 
@@ -311,11 +369,20 @@ def rerun(
     maxcores: MaxCoresOpt = None,
     maxgpus: MaxGpusOpt = None,
     dry_run: DryRunOpt = False,
+    allow_hardware: HardwareOpt = None,
+    compute: ComputeOpt = None,
 ) -> None:
     """Redo one whole step from scratch (default: latest); the others resume."""
     raise typer.Exit(
         _dispatch(
-            "rerun", config_path, maxcores=maxcores, maxgpus=maxgpus, target=target, dry_run=dry_run
+            "rerun",
+            config_path,
+            maxcores=maxcores,
+            maxgpus=maxgpus,
+            target=target,
+            dry_run=dry_run,
+            allow_hardware=allow_hardware,
+            compute=compute,
         )
     )
 
@@ -327,6 +394,8 @@ def rerun_errors(
     maxcores: MaxCoresOpt = None,
     maxgpus: MaxGpusOpt = None,
     dry_run: DryRunOpt = False,
+    allow_hardware: HardwareOpt = None,
+    compute: ComputeOpt = None,
 ) -> None:
     """Re-attempt one step's pending failed jobs (default: latest), then continue the run."""
     raise typer.Exit(
@@ -337,6 +406,8 @@ def rerun_errors(
             maxgpus=maxgpus,
             target=target,
             dry_run=dry_run,
+            allow_hardware=allow_hardware,
+            compute=compute,
         )
     )
 
@@ -595,6 +666,13 @@ backends_app = typer.Typer(
     help="Manage per-backend environments (one managed env per backend extra).",
 )
 app.add_typer(backends_app, name="backends")
+app.add_typer(compute_app, name="compute")
+app.add_typer(cloud_app, name="cloud")
+app.add_typer(workflows_app, name="workflows")
+app.add_typer(pool_app, name="pool")
+app.add_typer(remote_app, name="remote")
+app.add_typer(tofu_app, name="tofu")
+app.add_typer(share_app, name="share")
 
 
 @backends_app.command("install")
@@ -682,6 +760,37 @@ def backends_path(
 # ---------------------------------------------------------------------------
 # Legacy (v1.3.1) flag-style CLI → subcommand translation
 # ---------------------------------------------------------------------------
+
+
+class _EngineCommands(TyperGroup):
+    """Load a plugin's optional commands only when its subgroup is selected."""
+
+    def parse_args(self, ctx: Any, args: list[str]) -> list[str]:
+        """Import the command definitions without making top-level help load the SDK stack."""
+        module = import_module(f"chemrefine.engines.{self.name}.commands")
+        self.commands = get_group(module.app).commands
+        return super().parse_args(ctx, args)
+
+
+def _register_engine_commands() -> None:
+    """Discover opt-in command groups alongside the bundled engine packages."""
+    root = Path(__file__).parent / "engines"
+    for package in iter_modules([str(root)]):
+        if (
+            package.ispkg
+            and not package.name.startswith("_")
+            and any(mod.name == "commands" for mod in iter_modules([str(root / package.name)]))
+        ):
+            app.add_typer(
+                typer.Typer(cls=_EngineCommands, no_args_is_help=True),
+                name=package.name,
+                help=f"Inspect {package.name} devices, workloads and results.",
+            )
+
+
+_register_engine_commands()
+app.command("history")(history_commands.history)
+app.command("reconcile")(history_commands.reconcile)
 
 SUBCOMMANDS: frozenset[str] = frozenset(get_group(app).commands)
 """Every subcommand and command group, spelled as Typer spells them.

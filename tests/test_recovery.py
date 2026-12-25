@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import fnmatch
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from pathlib import Path
+from typing import assert_never
 
 import pytest
 from ase import Atoms
@@ -14,6 +15,7 @@ from chemrefine.config import Config, StepConfig
 from chemrefine.errors import ChemRefineError, ConfigError
 from chemrefine.recovery import Action, execute, invalidate_step, resolve_target
 from chemrefine.state import FailureKind
+from chemrefine.step import RunPlan, StepMode
 
 
 def _seeded_config(tmp_path: Path, steps: list[StepConfig]) -> Config:
@@ -72,6 +74,128 @@ def test_resolve_target_missing_raises(tmp_path: Path):
 # ---------------------------------------------------------------------------
 # execute
 # ---------------------------------------------------------------------------
+
+
+def _plan_config(size: int, nms: int | None) -> Config:
+    """A named workflow for dispatcher tests that never reach the filesystem or an engine."""
+    return Config(
+        steps=[
+            StepConfig(step=i, name=f"s{i}", engine="orca", operation="freq", nms=i == nms)
+            for i in range(1, size + 1)
+        ]
+    )
+
+
+def plan_cases() -> Iterator[tuple[Config, Action, int | None]]:
+    """Every resolved action and legal target for workflows of one through eight steps."""
+    for size in range(1, 9):
+        for action in Action:
+            if not action.takes_target:
+                yield _plan_config(size, None), action, None
+                continue
+            for target in range(1, size + 1):
+                nms = target if action is Action.REBUILD_NMS else None
+                yield _plan_config(size, nms), action, target
+
+
+def capture_plan(
+    cfg: Config, action: Action, target: str | int | None = None
+) -> tuple[tuple[int, ...], RunPlan]:
+    """Observe the real dispatcher up to the pipeline boundary, checking effect order."""
+    from unittest.mock import MagicMock, call, patch
+
+    from chemrefine import pipeline, recovery
+
+    effects = MagicMock()
+    effects.ledger.return_value = []
+    with (
+        patch.object(pipeline, "run_lock", effects.lock),
+        patch.object(recovery.execution, "recording"),
+        patch.object(pipeline, "require_no_live_jobs", effects.fence),
+        patch.object(cache, "load_failure_records", effects.ledger),
+        patch.object(recovery, "invalidate_step", effects.discard),
+        patch.object(pipeline, "run", effects.run),
+    ):
+        try:
+            assert execute(cfg, action, target) == 0
+        except ConfigError:
+            effects.ledger.assert_not_called()
+            effects.discard.assert_not_called()
+            effects.run.assert_not_called()
+            raise
+
+    effects.run.assert_called_once()
+    plan = effects.run.call_args.args[1]
+    assert isinstance(plan, RunPlan)
+    discarded = tuple(c.args[1] for c in effects.discard.call_args_list)
+    expected = [call.lock(cfg.output_dir), call.lock().__enter__(), call.fence(cfg)]
+    if action is Action.RERUN_ERRORS:
+        step = cfg.steps[-1] if target is None else resolve_target(cfg, target)
+        expected.append(call.ledger(cfg.step_dir(step).resolve()))
+    expected.extend(call.discard(cfg, step) for step in discarded)
+    expected.extend([call.run(cfg, plan), call.lock().__exit__(None, None, None)])
+    assert effects.mock_calls == expected
+    return tuple(step.step for step in discarded), plan
+
+
+@pytest.mark.parametrize(
+    ("cfg", "action", "target"),
+    list(plan_cases()),
+    ids=lambda value: f"{len(value.steps)}-steps" if isinstance(value, Config) else None,
+)
+def test_dispatcher_plan_and_discards(cfg: Config, action: Action, target: int | None):
+    """Equal eventual submissions can hide a wrong discard, tail boundary or mode."""
+    last = len(cfg.steps)
+    discard: tuple[int, ...] = ()
+    match action:
+        case Action.RUN:
+            assert target is None
+            expected = RunPlan(default=StepMode.EXECUTE)
+            discard = tuple(range(1, last + 1))
+        case Action.RESUME:
+            assert target is None
+            expected = RunPlan(default=StepMode.RESUME)
+        case Action.RERUN:
+            assert target is not None
+            expected = RunPlan(default=StepMode.RESUME)
+            discard = (target,)
+        case Action.RERUN_ERRORS:
+            assert target is not None
+            expected = RunPlan(
+                default=StepMode.CACHE_ONLY,
+                overrides=dict.fromkeys(range(target, last + 1), StepMode.RESUME),
+            )
+        case Action.REBUILD_CACHE | Action.REBUILD_NMS:
+            assert target is not None
+            expected = RunPlan(
+                default=StepMode.CACHE_ONLY,
+                overrides={target: StepMode.REBUILD},
+                stop_after=target,
+            )
+        case _:
+            assert_never(action)
+    discarded, plan = capture_plan(cfg, action, target)
+    assert discarded == discard
+    assert plan == expected
+    assert list(plan.overrides) == list(expected.overrides)
+
+
+@pytest.mark.parametrize("action", list(Action))
+def test_dispatcher_selector_handling(action: Action):
+    """Keep direct calls' ignored targets, scoped defaults and decimal selector rules."""
+    cfg = _plan_config(3, nms=2)
+    if not action.takes_target:
+        assert capture_plan(cfg, action, "unknown") == capture_plan(cfg, action)
+        return
+    default = 2 if action is Action.REBUILD_NMS else 3
+    assert capture_plan(cfg, action) == capture_plan(cfg, action, default)
+    explicit = capture_plan(cfg, action, 2)
+    for key in ("s2", "2", "\N{ARABIC-INDIC DIGIT TWO}"):
+        assert capture_plan(cfg, action, key) == explicit
+    for invalid in ("unknown", "²", True):
+        with pytest.raises(ConfigError) as error:
+            capture_plan(cfg, action, invalid)
+        assert error.value.exit_code == 2
 
 
 def test_no_action_reaches_prepare_for_a_step_its_preflight_refuses(tmp_path: Path):

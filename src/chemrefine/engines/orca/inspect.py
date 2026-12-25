@@ -180,6 +180,312 @@ def _has_freq_block(decommented: str) -> bool:
     return any(_FREQ_SWITCH_RE.search(m.group(1)) for m in _FREQ_BLOCK_RE.finditer(decommented))
 
 
+def _keywords(decommented: str) -> set[str]:
+    """Read whole simple-input tokens from the comment-free template."""
+    return {
+        token
+        for line in decommented.lower().splitlines()
+        if line.lstrip().startswith("!")
+        for token in line.lstrip().lstrip("!").split()
+    }
+
+
+@dataclass(frozen=True)
+class AssemblySettings:
+    """One opt-in assembly request, before resolving any auxiliary files.
+
+    The path retains the template's spelling. For docking, charge and multiplicity
+    describe the guest alone and remain absent when the template supplies neither.
+    The count refers to guest or solvent copies, independent of the number of poses.
+    The optional solvent is the lowercased ALPB name, even with a custom solvent file.
+    """
+
+    kind: str
+    file: str | None
+    charge: int | None
+    multiplicity: int | None
+    count: int
+    solvent: str | None = None
+
+
+# The ordinary inspector infers a parser even for mixed requests. Identity tracking
+# accepts only blocks whose effects on the inventory and energy are understood.
+_POSITIVE = r"[1-9][0-9]*"
+_FILE = r'"[^"\n\x00]+"'
+_TUNING = {"docklevel": "quick|normal|complete", "fixhost": "true|false", "nopt": _POSITIVE}
+_ASSEMBLY_BLOCKS = {
+    "%docker": {
+        **_TUNING,
+        "guest": _FILE,
+        "guestcharge": r"[+-]?[0-9]+",
+        "guestmult": _POSITIVE,
+        "nrepeatguest": "1",
+        "cumulative": "false",
+    },
+    "%solvator": {
+        "nsolv": _POSITIVE,
+        "solventfile": _FILE,
+        "clustermode": "docking",
+        "fixsolute": "true",
+    },
+    "%pal": {"nprocs": _POSITIVE},
+    "%output": {"jsonpropfile": "true|false"},
+}
+_ASSEMBLY_KEYWORDS = {
+    "method": r"xtb2?|gfn2-xtb",
+    "solvent": r"alpb\([a-z0-9][a-z0-9_-]*\)",
+    "parallel": rf"pal{_POSITIVE}",
+    "operation": "docker|solvator",
+}
+
+
+def flat_fields(
+    text: str, allowed_keywords: dict[str, str], allowed_blocks: dict[str, dict[str, str]]
+) -> tuple[dict[str, str], dict[str, dict[str, str]]]:
+    """Consume the entire flat request, keeping quoted paths and detecting duplicates."""
+    keywords: dict[str, str] = {}
+    blocks: dict[str, dict[str, str]] = {}
+    text = _strip_orca_comments(text)
+    tokens = iter(re.findall(r'(?m)^[ \t]*![^\n]*|"[^"\n]*"(?=\s|$)|\S+', text))
+    for token in tokens:
+        name = token.strip().lower()
+        if name.startswith("!"):
+            for word in name[1:].split():
+                key = next((k for k, p in allowed_keywords.items() if re.fullmatch(p, word)), None)
+                if key is None or key in keywords:
+                    raise ValueError(f"Unsupported or duplicate ORCA keyword {word}")
+                keywords[key] = word
+            continue
+        if name in blocks:
+            raise ValueError(f"Repeated ORCA block {name}")
+        block: dict[str, str] = {}
+        blocks[name] = block
+        if name == "%maxcore":
+            if not re.fullmatch(_POSITIVE, next(tokens, "")):
+                raise ValueError("Expected a positive ORCA %maxcore value")
+            continue
+        if name not in allowed_blocks:
+            raise ValueError(f"Unsupported ORCA directive {name}")
+        while (key := next(tokens, "").lower()) != "end":
+            if key not in allowed_blocks[name] or key in block:
+                raise ValueError(f"Unknown, repeated or incomplete ORCA {name} setting {key!r}")
+            value = next(tokens, "")
+            if not re.fullmatch(allowed_blocks[name][key], value, re.IGNORECASE):
+                raise ValueError(f"Unsupported ORCA {name} value for {key}: {value!r}")
+            block[key] = value
+        if not block:
+            raise ValueError(f"Empty ORCA block {name}")
+    return keywords, blocks
+
+
+def assembly_settings(template_text: str) -> AssemblySettings | None:
+    """Validate one independent DOCKER guest or one docking-mode SOLVATOR species.
+
+    A non-assembly template falls through to the existing scientific classifier.
+    A custom solvent file may coexist with ALPB, which then describes the continuum.
+    """
+    text = _strip_orca_comments(template_text)
+    directives = re.sub(r'"[^"\n]*"', '""', text)
+    if not (
+        _DOCKER_BLOCK_RE.search(directives)
+        or _SOLVATOR_BLOCK_RE.search(directives)
+        or _keywords(directives).intersection({"docker", "solvator"})
+    ):
+        return None
+    keywords, blocks = flat_fields(text, _ASSEMBLY_KEYWORDS, _ASSEMBLY_BLOCKS)
+    kind = "solvator" if "%solvator" in blocks else "docker"
+    if "method" not in keywords or keywords.get("operation", kind) != kind:
+        raise ValueError("Expected a single ORCA xTB DOCKER or SOLVATOR request")
+    if "parallel" in keywords and "%pal" in blocks:
+        raise ValueError("Repeated ORCA assembly parallelism declaration")
+    solvent = keywords["solvent"][5:-1] if "solvent" in keywords else None
+    dock = blocks.get("%docker", {})
+    if kind == "docker":
+        guest = dock.get("guest", "")[1:-1]
+        if not guest.strip():
+            raise ValueError("DOCKER requires one quoted GUEST file")
+        return AssemblySettings(
+            kind,
+            guest,
+            int(dock["guestcharge"]) if "guestcharge" in dock else None,
+            int(dock["guestmult"]) if "guestmult" in dock else None,
+            1,
+            solvent,
+        )
+    if dock.keys() - _TUNING.keys() or dock.get("fixhost", "true").lower() != "true":
+        raise ValueError("SOLVATOR permits DOCKER tuning only, with a fixed solute")
+    solvate = blocks["%solvator"]
+    if "nsolv" not in solvate:
+        raise ValueError("SOLVATOR requires an explicit positive NSOLV count")
+    file = solvate["solventfile"][1:-1] if "solventfile" in solvate else None
+    if (file is None and solvent is None) or (file is not None and not file.strip()):
+        raise ValueError("SOLVATOR requires ALPB(solvent) or a quoted SOLVENTFILE")
+    return AssemblySettings(kind, file, None, None, int(solvate["nsolv"]), solvent)
+
+
+@dataclass(frozen=True)
+class BandSettings:
+    """One double-ended request with an explicit product geometry."""
+
+    kind: str
+    file: str
+    nimages: int | None
+
+
+def band_settings(template_text: str) -> BandSettings:
+    """Read a fixed-end GFN2-xTB NEB, climbing image or saddle refinement request."""
+    words, blocks = flat_fields(
+        _strip_orca_comments(template_text),
+        {
+            "method": _ASSEMBLY_KEYWORDS["method"],
+            "operation": "neb|neb-ci|neb-ts",
+            "parallel": _ASSEMBLY_KEYWORDS["parallel"],
+        },
+        {
+            "%neb": {"neb_end_xyzfile": _FILE, "nimages": _POSITIVE},
+            "%pal": _ASSEMBLY_BLOCKS["%pal"],
+            "%output": {"jsonpropfile": "true"},
+        },
+    )
+    band = blocks.get("%neb", {})
+    product = band.get("neb_end_xyzfile", "")[1:-1]
+    if (
+        not product.strip()
+        or not {"method", "operation"} <= words.keys()
+        or ("parallel" in words and "%pal" in blocks)
+    ):
+        raise ValueError("Expected one GFN2-xTB band with a quoted NEB_End_XYZFile")
+    return BandSettings(
+        words["operation"], product, int(band["nimages"]) if "nimages" in band else None
+    )
+
+
+def path_kind(template_text: str) -> str | None:
+    """Distinguish native path products from a single-point fallback or an NMS job."""
+    info = inspect_template(template_text)
+    text = _strip_orca_comments(template_text)
+    words = _keywords(text)
+    if info.operation in {"pes", "irc"}:
+        return info.operation
+    if info.operation == "neb" or "neb-ts" in words:
+        return band_settings(template_text).kind
+    if "scants" in words:
+        return "scants"
+    if "optts" not in words:
+        return None
+    if (
+        info.operation != "opt_sp"
+        or info.has_extopt
+        or words & {"numfreq", "anfreq", "numgrad", "bohrs", "engrad", "sp", "opt", "nms"}
+        or (any("xtb" in w for w in words) and not uses_xtb(text))
+        or re.search(
+            r"(?im)^\s*(?:\$|\*|%(?!geom\b|pal\b|maxcore\b|output\b))"
+            r"|\b(?:inhess|hessname|constraints|modify_internal|hybrid_hess|scan)\b",
+            text,
+        )
+    ):
+        raise ValueError("Expected one native OptTS with no external Hessian")
+    return "optts"
+
+
+def uses_xtb(template_text: str) -> bool:
+    """Identify a supported native GFN2-xTB method in simple input."""
+    return bool(_keywords(_strip_orca_comments(template_text)) & {"xtb", "xtb2", "gfn2-xtb"})
+
+
+def sampling_kind(template_text: str) -> str | None:
+    """Admit one default GOAT search or one native frequency calculation.
+
+    Exclude additional coordinate sources, reactive searches and alternative
+    Hessians. Bare xTB Freq lacks a printed input geometry to bind to the modes.
+    """
+    text = _strip_orca_comments(template_text)
+    info = inspect_template(template_text)
+    if info.operation == "goat":
+        fields, blocks = flat_fields(
+            text,
+            {
+                "method": _ASSEMBLY_KEYWORDS["method"],
+                "operation": "goat",
+                "parallel": _ASSEMBLY_KEYWORDS["parallel"],
+            },
+            {
+                "%pal": _ASSEMBLY_BLOCKS["%pal"],
+                "%output": _ASSEMBLY_BLOCKS["%output"],
+                "%goat": {
+                    "maxen": r"[0-9]+(?:\.[0-9]+)?",
+                    "minglobaliter": _POSITIVE,
+                    "maxglobaliter": _POSITIVE,
+                    "nworkers": _POSITIVE,
+                    "templist": r"[0-9]+(?:\.[0-9]+)?",
+                    "randomseed": "true|false",
+                },
+            },
+        )
+        if "method" not in fields or ("parallel" in fields and "%pal" in blocks):
+            raise ValueError("Expected one default GOAT calculation with GFN2-xTB")
+        return "goat"
+    if not info.has_freq:
+        return None
+    words = _keywords(text)
+    if (
+        "freq" not in words
+        or info.operation not in {"sp", "opt_sp"}
+        or info.has_extopt
+        or words.intersection({"engrad", "numfreq", "anfreq", "bohrs", "numgrad", "nms"})
+        or (info.is_ts and "optts" not in words)
+        or (any("xtb" in w for w in words) and (not uses_xtb(text) or info.operation == "sp"))
+        or re.search(
+            r"(?im)^\s*(?:\$|\*|%(?!pal\b|maxcore\b|geom\b|output\b))|\b(?:inhess|hessname)\b", text
+        )
+    ):
+        raise ValueError("Unsupported native ORCA Freq request for normal-mode sampling")
+    return "frequencies"
+
+
+def is_single_gradient(template_text: str) -> bool:
+    """Recognize a plain analytic EnGrad request with one generated geometry."""
+    info = inspect_template(template_text)
+    text = _strip_orca_comments(template_text)
+    return (
+        info.operation == "sp"
+        and not info.has_freq
+        and not info.has_extopt
+        and "engrad" in _keywords(text)
+        and not re.search(r"(?im)^\s*(?:\$|\*|%coords\b|%compound\b)", text)
+    )
+
+
+def scientific_kind(template_text: str) -> str:
+    """Classify an opt-in native SP, EnGrad or single geometry optimization.
+
+    The ordinary parser selection intentionally treats unrecognized requests as
+    single points. That fallback alone cannot establish a scientific handoff.
+    Reject known incompatible routes here and require the corresponding native
+    calculation banner, state and complete SCF evidence when reading the result.
+    """
+    info = inspect_template(template_text)
+    text = _strip_orca_comments(template_text)
+    keywords = _keywords(text)
+    # xTB output omits the explicit SCF multiplicity and convergence evidence.
+    # A second job or another coordinate source breaks the link to the input XYZ.
+    if (
+        not keywords
+        or info.operation not in {"sp", "opt_sp"}
+        or info.has_freq
+        or info.is_ts
+        or info.has_extopt
+        or any("xtb" in word for word in keywords)
+        or keywords.intersection({"nms", "numgrad", "engradnum", "bohrs"})
+        or re.search(r"(?im)^\s*(?:\$|\*|%(?:coords|compound|neb|irc|nms)\b)", text)
+        or (info.operation == "opt_sp" and keywords.intersection({"sp", "engrad"}))
+    ):
+        raise ValueError("Unsupported ORCA request. Use a single native SP, EnGrad or Opt")
+    if info.operation == "opt_sp":
+        return "opt"
+    return "engrad" if "engrad" in keywords else "sp"
+
+
 def inspect_template(template_text: str) -> OrcaInputInfo:
     """Infer run type + PAL from an ORCA template's text.
 
@@ -207,12 +513,7 @@ def inspect_template(template_text: str) -> OrcaInputInfo:
     # would let any future ORCA keyword that merely *contains* "opt" or "freq" — or a
     # basis-set or functional name that does — silently pick the wrong parser, and via
     # the NMS frequency gate, reject or admit a step for the wrong reason.
-    keywords = {
-        token
-        for line in decommented.lower().splitlines()
-        if line.lstrip().startswith("!")
-        for token in line.lstrip().lstrip("!").split()
-    }
+    keywords = _keywords(decommented)
     ts_run = any(_TS_RUN_TOKEN_RE.fullmatch(token) for token in keywords)
     if any(_GOAT_TOKEN_RE.fullmatch(token) for token in keywords):
         operation = "goat"

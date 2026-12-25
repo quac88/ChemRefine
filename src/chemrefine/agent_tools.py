@@ -228,6 +228,8 @@ def start_run(
     target: int | str | None = None,
     max_cores: int | None = None,
     max_gpus: int | None = None,
+    *,
+    compute_profile: str | None = None,
 ) -> dict[str, Any]:
     """Launch a detached ``python -m chemrefine <action>`` and return immediately.
 
@@ -242,6 +244,9 @@ def start_run(
     the OS will not start is :class:`~chemrefine.errors.JobSubmissionError`.
     ``target`` is a step number or name — the two spellings every step selector takes,
     and the tool schema says so, so an agent need not spell a number as text.
+    ``compute_profile`` selects a saved local or Slurm target for the whole run.
+    Its CPU and GPU limits cap the workflow budgets after any overrides.
+    Rebuilds only read prior outputs and ignore this selection.
     """
     if action not in _ACTIONS:
         raise ConfigError(f"unknown action {action!r}; one of {list(_ACTIONS)}")
@@ -260,7 +265,13 @@ def start_run(
     # The budgets are validated the way the child will apply them — by the config
     # model's own floors, through `with_budgets` — so a refusal lands here, before a
     # pid is returned, rather than as exit 2 in a log nobody is watching yet.
-    config.with_budgets(max_cores=max_cores, max_gpus=max_gpus)
+    config = config.with_budgets(max_cores=max_cores, max_gpus=max_gpus)
+    if action in (Action.REBUILD_CACHE, Action.REBUILD_NMS):
+        compute_profile = None
+    if compute_profile is not None:
+        from chemrefine.compute_run import bind_compute
+
+        config = bind_compute(config, compute_profile)
     if target is not None:
         resolve_target(config, target)
     status = pipeline.lock_status(config.output_dir)
@@ -290,6 +301,8 @@ def start_run(
         argv += ["--maxcores", str(max_cores)]
     if max_gpus is not None:
         argv += ["--maxgpus", str(max_gpus)]
+    if compute_profile is not None:
+        argv += ["--compute", compute_profile]
     # `--` ends option parsing, so the positionals after it can never be read as flags —
     # belt and braces under the config model's own leading-hyphen refusal, for the argv
     # a *child* process parses after this call has already returned a pid.
@@ -309,8 +322,8 @@ def start_run(
             # No shell, and nothing in `argv` is free text: the interpreter is
             # `sys.executable`, `action` was matched against `_ACTIONS` above, `path` is a
             # resolved config file, `target` names a step the config was asked for, and the
-            # two budgets are ints. Passed as argv rather than interpolated, so none of it
-            # can become a command.
+            # two budgets are ints. The optional profile name was resolved locally.
+            # Every argument is a separate argv element.
             proc = subprocess.Popen(  # noqa: S603
                 argv, stdout=log, stderr=subprocess.STDOUT, start_new_session=True
             )

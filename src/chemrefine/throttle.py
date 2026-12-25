@@ -15,9 +15,9 @@ substitute a fake without monkeypatching :mod:`subprocess`.
 budget it protects: it is what ``job_timeout_seconds`` means, and every wait in the
 codebase — this one and :func:`chemrefine.slurm.wait_for_jobs` — measures it the same way.
 
-The GPU budget only bites locally: under SLURM the scheduler places GPUs
-itself (``--gres=gpu``), so the batch engine sets ``max_gpus`` effectively
-unlimited there and to the detected device count locally. For a local GPU
+SLURM places GPUs itself (``--gres=gpu``). An explicit ``max_gpus`` limits
+concurrent use there too. The default is effectively unlimited under SLURM
+and the detected or inherited device count locally. For a local GPU
 job the throttler also hands out a free device index via
 :meth:`assign_device` so concurrent jobs land on distinct GPUs.
 """
@@ -28,7 +28,9 @@ import logging
 import time
 from collections.abc import Callable, Collection
 from dataclasses import dataclass
+from itertools import chain
 
+from chemrefine import _decisions
 from chemrefine.errors import ThrottleTimeoutError
 
 logger = logging.getLogger(__name__)
@@ -45,7 +47,7 @@ class GpuBudget:
     own.
 
     ``devices`` is empty exactly when chemrefine is not the one placing GPUs — under SLURM,
-    where ``--gres`` does it and :attr:`count` is effectively unlimited. Locally the two
+    where ``--gres`` does it and :attr:`count` defaults to effectively unlimited. Locally the two
     always match (``count == len(devices)``), an invariant
     :func:`chemrefine.slurm.resolve_gpu_budget` — the only producer — maintains.
 
@@ -177,9 +179,11 @@ class Throttler:
         GPUs. The tokens are also what makes a MIG instance addressable at all.
         """
         used = {dev for _c, gpus, dev in self._active.values() if gpus > 0 and dev is not None}
-        for device in self._gpus.devices:
-            if device not in used:
-                return device
+        devices = self._gpus.devices
+        first = next((i for i, device in enumerate(devices) if device not in used), None)
+        index = _decisions.choose(_decisions.Device(devices, tuple(used)), first)
+        if index is not None:
+            return devices[index]
         # Unreachable when `has_room` admitted this job first; fail loud rather
         # than silently colliding two local GPU jobs on one device if that breaks.
         raise RuntimeError(
@@ -196,9 +200,18 @@ class Throttler:
         "wait for room" would mean a second loop that has to agree with this one about the
         same two budgets.
         """
-        return (
+        fits = (
             self.cores_in_use + pal_needed <= self.max_cores
             and self.gpus_in_use + gpus_needed <= self.max_gpus
+        )
+        if _decisions.current() is None:
+            return fits
+        charges = tuple((cpu, gpu) for cpu, gpu, _ in self._active.values())
+        fact = _decisions.Admission(
+            (self.max_cores, self.max_gpus), charges, (pal_needed, gpus_needed)
+        )
+        return _decisions.resource_choice(
+            fact, fits, chain(fact.budget, fact.request, chain.from_iterable(charges))
         )
 
     # -- waiting -----------------------------------------------------------
@@ -250,6 +263,18 @@ class Throttler:
         that would be left behind if the loop ever changed.
         """
         done = tuple(finished(tuple(self._active)))
+        # Validate the whole poll before releasing the first device, including
+        # when no native planner is installed.
+        if len(set(done)) != len(done) or any(jid not in self._active for jid in done):
+            raise ValueError("unknown or duplicate job receipt")
+        if done and _decisions.current() is not None:
+            active = tuple((jid, (cpu, gpu)) for jid, (cpu, gpu, _) in self._active.items())
+            expected = [self._active[jid][:2] for jid in done]
+            _decisions.resource_choice(
+                _decisions.Release(active, done),
+                expected,
+                chain.from_iterable(charge for _, charge in active),
+            )
         for jid in done:
             cores, gpus, _dev = self._active.pop(jid)
             logger.info("job %s finished, freed %d cores + %d gpus", jid, cores, gpus)

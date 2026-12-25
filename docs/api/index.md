@@ -10,6 +10,7 @@ Config → bootstrap → run_step (cache | engine lifecycle) → filtering → P
 
 ## Core
 
+- [Compute resources](resources.md) — portable job requirements and offline workflow fit
 - [Configuration](config.md) — Pydantic models + YAML loader and legacy normalizer
 - [Introspection](introspect.md) — machine-readable view of the config schema and the
   engine registry
@@ -17,6 +18,7 @@ Config → bootstrap → run_step (cache | engine lifecycle) → filtering → P
 - [Scaffolding](scaffold.md) — starter templates for the files a config names but the
   filesystem lacks
 - [Runtime State](state.md) — the frozen dataclasses threaded between stages
+- [Verified energy and forces](scientific.md) — opt-in atom identities across import, evaluation and reload
 - [Errors](errors.md) — the exception hierarchy and exit codes
 - [Quantities](quantities.md) — physical constants, conversions, Boltzmann weights
 
@@ -29,6 +31,7 @@ Config → bootstrap → run_step (cache | engine lifecycle) → filtering → P
 - [Normal-Mode Sampling](nms.md) — engine-independent two-round NMS coordinator
 - [Filtering](filtering.md) — survivor selection
 - [Recovery Actions](recovery.md) — the `run` / `resume` / `rerun…` dispatcher
+- [Execution history](executions.md) — inspect runs and reconcile unresolved submissions
 
 ## Engines
 
@@ -40,6 +43,8 @@ Config → bootstrap → run_step (cache | engine lifecycle) → filtering → P
 - [MLIP](engines_mlip.md) — direct / ExtOpt / training engines + backend dispatcher
 - [PySCF](engines_pyscf.md) — direct / ExtOpt engines + the SCF runtime
 - [Q-Chem](engines_qchem.md) — input generation, output parsing, the NMS hooks
+- [Qiskit](engines_qiskit.md) — pipeline engine, component registries
+  and reusable scientific data
 
 ## Agent Integration
 
@@ -54,6 +59,8 @@ Config → bootstrap → run_step (cache | engine lifecycle) → filtering → P
 - [SLURM](slurm.md) — script generation, submission, array jobs, polling
 - [Throttle](throttle.md) — the CPU+GPU budget throttler
 - [Cache](cache.md) — the per-step fingerprint cache, manifest, and failed-job ledger
+- [Declared Input Files](input_files.md) — configuration-relative engine inputs,
+  manifest payload dependencies and portable content identity
 - [Filesystem I/O](io.md) — the nets that name a refused write (a run's output tree, a file written for a person), atomic replacement, XYZ read/write, SMILES→3D, CSV reporting
 - [Identifiers](ids.md) — hierarchical ID allocation and canonical filenames
 - [Job Log](job_log.md) — the per-job runlog header/footer

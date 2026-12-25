@@ -25,6 +25,8 @@ from typing import Final, TypeVar, cast
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
 
+from chemrefine import _decisions
+
 # ---------------------------------------------------------------------------
 # Physical anchors (CODATA 2022 / SI base; exact since the 2019 redefinition)
 # ---------------------------------------------------------------------------
@@ -159,7 +161,7 @@ def convert(value: T, from_unit: str, to_unit: str) -> T:
     dst = _normalize(to_unit)
     if src == dst:
         return value
-    factor = _CONVERSIONS.get((src, dst))
+    factor = _decisions.choose(_decisions.UnitScale(src, dst), _CONVERSIONS.get((src, dst)))
     if factor is None:
         raise ValueError(f"unknown unit conversion: {from_unit!r} → {to_unit!r}")
     if isinstance(value, (int, float)):
