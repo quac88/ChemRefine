@@ -43,7 +43,15 @@ This branch uses the Python planner for all installations. It contains no
 ChemRefine Rust extension or compiler steps. The `main` branch
 also supports the optional native planner.
 
-## Desktop preview
+## Download ChemRefine Desktop
+
+[Download the desktop preview](https://github.com/quac88/ChemRefine/releases) for Windows x64,
+Apple silicon or Intel macOS, and Ubuntu x64. Choose **main** for the default edition
+or **python** for the Python-only planner. The installers include Python and the desktop
+libraries. Preview builds lack Windows publisher signatures and Apple notarization.
+See [installation and removal instructions](packaging/desktop/README.md).
+
+### Run from source
 
 From this fork's checkout, install the desktop dependencies into a dedicated
 Python environment and launch a local window.

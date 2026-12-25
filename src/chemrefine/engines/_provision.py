@@ -702,6 +702,15 @@ def _direct_url_of(dist: importlib.metadata.Distribution) -> dict[str, Any] | No
 
 def _direct_url() -> dict[str, Any] | None:
     """:func:`_direct_url_of` for the installed ChemRefine, or ``None`` when there is none."""
+    # The standalone app carries the matching wheel. Resolve it relative to
+    # the private interpreter after every move, including a Finder drag-install.
+    if runtime.bundled():
+        folder = Path(sys.prefix) / "chemrefine-wheel"
+        if folder.is_dir():
+            wheels = list(folder.glob(f"chemrefine-{__version__}-*.whl"))
+            if len(wheels) != 1 or not wheels[0].is_file():
+                raise ConfigError("Repair the desktop installation before installing engines.")
+            return {"url": wheels[0].as_uri()}
     dist = _this_distribution()
     return None if dist is None else _direct_url_of(dist)
 

@@ -1,0 +1,42 @@
+# Install ChemRefine Desktop
+
+Open [the fork's releases](https://github.com/quac88/ChemRefine/releases) and choose a **ChemRefine Desktop** preview. Expand **Assets** and download one file for your computer. The automatic source archives are for developers.
+
+Choose **main** for most installations. **python** is the edition from the integrated Python branch. It omits ChemRefine's Rust planner and toolchain. Only the main Linux x64 installer includes the compiled planner. Both editions bundle their own Python 3.12 runtime, desktop libraries and example workflows. Neither requires a separate Python installation, pip, Docker or a cloud account.
+
+| System | Filename ending | Installation |
+| --- | --- | --- |
+| Windows x64 | `windows-x86_64.exe` | Run the installer. Choose whether to add a desktop shortcut. Open ChemRefine from Start. |
+| macOS 14+ on Apple silicon | `macos-arm64.dmg` | Open the image, drag ChemRefine to Applications, eject the image and open the installed app. |
+| macOS 14+ on Intel | `macos-x86_64.dmg` | Follow the same steps. About This Mac identifies the processor. |
+| Ubuntu 24.04 x64 | `linux-x86_64.deb` | Open with the system package installer and allow it to install required OS libraries. Launch from Applications. |
+| Linux x64, per-user | `linux-x86_64.tar.gz` | Extract into a new directory. Open `ChemRefine` there, or run `./install.sh` from that directory to add a menu entry. |
+
+**Preview trust and compatibility.** The automated preview builds lack Windows publisher signatures and Apple notarization. macOS uses local ad hoc signatures. Device security policies may block these builds. Follow your organization's software approval process. Do not disable system protections. Compare the download to the release's `SHA256SUMS` to check for corruption.
+
+Desktop sessions use a private local webview. Windows uses WebView2 and macOS uses WebKit. The Linux archive targets Ubuntu 24.04 with glibc, GTK 3 and WebKitGTK 4.1. Use the DEB for automatic OS dependency handling. The app tries your graphical browser when a renderer is unavailable. The first launch does not download Python packages. You can prepare workflows and inspect local projects offline. Calculations need a suitable engine or a configured worker. [Windows job options](../../docs/get-started/install.md#run-from-windows) include SSH and an explicitly configured WSL2 environment.
+
+## Try it
+
+Open **Workflow library**, select the water single-point example, choose a new working folder and click **Copy and open in builder**. Inspect the geometry and validate the configuration. **Host details** shows the capabilities of the computer running the interface. Opening a study never starts a paid or local job.
+
+## Upgrade and uninstall
+
+Close the app and finish or safely detach local jobs first. Keep project folders outside the installation directory. Download a newer copy of the same edition. Run the new Windows installer, replace the macOS application, or install the newer DEB. For a per-user Linux upgrade, run `./install.sh` from a fresh extraction. It checks the staged copy before switching versions. Keep the prior installer for rollback. Windows keeps older runtime generations until uninstall.
+
+- Windows users can remove the app through **Settings → Apps → Installed apps**.
+- Mac users can move the app to Trash.
+- Remove the DEB through your package manager. The package is `chemrefine-desktop` or `chemrefine-desktop-python`.
+- For the per-user Linux installation, run `~/.local/opt/chemrefine-desktop/install.sh --uninstall`. The Python edition uses `chemrefine-desktop-python`. For an unregistered directory, remove that extracted directory.
+
+Both editions can coexist. They use the same [per-user settings and scientific stores](../../docs/get-started/install.md#storage-and-updates). Uninstalling preserves those stores. Save a backup before trying a new version.
+
+## For maintainers
+
+[Standalone desktop](../../.github/workflows/standalone.yml) runs on native builders. It verifies interpreter and dependency digests, installs from the local inputs, checks the app in a disposable workspace, creates each platform package and tests a relocated installation. The Linux job also opens a WebKit window on a virtual display. All four jobs must succeed before publication. Download the build artifacts from Actions for private testing. For a new prerelease on this fork, run the workflow on either integrated branch with **preview** selected. An intentional packaging push with `[desktop-preview]` in its final commit message also opts in. Each prerelease has a unique revision tag and leaves the stable release unchanged.
+
+`bundle.py` stages the matching wheel and a private [standalone CPython](https://docs.astral.sh/python-build-standalone/) selected by `python.json`. Refresh dependency links deliberately by running `python -I packaging/desktop/lock.py` under Python 3.12 with uv 0.14.0 and packaging 26.4. Review all hash and version changes. The only source-only dependency is proxy_tools, built in isolation from the network with pinned setuptools. The installed manifest records the exact runtime, wheel, source revision and dependencies. The Ubuntu builder adds distribution-provided Python bindings for GTK and Cairo together with their copyright files.
+
+For production signing on a controlled builder, the Windows script accepts `-SigningThumbprint` for a certificate in the build account with SignTool on PATH. On macOS configure `CHEMREFINE_MAC_SIGN_IDENTITY` and `CHEMREFINE_MAC_NOTARY_PROFILE` for a Developer ID identity and existing notarytool keychain profile. The hosted preview workflow uses neither credential. Verify signatures on the final files before distributing a signed release.
+
+The installed application includes a diagnostic mode. On Linux run the launcher with `--self-test`, or run the executable in the macOS app's `Contents/MacOS` directory with the same flag. The Windows setup checks the installed launcher directly. The CLI is available as `ChemRefine-CLI.exe` on Windows or via the launcher with `--cli` on Linux and macOS.
