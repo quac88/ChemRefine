@@ -126,10 +126,15 @@ def load(identifier: str, *, version: str | None = None) -> dict[str, Any]:
     raise ConfigError("Unknown workflow ID or revision. Check 'chemrefine workflows list'.")
 
 
+def files(identifier: str, *, version: str | None = None) -> dict[str, str]:
+    """Read the declared assets for copying or recording a workflow revision in memory."""
+    row = load(identifier, version=version)
+    return {name: _asset(row["folder"], name) for name in row["files"]}
+
+
 def copy_workflow(identifier: str, destination: Path, *, version: str | None = None) -> Path:
     """Check all inputs first, then write only declared files to a new private directory."""
-    row = load(identifier, version=version)
-    inputs = {name: _asset(row["folder"], name) for name in row["files"]}
+    inputs = files(identifier, version=version)
     directory = io.expand_user_path(str(destination))
     try:
         with io.user_write(directory):

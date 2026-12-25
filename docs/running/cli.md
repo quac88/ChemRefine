@@ -48,6 +48,14 @@ recovery. The [catalog command guide](catalog-cli.md) covers initialization,
 approval, import, export, integrity checks, rebuilding the index and
 read-only shared access.
 
+## Scientific projects
+
+`chemrefine team create lab` creates a private local project. Use
+`chemrefine team list` and `chemrefine team search lab` to inspect it.
+Add `--remote` to supported commands to use a configured team service.
+See [project administration](team.md), [workflow and dataset records](team-records.md)
+and [artifact and project transfers](team-objects.md).
+
 ## Workflow library and compute profiles
 
 | Command | Purpose |

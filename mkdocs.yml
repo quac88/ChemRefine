@@ -198,6 +198,11 @@ nav:
           - Browse and archive results: running/catalog.md
           - Scientific evidence: running/catalog-capture.md
           - Share a project: running/catalog-cli.md
+      - Scientific projects:
+          - Projects and access: running/team.md
+          - Projects in the GUI: running/team-gui.md
+          - Workflows and datasets: running/team-records.md
+          - Large objects and transfer: running/team-objects.md
       - Caching & resume: running/caching.md
       - When a run fails: running/when-a-run-fails.md
   - Internals:

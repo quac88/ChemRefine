@@ -768,8 +768,8 @@ class _LazyCommands(TyperGroup):
     def parse_args(self, ctx: Any, args: list[str]) -> list[str]:
         """Import the command definitions without making top-level help load the SDK stack."""
         module = import_module(
-            "chemrefine.catalog_commands"
-            if self.name == "catalog"
+            f"chemrefine.{self.name}_commands"
+            if self.name in {"catalog", "team"}
             else f"chemrefine.engines.{self.name}.commands"
         )
         self.commands = get_group(module.app).commands
@@ -797,6 +797,11 @@ app.add_typer(
     typer.Typer(cls=_LazyCommands, no_args_is_help=True),
     name="catalog",
     help="Archive, verify and share completed workflow results.",
+)
+app.add_typer(
+    typer.Typer(cls=_LazyCommands, no_args_is_help=True),
+    name="team",
+    help="Manage scientific projects, immutable workflows and published datasets.",
 )
 app.command("history")(history_commands.history)
 app.command("reconcile")(history_commands.reconcile)

@@ -1641,3 +1641,202 @@ body:has(.workspace:not([style*="display: none"]))::before {
     padding: 12px;
   }
 }
+
+/* One selected project per workspace, with ordered data kept next to its sources. */
+.team-page {
+  overflow-wrap: anywhere;
+}
+.team-toolbar,
+.team-actions,
+.team-source-search {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.team-toolbar {
+  gap: 18px;
+  padding: 16px 20px;
+  background: #eaf2f9;
+  border-radius: 12px;
+  margin: 0 0 16px;
+}
+.team-page .team-toolbar label {
+  white-space: nowrap;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: 2;
+  min-width: 0;
+  margin: 0;
+}
+.team-draft {
+  scroll-margin-top: 110px;
+}
+.team-page .team-toolbar select,
+.team-source-search input,
+.team-page .result-filters :is(input, select),
+.team-member select {
+  margin: 0;
+}
+.team-where {
+  flex: 1;
+  color: #2e5272;
+  font-size: 13px;
+  min-width: 140px;
+  display: grid;
+}
+.team-actions {
+  margin-bottom: 20px;
+}
+.team-page .result-filters select {
+  grid-column: 1 / -1;
+}
+.team-page .evidence-kind[data-shared="true"] {
+  background: #dcf1ed;
+  color: #175f59;
+}
+.team-draft {
+  margin-bottom: 22px;
+}
+.team-source-search {
+  margin-top: 14px;
+}
+.team-source-search input {
+  flex: 1;
+}
+.team-dataset-fields {
+  display: grid;
+  grid-template-columns: 1.5fr 1fr 0.65fr;
+  gap: 12px;
+}
+.team-dataset-fields label {
+  min-width: 0;
+}
+.team-members {
+  margin-top: 12px;
+}
+.team-members,
+.team-closure,
+.team-graph,
+.team-stored {
+  max-height: 410px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.team-member {
+  display: grid;
+  grid-template-columns: 25px minmax(0, 1fr) 138px auto;
+  gap: 12px;
+  align-items: center;
+  padding: 10px 0;
+  border-top: 1px solid #e4ebf1;
+}
+.team-member span,
+.team-detail .team-stored > div span {
+  display: block;
+  color: #526b84;
+  font-size: 13px;
+}
+.team-review-button {
+  margin-top: 14px;
+}
+.team-review {
+  margin-top: 20px;
+  padding: 18px;
+  border-left: 4px solid #337e82;
+}
+.team-review .archive-confirm {
+  display: flex;
+  gap: 8px;
+  align-items: start;
+}
+.team-review .team-closure > div {
+  margin-top: 10px;
+  border-top: 1px solid #d8e3ed;
+  padding: 10px 0 0;
+}
+.team-stored,
+.team-detail h3 {
+  margin-top: 20px;
+}
+.team-detail .team-stored > div {
+  display: flex;
+  gap: 5px 14px;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  border-top: 1px solid #e4ebf1;
+  padding: 8px 0;
+}
+.team-graph {
+  padding: 16px;
+  margin: 16px 0;
+  border-radius: 8px;
+  background: #edf5f5;
+}
+.team-edge {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(90px, auto) minmax(0, 1fr);
+  gap: 8px;
+  margin-top: 8px;
+  align-items: center;
+  color: #225b62;
+  text-align: center;
+  font-size: 13px;
+}
+.team-edge button {
+  overflow-wrap: anywhere;
+}
+.team-detail pre {
+  max-height: 300px;
+  overflow: auto;
+  padding: 10px;
+  background: #f2f6fa;
+  font-size: 12px;
+}
+@media (max-width: 880px) {
+  .workspace-nav {
+    flex-wrap: wrap;
+  }
+  .team-member {
+    grid-template-columns: 20px minmax(0, 1fr);
+  }
+  .team-member select,
+  .team-member .result-actions {
+    grid-column: 2;
+  }
+  .team-edge {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .team-edge span {
+    font-weight: 550;
+  }
+  .team-toolbar {
+    gap: 12px;
+    padding: 14px;
+  }
+  .team-page .team-toolbar label {
+    white-space: nowrap;
+    flex-basis: 100%;
+  }
+}
+@media (max-width: 580px) {
+  .team-dataset-fields,
+  .team-source-search,
+  .team-draft .caps {
+    display: block;
+  }
+  .team-source-search button {
+    margin-top: 10px;
+  }
+  .team-actions button,
+  .team-toolbar button,
+  .team-member .result-actions button {
+    font-size: 13px;
+    padding: 7px;
+  }
+  .team-actions {
+    gap: 5px;
+  }
+}

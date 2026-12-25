@@ -4463,3 +4463,110 @@ def test_catalog_shows_recorded_measurements_and_distinguishes_empty_from_unknow
         ["Imaginary frequencies (cm⁻¹)", ""],
     ]
     assert modes == ["Imaginary frequencies (cm⁻¹)", "-34.5, -22"]
+
+
+def test_projects_keep_local_data_off_the_service_until_explicit_action():
+    """Project navigation defaults to local. Only a signed, unchanged proposal is submitted."""
+    out = _run_component_in_node("""
+    (async()=>{
+      const b=builder(), calls=[];
+      b.catalog.selected="r";
+      b.catalog.detail={summary:{revision:"r",label:"Private scientific result"}};
+      b.api=async(method,url,body)=>{
+        calls.push([method,url,body]);
+        if(url.endsWith("/projects"))return {actor:"lab",identity:"host",
+          projects:[{project:"water",role:"owner"}]};
+        if(url.endsWith("/api/catalog/search"))return {rows:[],limit:25,more:false};
+        if(url.endsWith("/search"))return {records:[],more:false,limit:25};
+        if(url.endsWith("/review"))return {review:{project:"water",actor:"lab",
+          identity:"host",kind:"result",remote:true},approval:"ticket"};
+        if(url.endsWith("/confirm"))return {revision:"copy",created:true};
+        if(url.endsWith("/get"))return {
+          summary:{revision:"copy",kind:"result"},document:{kind:"result"}};
+      };
+      await b.showPage("projects");
+      await b.connectTeam(true);
+      await b.beginTeam("result");
+      await b.confirmTeam();
+      await b.reviewTeam();
+      await b.confirmTeam();
+      b.draft.confirmed=true;
+      b.draft.workflow="changed"; await b.confirmTeam(); b.draft.workflow="";
+      b.team.identity="other"; await b.confirmTeam(); b.team.identity="host";
+      b.team.remote=false; await b.confirmTeam(); b.team.remote=true;
+      await Promise.all([b.confirmTeam(),b.confirmTeam()]);
+      console.log(JSON.stringify([calls,b.team.entry.summary.revision,b.draft.review,
+        localStorage._d,sessionStorage._d]));
+    })()
+    """)
+    calls, revision, review, persistent, session = json.loads(out)
+    assert calls[0] == ["POST", "/api/team/projects", {"remote": False}]
+    assert ["POST", "/api/team/projects", {"remote": True}] in calls
+    assert ["POST", "/api/catalog/search", {"offset": 0, "query": ""}] in calls
+    assert "Private scientific result" not in out
+    assert [c for c in calls if c[1].endswith("/confirm")] == [
+        [
+            "POST",
+            "/api/team/confirm",
+            {
+                "remote": True,
+                "project": "water",
+                "change": {"kind": "result", "revision": "r", "workflow": None},
+                "approval": "ticket",
+            },
+        ]
+    ]
+    assert revision == "copy" and not review and not persistent and session == {"cr-token": "t"}
+
+
+def test_project_dataset_preserves_order_and_same_observation_shares_one_split():
+    out = _run_component_in_node("""
+    (async()=>{
+      const b=builder();
+      b.page="projects"; b.team.project="water";
+      b.team.projects=[{project:"water",role:"contributor"}];
+      b.team.entry={summary:{kind:"result",revision:"r1",title:"Sample"},
+        document:{manifest:{steps:[{number:1,observations:[{structure_id:"first"},{structure_id:"second"}]}]}}};
+      await b.beginTeam("dataset");
+      Object.assign(b.draft,{key:"sample",title:"Water",version:"1.0"});
+      b.addTeamMember(); b.team.ordinal=1; b.addTeamMember(); b.team.ordinal=0;
+      b.addTeamMember(); b.setTeamSplit(b.draft.members[0],"train");
+      b.moveTeamMember(1,-1); b.setTeamSplit(b.draft.members[0],"test");
+      const request=b.teamRequest();
+      b.draft.review={approval:"old"};b.draft.confirmed=true;
+      b.moveTeamMember(2,0);
+      window.confirm=()=>false;await b.showPage("builder");
+      console.log(JSON.stringify([request,b.draft.members.length,b.draft.review,b.draft.confirmed,
+         b.teamWrite(),b.teamManage(),b.page]));
+    })()
+    """)
+    request, count, review, approved, can_edit, can_manage, page = json.loads(out)
+    data = request["change"]
+    assert data["key"] == "sample" and data["version"] == "1.0" and data["title"] == "Water"
+    assert data["members"] == [
+        {"result": "r1", "step": 1, "ordinal": i, "split": split}
+        for i, split in [(1, "test"), (0, "train"), (0, "train")]
+    ]
+    assert count == 2 and not review and not approved
+    assert can_edit and not can_manage and page == "projects"
+
+
+def test_project_page_discards_late_publication_and_disallows_writes_as_viewer():
+    out = _run_component_in_node("""
+    (async()=>{
+      const b=builder(), calls=[], replies=[];
+      b.api=async(method,url,body)=>{ calls.push(url);return new Promise(r=>replies.push(r)); };
+      b.page="projects"; b.team.project="water";b.team.actor="lab";b.team.identity="host";
+      b.team.entry={summary:{kind:"dataset",revision:"r1"}};
+      b.team.projects=[{project:"water",role:"viewer"}];
+      for(const kind of ["dataset","result","workflow","publish","withdraw"])
+        await b.beginTeam(kind);
+      b.staticMode=true; await b.teamFromLocal("workflow");await b.connectTeam(true);
+      b.staticMode=false; b.team.projects[0].role="maintainer";
+      const p=b.beginTeam("publish"); await b.showPage("builder");
+      replies[0]({review:{project:"water",remote:false,actor:"lab",identity:"host",kind:"publish"},approval:"stale"});
+      await p; await b.confirmTeam();
+      console.log(JSON.stringify([calls,b.page,b.draft.kind,b.draft.review,b.team.busy]));
+    })()
+    """)
+    assert json.loads(out) == [["/api/team/review"], "builder", "", None, False]
