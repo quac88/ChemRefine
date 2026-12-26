@@ -70,6 +70,8 @@ class Journal:
     ) -> None:
         self.attempt = secrets.token_hex(12)
         self.name = name
+        self.layout = ""
+        self.worker = ""
         self.extra = extra
         self.mode = mode
         self.minutes = minutes

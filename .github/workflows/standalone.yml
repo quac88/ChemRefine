@@ -11,14 +11,21 @@ on:
     inputs:
       preview:
         type: boolean
-        description: Publish verified installers to a new GitHub prerelease
+        description: Publish the tested artifacts to the selected channel
         default: false
+      channel:
+        description: Signed channels require protected publisher identities
+        type: choice
+        options: [preview, beta, nightly, stable]
+        default: preview
 
 permissions:
   contents: read
 
 env:
   EDITION: ${{ github.ref == 'refs/heads/main' && 'main' || 'python' }}
+  CHEMREFINE_CHANNEL: ${{ inputs.channel || 'preview' }}
+  CHEMREFINE_UPDATE_PUBLIC_KEY: ${{ vars.CHEMREFINE_UPDATE_PUBLIC_KEY }}
   PYTHONUTF8: "1"
   OMP_NUM_THREADS: "1"
   OPENBLAS_NUM_THREADS: "1"
@@ -65,6 +72,7 @@ jobs:
             target: linux-x86_64
     name: Package and install ${{ matrix.target }}
     runs-on: ${{ matrix.os }}
+    environment: ${{ (github.event_name == 'workflow_dispatch' && inputs.channel != 'preview') && format('desktop-sign-{0}', matrix.target) || 'desktop-preview' }}
     timeout-minutes: 45
     env:
       TARGET: ${{ matrix.target }}
@@ -119,13 +127,43 @@ jobs:
       - name: Open the private WebKit window and verify the workflow library
         if: runner.os == 'Linux'
         run: timeout 90 xvfb-run -a "$RUNNER_TEMP/app/python/bin/python3" -I -B scripts/desktop_smoke.py --bundled
+      - name: Run the packaged scientific qualification suite (local CPU only)
+        if: runner.os == 'Linux'
+        run: |
+          "$RUNNER_TEMP/app/python/bin/python3" -I -B packaging/desktop/qualify.py \
+            --output "$RUNNER_TEMP/validation" --engine pyscf --engine qiskit
+      - name: Preserve scientific reports
+        if: runner.os == 'Linux'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: scientific-validation
+          path: ${{ runner.temp }}/validation/*.json
+          if-no-files-found: error
+          retention-days: 30
+      - name: Sign and verify Windows publisher identity before installation testing
+        if: runner.os == 'Windows' && env.CHEMREFINE_CHANNEL != 'preview'
+        shell: pwsh
+        env:
+          CHEMREFINE_WINDOWS_CERTIFICATE: ${{ secrets.CHEMREFINE_WINDOWS_CERTIFICATE }}
+          CHEMREFINE_WINDOWS_PASSWORD: ${{ secrets.CHEMREFINE_WINDOWS_PASSWORD }}
+          CHEMREFINE_SIGNER_THUMBPRINT: ${{ vars.CHEMREFINE_SIGNER_THUMBPRINT }}
+        run: ./packaging/desktop/windows/release.ps1
+      - name: Sign, notarize, staple and test the macOS disk image
+        if: runner.os == 'macOS' && env.CHEMREFINE_CHANNEL != 'preview'
+        env:
+          CHEMREFINE_APPLE_CERTIFICATE: ${{ secrets.CHEMREFINE_APPLE_CERTIFICATE }}
+          CHEMREFINE_APPLE_PASSWORD: ${{ secrets.CHEMREFINE_APPLE_PASSWORD }}
+          CHEMREFINE_APPLE_API_KEY: ${{ secrets.CHEMREFINE_APPLE_API_KEY }}
+          CHEMREFINE_APPLE_API_ID: ${{ secrets.CHEMREFINE_APPLE_API_ID }}
+          CHEMREFINE_APPLE_ISSUER: ${{ secrets.CHEMREFINE_APPLE_ISSUER }}
+        run: bash packaging/desktop/macos/release.sh
       - name: Build, install, launch and remove the Windows application
-        if: runner.os == 'Windows'
+        if: runner.os == 'Windows' && env.CHEMREFINE_CHANNEL == 'preview'
         shell: pwsh
         run: |
           ./packaging/desktop/windows/build.ps1 -Payload "$env:RUNNER_TEMP/app" -Output "$env:RUNNER_TEMP/installers" -Stem $env:STEM -Edition $env:EDITION -Version $env:VERSION
       - name: Build and test the mounted disk image
-        if: runner.os == 'macOS'
+        if: runner.os == 'macOS' && env.CHEMREFINE_CHANNEL == 'preview'
         run: bash packaging/desktop/macos/build.sh "$RUNNER_TEMP/app" "$RUNNER_TEMP/installers" "$STEM" "$EDITION" "$VERSION"
       - name: Build and test the Debian package and portable installation
         if: runner.os == 'Linux'
@@ -142,6 +180,7 @@ jobs:
     needs: package
     if: >-
       github.repository == 'quac88/ChemRefine' &&
+      (!inputs.channel || inputs.channel == 'preview') &&
       (inputs.preview || (github.event_name == 'push' &&
       contains(github.event.head_commit.message, '[desktop-preview]')))
     runs-on: ubuntu-24.04
@@ -171,6 +210,8 @@ jobs:
           Standalone **$EDITION** preview. Python, desktop dependencies and example workflows are included.
           No separate Python installation or Docker is required.
 
+          Open **Jobs** for saved receipts and recovery. **Tools** includes isolated engine setup, numerical validation and optional update checks. Preview downloads remain manual to install. Existing workers are preserved and new ones install beside them.
+
           Open **Compute → Remote Slurm** to prepare a water reference or your own workflow. Check scratch storage, software and matching jobs before approval. Monitor, collect, compare energies and export a report and CSV in the app. The existing verified 2.0.0.dev4 worker stays in place.
 
           Worker setup now shows live progress, saves sanitized logs, and accepts a 1–180 minute installation limit. The desktop can download and verify Linux x86-64 Core and CPU PySCF wheels for offline installation on Python 3.11 or 3.12. Verify the worker separately before submitting any job.
@@ -186,3 +227,65 @@ jobs:
           gh release create "$tag" "${files[@]}" SHA256SUMS --repo "$GITHUB_REPOSITORY" \
             --target "$GITHUB_SHA" --prerelease --latest=false --title "ChemRefine Desktop · $EDITION · ${GITHUB_SHA:0:12}" \
             --notes-file "$RUNNER_TEMP/notes"
+
+  signed:
+    name: Publish authenticated desktop channel
+    needs: package
+    if: >-
+      github.repository == 'quac88/ChemRefine' &&
+      github.event_name == 'workflow_dispatch' && inputs.preview &&
+      inputs.channel != 'preview'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: desktop-publish
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Require successful fork CI and portability checks at this exact revision
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs?head_sha=$GITHUB_SHA&event=push&per_page=100" > "$RUNNER_TEMP/runs.json"
+          for name in "CI" "Desktop portability"; do
+            jq -e --arg name "$name" --arg sha "$GITHUB_SHA" \
+              'any(.workflow_runs[]; .name==$name and .head_sha==$sha and .conclusion=="success")' \
+              "$RUNNER_TEMP/runs.json" >/dev/null
+          done
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Install the locked signing library
+        run: |
+          grep -Ei '/(pynacl|cffi|pycparser)-' packaging/desktop/locks/linux-x86_64.txt > "$RUNNER_TEMP/signing.txt"
+          test "$(wc -l < "$RUNNER_TEMP/signing.txt")" -eq 3
+          python -I -m pip install --only-binary=:all: --no-deps --require-hashes -r "$RUNNER_TEMP/signing.txt"
+          python -I - <<'PY'
+          import os,runpy
+          pin=runpy.run_path("packaging/desktop/portable_worker.py")["release"](os.environ["EDITION"])
+          with open(os.environ["GITHUB_ENV"],"a") as f: print("DESKTOP_BUILD="+pin["build"],file=f)
+          PY
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: standalone-*
+          merge-multiple: true
+          path: installers
+      - name: Sign the exact platform matrix with the matching update identity
+        env:
+          CHEMREFINE_UPDATE_SIGNING_SEED: ${{ secrets.CHEMREFINE_UPDATE_SIGNING_SEED }}
+        run: python -I packaging/desktop/sign_release.py
+      - name: Publish each revision once
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag="desktop-$EDITION-$CHEMREFINE_CHANNEL-${GITHUB_SHA:0:12}"
+          flags=(--latest=false)
+          if [[ $CHEMREFINE_CHANNEL != stable ]]; then flags+=(--prerelease); fi
+          gh release create "$tag" installers/* --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" "${flags[@]}" \
+            --title "ChemRefine Desktop $DESKTOP_BUILD · $EDITION · $CHEMREFINE_CHANNEL" \
+            --notes "Verified standalone installers, SHA256SUMS and signed desktop-update.json. See https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_SHA/packaging/desktop/README.md"

@@ -17,6 +17,13 @@ Worker = Annotated[
 ]
 
 
+def _default(profile: str) -> str:
+    """Use the environment selected by the latest verified setup, if any."""
+    from chemrefine import compute, worker_registry
+
+    return worker_registry.current(compute.get_target(profile)).python
+
+
 def _show(result: Any) -> None:
     """Print a machine-readable plan or receipt."""
     typer.echo(json.dumps(result, indent=2, ensure_ascii=False))
@@ -29,7 +36,7 @@ def check(profile: Profile, python: Worker = None) -> None:
 
     with report():
         args = cluster.parse(
-            cluster.Connection, {"name": profile, "python": python or cluster.DEFAULT_PYTHON}
+            cluster.Connection, {"name": profile, "python": python or _default(profile)}
         )
         _show(cluster.check(args))
 
@@ -57,7 +64,7 @@ def submit(
             cluster.Allocation,
             {
                 "name": profile,
-                "python": python or cluster.DEFAULT_PYTHON,
+                "python": python or _default(profile),
                 "partition": partition,
                 "account": account,
                 "cpus": cpus,

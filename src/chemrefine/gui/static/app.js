@@ -920,9 +920,312 @@ function desktopLink(event) {
 // index.html calls this from x-data. Biome reads one file at a time and cannot see
 // the page; tests/test_gui_assets.py checks that wiring, in both directions.
 // biome-ignore lint/correctness/noUnusedVariables: the page is the caller
+function jobCenter() {
+  return {
+    jobs: {
+      rows: [],
+      warnings: [],
+      sources: [],
+      search: "",
+      kind: "",
+      filter: "all",
+      key: "",
+      busy: false,
+      message: "",
+      timer: null,
+      readAt: "",
+      generation: 0,
+    },
+    jobLabels: {
+      local: "Workflow",
+      ssh: "SSH",
+      slurm: "Remote Slurm",
+      cloud: "Cloud",
+      pool: "Pool",
+      quantum: "IBM Quantum",
+    },
+    stopJobView() {
+      this.jobs.generation++;
+      clearTimeout(this.jobs.timer);
+      this.jobs.timer = null;
+      this.jobs.busy = false;
+    },
+    jobRows(filter = this.jobs.filter) {
+      const d = this.jobs,
+        q = d.search.toLowerCase().trim();
+      return d.rows.filter(
+        (row) =>
+          (!d.kind || row.kind === d.kind) &&
+          (!q ||
+            [row.title, row.run_id, row.job_id, row.partition, this.jobLabels[row.kind]]
+              .join(" ")
+              .toLowerCase()
+              .includes(q)) &&
+          (filter === "all" ||
+            (filter === "attention" && row.attention) ||
+            (filter === "active" && row.active) ||
+            (filter === "done" && ["complete", "completed"].includes(row.state))),
+      );
+    },
+    jobChoice() {
+      const available = this.jobRows();
+      return available.find((r) => r.key === this.jobs.key) || available[0];
+    },
+    jobTone(row) {
+      if (row.attention) return "problem";
+      if (["complete", "completed"].includes(row.state)) return "ok";
+      return row.active ? "active" : "quiet";
+    },
+    jobDate(row) {
+      return row.created ? new Date(row.created * 1000).toLocaleString() : "Date unavailable";
+    },
+    async readJobs(body = { action: "list" }, note = "") {
+      const d = this.jobs;
+      if (!this.desktopMode || this.staticMode || this.page !== "jobs" || d.busy) return;
+      clearTimeout(d.timer);
+      const generation = ++d.generation;
+      d.busy = true;
+      try {
+        const view = await this.privateRequest("jobs", body);
+        if (generation !== d.generation) return;
+        if (!view) {
+          d.message = this.flash || "Cannot read the saved job list. No job has been launched.";
+          return;
+        }
+        d.rows = view.rows;
+        d.sources = view.sources;
+        d.warnings = view.warnings;
+        d.readAt = new Date().toLocaleTimeString();
+        d.message = note;
+        if (body.action !== "list") {
+          d.filter = "all";
+          d.kind = "";
+          d.search = "";
+          d.key = "";
+        }
+        if (d.rows.some((r) => r.active) && this.page === "jobs")
+          d.timer = setTimeout(() => this.readJobs(), 15000);
+      } finally {
+        if (generation === d.generation) d.busy = false;
+      }
+    },
+    async linkJournal(kind) {
+      const pick = (path) =>
+        this.readJobs({ action: kind, path }, "Journal linked. No job was started.");
+      if (kind === "workflow") return this.openBrowseWith("Select an existing workflow YAML", pick);
+      if (kind === "provider")
+        return this.openBrowse({
+          mode: "folder",
+          title: "Choose a provider_jobs folder",
+          onPick: pick,
+        });
+    },
+    forgetJournal(source) {
+      if (
+        window.confirm(
+          "Remove this source from Jobs? The original journal and all files will be kept.",
+        )
+      )
+        return this.readJobs({ action: "forget", id: source.source, confirm: true });
+    },
+    async viewSlurmReceipt(row, collect = false) {
+      if (this.page !== "jobs" || row.kind !== "slurm" || this.slurm.busy || this.batch.busy)
+        return;
+      const reply = await this.privateRequest("jobs", { action: "slurm", id: row.run_id });
+      if (!reply || this.page !== "jobs") {
+        this.jobs.message = this.flash;
+        return;
+      }
+      await this.showPage("compute");
+      if (this.page === "compute") {
+        this.slurmPause();
+        this.batch.runs = [reply.job, ...this.batch.runs.filter((r) => r.run_id !== row.run_id)];
+        if (collect) await this.slurmShow(reply.job, true);
+        else
+          Object.assign(this.slurm, {
+            page: "jobs",
+            job: reply.job,
+            report: null,
+            review: null,
+            index: 0,
+            saved: "",
+            destination: "",
+          });
+      }
+    },
+    async jobAction(row, stop = false) {
+      const d = this.jobs;
+      if (
+        !this.desktopMode ||
+        this.staticMode ||
+        this.page !== "jobs" ||
+        d.busy ||
+        !row.active ||
+        row.key !== this.jobChoice()?.key
+      )
+        return;
+      const routes = stop
+        ? { pool: "pools/stop", cloud: "compute/down" }
+        : { pool: "pools/recover", ssh: "remote/recover", cloud: "compute/recover" };
+      const route = routes[row.kind];
+      if (!route) return;
+      const detail = stop
+        ? row.kind === "cloud"
+          ? "Delete the cloud workers? Uncollected results may be lost."
+          : "Stop pending pool work? Existing jobs can continue to incur charges."
+        : "Reconnect to the existing run and collect available results? No new job will be launched.";
+      if (!window.confirm(detail + "\n" + row.title + " · " + row.run_id)) return;
+      const generation = d.generation;
+      clearTimeout(d.timer);
+      d.busy = true;
+      d.message = "Checking the original run…";
+      try {
+        const reply = await this.api("POST", "/api/" + route, {
+          run_id: row.run_id,
+          ...(stop && row.kind === "cloud" ? { confirm: true } : {}),
+        });
+        if (d.generation === generation)
+          d.message = reply
+            ? "Request recorded. Review the saved state before taking another action."
+            : this.flash || "Response unavailable. Check the original run before retrying.";
+      } finally {
+        if (d.generation === generation) {
+          d.busy = false;
+          await this.readJobs({ action: "list" }, d.message);
+        }
+      }
+    },
+  };
+}
+
+function desktopTools() {
+  return {
+    tools: {
+      tab: "engines",
+      busy: false,
+      error: "",
+      message: "",
+      report: null,
+      inventory: null,
+      suites: [],
+      releases: [],
+      identity: null,
+      preferences: null,
+      channel: "preview",
+      mode: "manual",
+      search: "",
+    },
+    validationPasses() {
+      return this.tools.report?.cases.filter((r) => r.passed).length || 0;
+    },
+    engineChoices() {
+      const ref = this.waterReference?.extra;
+      const items = this.tools.inventory?.packages || [];
+      return items
+        .filter((row) => row.extra.includes(this.tools.search.trim().toLowerCase()))
+        .sort(
+          (a, b) =>
+            (b.extra === ref) - (a.extra === ref) ||
+            (b.state === "Installed") - (a.state === "Installed") ||
+            a.extra.localeCompare(b.extra),
+        );
+    },
+    async toolTask(body = { action: "status" }) {
+      const d = this.tools;
+      if (!this.desktopMode || this.staticMode || d.busy) return;
+      d.busy = true;
+      d.error = "";
+      d.message = "";
+      if (body.action === "validate") d.report = null;
+      try {
+        let value = await this.privateRequest("tools", body);
+        while (value?.busy) {
+          d.message = value.message;
+          await new Promise((resolve) => setTimeout(resolve, 1000));
+          value = await this.privateRequest("tools", { action: "status" });
+        }
+        if (!value) {
+          d.message = "";
+          d.error = this.flash || "Request interrupted. Refresh Tools to reconnect.";
+          return;
+        }
+        Object.assign(d, value, {
+          mode: value.preferences.mode,
+          channel: value.preferences.channel,
+        });
+      } finally {
+        d.busy = false;
+      }
+    },
+    engineAction(row, action, generation = "") {
+      const d = this.tools;
+      if (d.busy || this.page !== "tools" || !d.inventory?.local) return;
+      const detail =
+        action === "install"
+          ? "Create a new private environment for " +
+            row.extra +
+            "? " +
+            (row.pinned
+              ? "Download and verify the locked wheels if not cached."
+              : "Download binary packages from PyPI. Some engines need several gigabytes.") +
+            " Existing installations will be kept."
+          : action === "restore"
+            ? "Verify and switch new work to the earlier environment " +
+              generation.slice(0, 8) +
+              "?"
+            : "Check installed packages and import " + row.extra + " on this computer?";
+      if (window.confirm(detail))
+        return this.toolTask({ action, extra: row.extra, generation, confirm: true });
+    },
+    runQualification(suite) {
+      if (this.page !== "tools" || !suite.ready || this.tools.busy) return;
+      if (
+        suite.id !== "core" &&
+        !window.confirm(
+          "Run " +
+            suite.title +
+            " on the local CPU in a temporary folder? This checks fixed molecules only. No cluster, cloud or quantum hardware job.",
+        )
+      )
+        return;
+      return this.toolTask({ action: "validate", extra: suite.id, confirm: true });
+    },
+    preferenceChannels() {
+      return this.tools.identity?.channel === "preview"
+        ? ["preview"]
+        : ["stable", "beta", "nightly"];
+    },
+    setUpdateMode() {
+      const d = this.tools;
+      if (this.page !== "tools" || d.busy || !this.preferenceChannels().includes(d.channel)) return;
+      return this.toolTask({ action: "settings", channel: d.channel, mode: d.mode, confirm: true });
+    },
+    updateAction(item) {
+      const d = this.tools;
+      if (this.page !== "tools" || d.busy) return;
+      const action = item.downloaded ? "open" : "download";
+      const open = d.identity?.channel === "preview" || d.identity?.portable;
+      const detail =
+        action === "download"
+          ? "Download and verify " +
+            item.name +
+            "? For upgrades the current installer is saved for rollback first."
+          : open
+            ? "Recheck the checksum and show the installer folder? Finish local work before replacing the app."
+            : "Verify and open the signed installer for " +
+              item.build +
+              "? Save your work first. The operating system may require confirmation.";
+      if (!window.confirm(detail)) return;
+      return this.toolTask({ action, revision: item.revision, sha256: item.sha256, confirm: true });
+    },
+  };
+}
+
 function builder() {
   return {
     ...rolePlanner(),
+    ...jobCenter(),
+    ...desktopTools(),
     token: sessionToken(),
     staticMode: false,
     serverHost: "",
@@ -1098,7 +1401,10 @@ function builder() {
       disconnected: false,
     },
     workerPython() {
-      return "~/.local/share/chemrefine/workers/" + this.schema.chemrefine_version + "/bin/python";
+      return (
+        this.slurmProfile()?.worker_python ||
+        "~/.local/share/chemrefine/workers/" + this.schema.chemrefine_version + "/bin/python"
+      );
     },
     workerExtras() {
       return [
@@ -1190,7 +1496,29 @@ function builder() {
         w.busy = false;
       }
     },
-    async installWorker(machine) {
+    async selectEnvironment(machine, select) {
+      const key = select.value;
+      select.value = machine.worker_key;
+      if (
+        !this.desktopMode ||
+        this.staticMode ||
+        this.setupWorker.busy ||
+        this.slurm.busy ||
+        this.batch.busy
+      )
+        return;
+      const reply = await this.privateRequest("worker-select", {
+        name: machine.name,
+        host: machine.host,
+        key,
+      });
+      if (!reply) return;
+      this.batch.python = "";
+      await this.refreshCompute();
+      this.compute.message =
+        "Worker selected for future jobs. Existing runs keep their own environment.";
+    },
+    async installWorker(machine, repair = false) {
       const w = this.setupWorker;
       if (
         this.staticMode ||
@@ -1213,7 +1541,7 @@ function builder() {
           : "The host will download Python packages from its package index.";
       if (
         !window.confirm(
-          "Install ChemRefine " +
+          (repair ? "Create a separate replacement for ChemRefine " : "Install ChemRefine ") +
             this.schema.chemrefine_version +
             " (" +
             extra +
@@ -1243,8 +1571,25 @@ function builder() {
           extra,
           mode,
           timeout_minutes: minutes,
+          ...(repair ? { repair: true } : {}),
         });
         const reply = await this.followWorker(start);
+        if (
+          reply?.state === "complete" &&
+          reply.python &&
+          this.page === "compute" &&
+          epoch === this.batch.epoch
+        ) {
+          machine.worker_python = reply.python;
+          if (reply.environment) {
+            const opt = reply.environment;
+            machine.worker_key = opt.key;
+            machine.environments = [
+              ...(machine.environments || []).filter((x) => x.key !== opt.key),
+              opt,
+            ];
+          }
+        }
         if (
           reply?.state === "complete" &&
           machine.kind === "cluster" &&
@@ -3317,7 +3662,10 @@ function builder() {
         this.sshSetup.revision++;
         this.sshSetup.busy = false;
       }
+      this.stopJobView();
       this.page = page;
+      if (page === "jobs") await this.readJobs();
+      if (page === "tools") await this.toolTask();
       if (page === "projects")
         await this.connectTeam(false, this.team.remote ? "" : this.team.project);
       if (page === "results") {
@@ -3743,6 +4091,7 @@ function builder() {
         this.workerCatalog = data.worker_catalog || {};
         this.waterReference = data.water_reference || null;
         this.desktopBuild = data.desktop_build || "";
+        if (data.update_checks) this.toolTask();
         if (this.desktopMode) {
           document.addEventListener("click", desktopLink, true);
           document.addEventListener("auxclick", desktopLink, true);

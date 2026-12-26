@@ -135,7 +135,10 @@ def backend_env_path(extra: str) -> Path:
     accelerator extra added later is covered by existing, and no name that is not an
     accelerator variant can be caught by it.
     """
-    return chemrefine_home() / "backends" / extra.removesuffix("-gpu")
+    from chemrefine.environments import selected
+
+    home = chemrefine_home()
+    return selected(home, extra) or home / "backends" / extra.removesuffix("-gpu")
 
 
 def backend_env_python(extra: str) -> Path:

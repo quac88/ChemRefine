@@ -28,6 +28,7 @@ from chemrefine.engines.qiskit.experiment import (
     ReportOptions,
 )
 from chemrefine.engines.qiskit.input_files import typed_input_references
+from chemrefine.engines.qiskit.journal import read_journal
 from chemrefine.engines.qiskit.options import QiskitOptions
 from chemrefine.engines.qiskit.workflow import validate_options
 from chemrefine.errors import ConfigError
@@ -43,8 +44,10 @@ class QiskitEngine(
     """Single Qiskit entry point for molecular energies and scientific reports."""
 
     name: ClassVar[str] = "qiskit"
+    qualification_module: ClassVar[str] = __package__ + ".qualification"
     operations: ClassVar[tuple[str, ...]] = ("sp", *REPORT_OPERATIONS)
     label: ClassVar[str] = "Qiskit Nature"
+    provider_journal = staticmethod(read_journal)
     options_cls: ClassVar[type[QiskitOptions]] = QiskitOptions
     output_globs: ClassVar[tuple[str, ...]] = ("*.json", "*.xyz", "*.npz", "*.qpy")
     output_fields: ClassVar[tuple[OutputField, ...]] = (

@@ -25,6 +25,7 @@ class PyscfEngine(PyscfBackend, ScriptEngine[PyscfOptions]):
     """Direct PySCF engine — runs the user's ``step{N}.py`` per structure."""
 
     name: ClassVar[str] = "pyscf"
+    qualification_module: ClassVar[str] = __package__ + ".qualification"
     starter_operation: ClassVar[str] = "sp"
     label: ClassVar[str] = "PySCF"
     options_cls: ClassVar[type[PyscfOptions]] = PyscfOptions

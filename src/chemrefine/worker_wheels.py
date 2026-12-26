@@ -149,6 +149,22 @@ def assemble(python: str, extra: str, output: BinaryIO, emit: Progress) -> str:
     return hashlib.sha256(header).hexdigest()
 
 
+def prepare_local(extra: str, folder: Path, emit: Progress) -> list[str]:
+    """Materialize the pinned binary wheels for a private local CPU interpreter."""
+    files = catalog("3.12", extra)
+    cache = paths.data_home() / "worker-wheels"
+    portable_files.mkdir_private(cache, parents=True, exist_ok=True)
+    resolved = []
+    for pos, item in enumerate(files, 1):
+        emit("downloading", pos - 1, len(files))
+        data, where = _verified(cache, item)
+        destination = folder / item.filename
+        io.write_tree_file(destination, data, mode=0o600)
+        resolved.append(str(destination))
+        emit(where, pos, len(files))
+    return resolved
+
+
 def verify_backend(extra: str) -> None:
     """Import the engine-owned probe from the installed worker, if declared."""
     if extra in ENGINES:

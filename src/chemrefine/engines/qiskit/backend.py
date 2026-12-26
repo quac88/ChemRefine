@@ -34,6 +34,11 @@ class QiskitBackend:
         ]
         return BACKEND_PROFILES.resolve(requirements)
 
+    @staticmethod
+    def backend_probes() -> dict[str, tuple[str, ...]]:
+        """Provide the desktop with provider-owned import checks."""
+        return BACKEND_PROFILES.probes()
+
     def backend_extras(self) -> frozenset[str]:
         """Return core Qiskit plus provider extras declared by all component registries."""
         from chemrefine.engines.qiskit.experiment import EXPERIMENTS

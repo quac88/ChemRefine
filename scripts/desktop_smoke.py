@@ -40,13 +40,34 @@ def main() -> None:
 
         create = webview.create_window
         ready: list[bool] = []
+        stage = ["Workflow library"]
 
         def watch(*args: Any, **kwargs: Any) -> Any:
             """Wait for authenticated application state before dismissing the window."""
             window = create(*args, **kwargs)
 
             def loaded() -> None:
-                """A blank window or an unconsumed launch code must fail the job."""
+                """Check the real bundled controls without any remote connection."""
+
+                def select(label: str) -> None:
+                    """Activate only visible, named controls in the isolated test window."""
+                    stage[0] = label
+                    window.evaluate_js(
+                        "Array.from(document.querySelectorAll('button'))"
+                        f".find(b=>b.offsetWidth && b.innerText.trim()==='{label}').click();true"
+                    )
+
+                def wait_for(label: str) -> None:
+                    """Allow the desktop's authenticated API to respond."""
+                    stage[0] = label
+                    for _ in range(150):
+                        if window.evaluate_js(
+                            f"document.body.innerText.toLowerCase().includes('{label.lower()}')"
+                        ):
+                            return
+                        time.sleep(0.1)
+                    raise RuntimeError(f"Missing desktop view {label}.")
+
                 try:
                     for _ in range(100):
                         if window.evaluate_js(
@@ -64,6 +85,17 @@ def main() -> None:
                                     document.body.innerText.includes('Jobs & results') &&
                                     !!document.querySelector('.sd-build').textContent"""
                                 ):
+                                    if "--bundled" in sys.argv:
+                                        select("Jobs")
+                                        wait_for("Refresh jobs")
+                                        select("Tools")
+                                        wait_for("View checks")
+                                        select("Validation")
+                                        wait_for("Scientific contracts")
+                                        select("Run checks")
+                                        wait_for("8 of 8 checks passed")
+                                        select("Updates")
+                                        wait_for("Check for updates")
                                     ready.append(True)
                                     break
                                 time.sleep(0.1)
@@ -80,7 +112,7 @@ def main() -> None:
             patch.object(desktop, "_browser", side_effect=RuntimeError("Native launch failed")),
         ):
             if desktop.main() or not ready:
-                raise RuntimeError("The installed WebKit window did not reach the library.")
+                raise RuntimeError(f"The installed WebKit window stopped at {stage[0]}.")
 
 
 if __name__ == "__main__":

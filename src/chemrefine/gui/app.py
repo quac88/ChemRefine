@@ -426,9 +426,13 @@ def create_app(
     app.extensions["catalog_review_key"] = secrets.token_bytes(32)
     app.extensions["team_review_key"] = secrets.token_bytes(32)
     if desktop:
+        from chemrefine.gui import maintenance
         from chemrefine.gui.slurm import Session
         from chemrefine.worker_setup import DesktopSetup
 
+        tools = maintenance.Session()
+        app.extensions["desktop_tools"] = tools
+        app.config["DESKTOP_UPDATE_CHECKS"] = tools.automatic()
         app.extensions["worker_setup"] = DesktopSetup()
         app.extensions["slurm_desk"] = Session()
     app.register_blueprint(team_routes)
@@ -546,6 +550,7 @@ def create_app(
             "host": socket.gethostname(),
             "capabilities": platforms.capabilities(),
             "desktop": desktop,
+            "update_checks": app.config.get("DESKTOP_UPDATE_CHECKS", False),
             "worker_catalog": worker_wheels.options() if desktop else {},
             "water_reference": workflows.slurm_reference() if desktop else None,
             "desktop_build": worker_setup.desktop_build() if desktop else None,
@@ -1026,6 +1031,10 @@ def create_app(
         callee reads ``None`` as "resolve it yourself".
         """
         body = _read(_RunRequest, _body())
+        if desktop:
+            from chemrefine.gui.jobs import track
+
+            track(body.config_path, "workflow")
         return jsonify(
             agent_tools.start_run(
                 body.config_path,

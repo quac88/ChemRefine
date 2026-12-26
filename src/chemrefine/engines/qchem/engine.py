@@ -100,6 +100,7 @@ class QchemEngine(JobEngine):
     set (see :class:`~chemrefine.engines.api.OperationsDeclaring`), derived rather than
     restated so the dropdown, the schema document and the t=0 check cannot disagree with
     what :func:`~chemrefine.engines.qchem.output.parse_output` accepts."""
+    desktop_programs: ClassVar[dict[str, tuple[str, ...]]] = {"qchem": ()}
     executable_keys: ClassVar[tuple[str, ...]] = ("qchem", "qc", "qcaux")
     """Satisfies :class:`~chemrefine.engines.api.ExecutablesDeclaring`: the launcher, then
     the two install roots the run block exports as ``QC`` and ``QCAUX``."""

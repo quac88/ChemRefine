@@ -7,6 +7,7 @@ import re
 import socket
 import sqlite3
 import time
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from chemrefine import execution, runtime, slurm
@@ -122,12 +123,17 @@ def history(config: Config, *, run_id: str | None = None, limit: int = 20) -> di
     Supplying a run ID includes its attempt and task details. An older output tree
     returns an empty report. No lock is acquired and no scheduler is contacted.
     """
+    return history_at(config.output_dir, run_id=run_id, limit=limit)
+
+
+def history_at(root: Path, *, run_id: str | None = None, limit: int = 20) -> dict[str, Any]:
+    """Read an already selected output tree without reloading its potentially changed YAML."""
     from chemrefine.pipeline import lock_status
 
     if type(limit) is not int or not 1 <= limit <= 100:
         raise ConfigError("History limit must be between 1 and 100.")
     result: dict[str, Any] = {"schema": SCHEMA, "runs": [], "pending": [], "truncated": False}
-    with execution.database(config.output_dir, readonly=True) as db:
+    with execution.database(root, readonly=True) as db:
         if db is not None:
             try:
                 db.execute("BEGIN")
@@ -139,7 +145,7 @@ def history(config: Config, *, run_id: str | None = None, limit: int = 20) -> di
                        FROM runs r WHERE (? IS NULL OR r.run_id=?) ORDER BY r.rowid DESC LIMIT ?""",
                     (run_id, run_id, limit + 1),
                 ).fetchall()
-                lock = lock_status(config.output_dir)
+                lock = lock_status(root)
                 result["runs"] = [_run(db, r, lock, run_id is not None) for r in rows[:limit]]
                 result["truncated"] = len(rows) > limit
                 result["pending"] = [_attempt(r) for r in _pending(db)]

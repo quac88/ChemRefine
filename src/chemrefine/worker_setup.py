@@ -17,7 +17,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any, BinaryIO
 
-from chemrefine import __version__, compute, remote, worker_wheels
+from chemrefine import __version__, compute, remote, worker_registry, worker_wheels
 from chemrefine.errors import ConfigError, WriteRefusedError
 from chemrefine.worker_progress import DEFAULT_MINUTES, MESSAGES, Journal, failure
 
@@ -162,6 +162,7 @@ def _send(host: str, cluster: bool, log: Journal) -> None:
     body, digest = _wheel()
     args = (__version__, digest, log.extra, str(log.minutes), log.attempt, str(len(body)))
     script = SCRIPT.read_text("utf-8")
+    layout = [log.layout] if log.layout else []
     if log.mode == "offline":
         log.emit("detecting")
         abi = _platform(host, cluster)
@@ -169,9 +170,18 @@ def _send(host: str, cluster: bool, log: Journal) -> None:
             packet.write(body)
             proof = worker_wheels.assemble(abi, log.extra, packet, log.emit)
             packet.seek(0)
-            _transfer(host, _command(cluster, script, *args, proof), packet, log)
+            _transfer(host, _command(cluster, script, *args, proof, *layout), packet, log)
     else:
-        _transfer(host, _command(cluster, script, *args, "-"), body, log)
+        _transfer(host, _command(cluster, script, *args, "-", *layout), body, log)
+    if log.layout:
+        selected = worker_registry.Runtime(
+            wheel=digest, extra=log.extra, generation=log.attempt if log.layout == "repair" else ""
+        )
+        profile = compute.get_target(log.name)
+        if profile.host != host or (profile.kind == "cluster") != cluster:
+            raise ConfigError("The profile changed during setup. The new worker was not selected.")
+        worker_registry.remember(profile, selected)
+        log.worker = selected.python
 
 
 class Installation:
@@ -186,6 +196,7 @@ class Installation:
         mode: str = "online",
         timeout_minutes: int = DEFAULT_MINUTES,
         notify: Callable[[str], None] | None = None,
+        layout: str = "isolated",
     ) -> None:
         from chemrefine.engines import known_backend_extras
 
@@ -208,6 +219,7 @@ class Installation:
         self.cluster = target.kind == "cluster"
         try:
             self.log = Journal(name, extra, mode, timeout_minutes, notify)
+            self.log.layout = layout
         except (OSError, WriteRefusedError):
             raise ConfigError(
                 "Cannot create the private installation log on this computer."
@@ -234,7 +246,13 @@ class Installation:
         """Return the log and advertise the worker path only after a verified acknowledgement."""
         state = self.log.snapshot()
         if state["state"] == "complete":
-            state.update(python=worker_python(), version=__version__)
+            state.update(python=self.log.worker or worker_python(), version=__version__)
+            if self.log.worker:
+                key = self.log.worker.split("/")[-3]
+                state["environment"] = {
+                    "key": key,
+                    "label": f"{self.log.extra} · {__version__} · {key.split('-')[-1][:8]}",
+                }
         return state
 
 
@@ -246,6 +264,7 @@ def install(
     mode: str = "online",
     timeout_minutes: int = DEFAULT_MINUTES,
     notify: Callable[[str], None] | None = None,
+    isolated: bool = True,
 ) -> dict[str, str]:
     """Synchronous entry point for standalone CLI clients and older desktop integrations."""
     task = Installation(
@@ -255,12 +274,13 @@ def install(
         mode=mode,
         timeout_minutes=timeout_minutes,
         notify=notify,
+        layout="isolated" if isolated else "",
     )
     task.run()
     state = task.snapshot()
     if state["state"] != "complete":
         raise ConfigError(f"{state['message']} Setup log ID {state['attempt']}.")
-    return {"name": name, "python": worker_python(), "version": __version__, "log": state["log"]}
+    return {"name": name, "python": state["python"], "version": __version__, "log": state["log"]}
 
 
 class DesktopSetup:
@@ -271,14 +291,26 @@ class DesktopSetup:
         self._task: Installation | None = None
 
     def start(
-        self, name: str, host: str, extra: str, mode: str, timeout_minutes: int
+        self,
+        name: str,
+        host: str,
+        extra: str,
+        mode: str,
+        timeout_minutes: int,
+        *,
+        repair: bool = False,
     ) -> dict[str, Any]:
         """Reject duplicate clicks across tabs. Only explicit confirmation reaches this method."""
         with self._lock:
             if self._task and self._task.snapshot()["state"] == "running":
                 raise ConfigError("A worker installation is already running. Check its progress.")
             task = Installation(
-                name, confirm=True, extra=extra, mode=mode, timeout_minutes=timeout_minutes
+                name,
+                confirm=True,
+                extra=extra,
+                mode=mode,
+                timeout_minutes=timeout_minutes,
+                layout="repair" if repair else "isolated",
             )
             if task.host != host:
                 raise ConfigError("The saved SSH alias changed. Refresh the target first.")

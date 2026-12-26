@@ -19,9 +19,12 @@ import time
 from pathlib import Path
 
 os.umask(0o077)
-version, expected, extra, minutes, attempt, size, catalog_hash = sys.argv[1:]
+version, expected, extra, minutes, attempt, size, catalog_hash = sys.argv[1:8]
+layout = sys.argv[8:]
+if layout not in ([], ["isolated"], ["repair"]):
+    raise SystemExit(40)
 if not (
-    re.fullmatch(r"[0-9]+[.][0-9]+[.][0-9]+(?:[.]dev[0-9]+)?", version)
+    re.fullmatch(r"[0-9]+[.][0-9]+[.][0-9]+(?:(?:[.]dev|a|b|rc|[.]post)[0-9]+)?", version)
     and re.fullmatch(r"[a-z][a-z0-9-]{0,63}", extra)
     and re.fullmatch("[0-9a-f]{24}", attempt)
     and re.fullmatch("[0-9a-f]{64}", expected)
@@ -34,7 +37,8 @@ if not (3, 11) <= sys.version_info[:2] <= (3, 14):
 home = Path.home().resolve(strict=True)
 parent = home / ".local/share/chemrefine/workers"
 logs = parent.parent / "worker-logs"
-root = parent / version
+name = version + "-" + expected + "-" + extra if layout else version
+root = parent / (name + "-" + attempt if layout == ["repair"] else name)
 py = root / "bin/python"
 wheel = root / ("chemrefine-" + version + "-py3-none-any.whl")
 start = time.monotonic()

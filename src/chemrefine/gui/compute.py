@@ -7,7 +7,7 @@ from typing import Any, Self
 from flask import Blueprint, Response, current_app, request
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from chemrefine import compute
+from chemrefine import compute, worker_registry
 from chemrefine.errors import ConfigError
 
 routes = Blueprint("compute", __name__, url_prefix="/api/compute")
@@ -23,7 +23,41 @@ def private(response: Response) -> Response:
 @routes.get("")
 def index() -> dict[str, Any]:
     """List profiles and local capabilities without any provider requests."""
-    return compute.inventory()
+    return _with_workers(compute.inventory())
+
+
+def _with_workers(data: dict[str, Any]) -> dict[str, Any]:
+    """Show the last verified installations for each exact profile, without logging in."""
+    if current_app.config["CHEMREFINE_DESKTOP"]:
+        for profile in data["targets"]:
+            if profile.get("host"):
+                target = compute.Target.model_validate(profile)
+                entry = worker_registry.current(target)
+                profile["worker_python"] = entry.python
+                profile["worker_key"] = entry.key
+                profile["environments"] = [
+                    {
+                        "key": item.key,
+                        "label": (
+                            f"{item.extra} · {item.version} · "
+                            f"{item.generation[:8] or item.wheel[:8]}"
+                            if item.wheel
+                            else f"Original location · {item.version}"
+                        ),
+                    }
+                    for item in worker_registry.options(target)
+                ]
+    return data
+
+
+@routes.post("/worker-select")
+def select_worker() -> dict[str, bool]:
+    """Switch the next connection without changing the worker used by any saved job."""
+    body = _private_body()
+    if body.keys() != {"name", "host", "key"} or not all(isinstance(v, str) for v in body.values()):
+        raise ConfigError("Choose a saved worker.")
+    worker_registry.choose(body["name"], body["host"], body["key"])
+    return {"ok": True}
 
 
 @routes.get("/resources")
@@ -48,13 +82,13 @@ def resources() -> dict[str, Any]:
 @routes.post("")
 def create() -> dict[str, Any]:
     """Create one profile from the same schema used for saved records."""
-    return compute.add(compute.decode_object(request.get_data()))
+    return _with_workers(compute.add(compute.decode_object(request.get_data())))
 
 
 @routes.delete("/<name>")
 def delete(name: str) -> dict[str, Any]:
     """Remove a saved reference by name."""
-    return compute.remove(name)
+    return _with_workers(compute.remove(name))
 
 
 @routes.post("/check")
@@ -252,13 +286,19 @@ def start_worker() -> dict[str, Any]:
     """Launch an explicitly approved setup outside the HTTP request lifetime."""
     body = _private_body()
     if (
-        body.keys() != {"name", "host", "confirm", "extra", "mode", "timeout_minutes"}
+        body.keys() - {"repair"} != {"name", "host", "confirm", "extra", "mode", "timeout_minutes"}
+        or type(body.get("repair", False)) is not bool
         or body["confirm"] is not True
         or not all(isinstance(body[key], str) for key in ("name", "host", "extra", "mode"))
     ):
         raise ConfigError("Confirm the target, package source and setup options.")
     reply: dict[str, Any] = current_app.extensions["worker_setup"].start(
-        body["name"], body["host"], body["extra"], body["mode"], body["timeout_minutes"]
+        body["name"],
+        body["host"],
+        body["extra"],
+        body["mode"],
+        body["timeout_minutes"],
+        repair=body.get("repair", False),
     )
     return reply
 
@@ -285,4 +325,20 @@ def install_worker() -> dict[str, str]:
         or not isinstance(body["extra"], str)
     ):
         raise ConfigError("Confirm the worker installation and choose its packages.")
-    return install(body["name"], confirm=True, extra=body["extra"])
+    return install(body["name"], confirm=True, extra=body["extra"], isolated=False)
+
+
+@routes.post("/jobs")
+def job_overview() -> dict[str, Any]:
+    """Aggregate local receipts for the native desktop only."""
+    from chemrefine.gui import jobs
+
+    return jobs.handle(_private_body())
+
+
+@routes.post("/tools")
+def desktop_tools() -> dict[str, Any]:
+    """Do not expose local maintenance to forwarded browsers or unauthenticated pages."""
+    body = _private_body()
+    result: dict[str, Any] = current_app.extensions["desktop_tools"].request(body)
+    return result

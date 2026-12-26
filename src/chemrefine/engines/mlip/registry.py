@@ -426,6 +426,11 @@ def registered_trainers() -> frozenset[str]:
     return frozenset(name for name, spec in _BACKENDS.items() if spec.trainer is not None)
 
 
+def registered_probes() -> dict[str, tuple[str, ...]]:
+    """Verify each registered calculator's import without fetching any model weights."""
+    return {spec.extra: (spec.import_name,) for spec in _BACKENDS.values()}
+
+
 def registered_extras() -> frozenset[str]:
     """Every pip extra a registered backend declares (drives CLI listing/validation)."""
     return frozenset(spec.extra for spec in _BACKENDS.values())
