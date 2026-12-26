@@ -18,7 +18,7 @@ Desktop sessions use a private local webview. Windows uses WebView2 and macOS us
 
 ## Try it
 
-Desktop **2.0.0.dev4-r6** opens on **Home**. Choose **Single-point energy →
+Desktop **2.0.0.dev4-r7** opens on **Home**. Choose **Single-point energy →
 Prepare molecule → Load water**. Use the coordinates table to select the two
 hydrogens and the oxygen for a measurement. Choose an unused study folder,
 then **Create and open in Builder → Workflow map**. Inspect the roles and
@@ -62,6 +62,11 @@ guide](../../docs/running/remote.md#desktop-slurm-runs) for prerequisites,
 duplicate protection, recovery and optional transfer to a saved workstation.
 
 ## Desktop refreshes
+
+Refresh 7 links each Mac engine to the installed application’s bundled
+Python and verifies the destination before setting up pip. In Projects,
+Search reads the submitted fields directly. **Clear filters** resets them.
+A stalled project read can be stopped without interrupting a write.
 
 Refresh 6 keeps the empty-state message in sync after a project restore
 or refresh. In **Tools → Validation**, choose **Set up and run all checks**

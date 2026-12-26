@@ -67,7 +67,11 @@ version.
 
 ## Inspect a version and share it
 
-Search by title, key or version. Select a record to see its full revision
+Search by title, key or version. **Search** uses the visible text and type.
+Use **Clear filters** to return to the full list. Starting a new search replaces
+the previous read. **Stop waiting** discards its reply without changing any
+records or jobs. Reads stop waiting after 20 seconds locally or 90 seconds
+on a team service. Select a record to see its full revision
 and contents. Choose **Trace provenance** to follow its dependencies. Each
 arrow points from a record to an input. Click either end to inspect that
 version. Repeated inputs retain their separate positions.

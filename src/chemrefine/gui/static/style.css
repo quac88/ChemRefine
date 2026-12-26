@@ -4476,3 +4476,12 @@ fieldset.cr-choices,
   color: #17476b;
   margin-top: 0;
 }
+
+.team-page .result-browser .result-message span:not(:empty) {
+  margin: 10px 16px;
+  font-size: 13px;
+}
+.team-page .result-filters button.text-action {
+  padding: 6px;
+  font-size: 13px;
+}

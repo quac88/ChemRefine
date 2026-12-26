@@ -144,6 +144,15 @@ mounted=0
     cd "$work/home"
     env -i HOME="$work/home" TMPDIR="$work/temp" PATH=/usr/bin:/bin LANG=en_US.UTF-8 \
         "$installed/Contents/MacOS/ChemRefine" --self-test
+    # Exercise the copy from the disk image. Use a separate home and clean environment
+    # for CPU-only reference checks, without carrying credentials into engine setup.
+    if [[ -n ${CHEMREFINE_MAC_VALIDATION:-} ]]; then
+        env -i HOME="$work/home" TMPDIR="$work/temp" PATH=/usr/bin:/bin LANG=en_US.UTF-8 \
+            OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1 \
+            "$installed/Contents/Resources/python/bin/python3" -I -B -X utf8 \
+            "$here/../qualify.py" --engine pyscf --engine qiskit \
+            --output "$CHEMREFINE_MAC_VALIDATION"
+    fi
 )
 codesign --verify --deep --strict "$installed"
 mv "$image" "$out/$stem.dmg"

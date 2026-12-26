@@ -2150,7 +2150,8 @@
       <button type="button" class="secondary" @click="beginTeam('dataset')" :aria-pressed="draft.kind === 'dataset'" :disabled="team.busy">New dataset</button>
     </div>
     <div class="result-message" role="status">
-      <span x-show="team.busy">Checking project…</span>
+      <span x-text="team.busy?(team.lookup||'Checking project…'):''"></span>
+      <template x-if="team.reader"><button type="button" class="text-action" @click="stopProjectRead('Read stopped. Search again when ready.')">Stop waiting</button></template>
       <span class="err" x-text="team.error"></span>
       <span x-text="team.notice"></span>
     </div>
@@ -2309,17 +2310,21 @@
     <template x-if="team.project">
     <div class="result-layout">
       <div class="sheet result-browser">
-        <form class="result-filters" @submit.prevent="searchTeam()">
-          <input type="search" x-model="team.query" placeholder="Title, key or version" maxlength="128" aria-label="Search project records">
-          <button type="submit" class="result-primary" :disabled="team.busy">Search</button>
-          <select x-model="team.kind" aria-label="Filter by record type" @change="searchTeam()" :disabled="team.busy">
+        <form class="result-filters" @submit.prevent="submitProjectSearch($event.currentTarget)">
+          <input type="search" name="query" x-model="team.query" autocomplete="off" placeholder="Title, key or version" maxlength="128" aria-label="Search project records">
+          <button type="submit" class="result-primary" :disabled="team.busy && !team.reader">Search</button>
+          <select name="kind" x-model="team.kind" aria-label="Filter by record type" @change="submitProjectSearch($event.target.form)" :disabled="team.busy && !team.reader">
             <option value="">All records</option>
             <option value="result">Results</option>
             <option value="workflow">Workflows</option>
             <option value="dataset">Datasets</option>
             <option value="artifact">Artifacts</option>
           </select>
+          <button type="button" class="text-action" @click="submitProjectSearch($event.target.form,true)" :disabled="team.busy && !team.reader">Clear filters</button>
         </form>
+        <div class="result-message" role="status">
+          <span x-text="team.listed && team.submitted?'Results for “'+team.submitted+'”':''"></span>
+        </div>
         <div class="result-list" :aria-busy="team.busy">
           <template x-for="item in team.records" :key="item.revision">
             <button class="result-item" type="button" :aria-pressed="team.entry?.summary.revision === item.revision"
