@@ -139,3 +139,51 @@ def down(
         if not yes:
             raise ConfigError("Use --yes to confirm termination of this run's cloud workers.")
         _show(cloud_run.down(run_id))
+
+
+@app.command("safety")
+def safety(profile: ProfileOpt) -> None:
+    """Inspect the launch host's outstanding forecasts and recent billing review."""
+    from chemrefine.cloud_controls import control
+
+    with report():
+        _show(control({"action": "profile", "name": profile}))
+
+
+@app.command("inventory")
+def inventory(profile: ProfileOpt) -> None:
+    """Refresh the provider workspace and identify untracked or ambiguous worker names."""
+    from chemrefine.cloud_controls import control
+
+    with report():
+        _show(control({"action": "inventory", "name": profile}))
+
+
+@app.command("limits")
+def limits(
+    workers: int,
+    open_usd: float,
+    month_usd: float,
+    warn_percent: int = 80,
+    require_alert: bool = False,
+    confirm: bool = False,
+) -> None:
+    """Configure aggregate forecast limits for the launch host. Zero disables that limit."""
+    from chemrefine.cloud_controls import control
+
+    with report():
+        _show(
+            control(
+                {
+                    "action": "save",
+                    "confirm": confirm,
+                    "policy": {
+                        "workers": workers,
+                        "open_usd": open_usd,
+                        "month_usd": month_usd,
+                        "warn_percent": warn_percent,
+                        "require_alert": require_alert,
+                    },
+                }
+            )
+        )

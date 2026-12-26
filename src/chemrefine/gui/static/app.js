@@ -1115,6 +1115,53 @@ function desktopTools() {
       mode: "manual",
       search: "",
     },
+    support: { busy: false, notice: "", error: "", report: null, destination: "" },
+    supportFolder() {
+      return this.openBrowse({
+        title: "Choose a folder for your support report",
+        mode: "folder",
+        onPick: (path) => {
+          this.support.destination = path;
+        },
+      });
+    },
+    async supportReport(save = false) {
+      const d = this.support;
+      if (d.busy || !this.desktopMode || this.staticMode) return;
+      let body = { action: "preview" };
+      if (save) {
+        if (
+          !d.report ||
+          !d.destination.trim() ||
+          !window.confirm(
+            "Write this preview to a new private JSON file? Nothing will be uploaded.",
+          )
+        )
+          return;
+        body = {
+          action: "save",
+          confirm: true,
+          ticket: d.report.ticket,
+          folder: d.destination.trim(),
+        };
+      } else d.report = null;
+      d.busy = true;
+      d.error = "";
+      d.notice = "";
+      try {
+        const value = await this.privateRequest("diagnostics", body);
+        if (!value) {
+          d.error = this.flash || "Preview the report again and choose an existing folder.";
+          return;
+        }
+        if (value.saved) {
+          d.notice = "Saved on this device · " + value.saved;
+          d.report = null;
+        } else d.report = value;
+      } finally {
+        d.busy = false;
+      }
+    },
     validationPasses() {
       return this.tools.report?.cases.filter((r) => r.passed).length || 0;
     },
@@ -1221,10 +1268,1835 @@ function desktopTools() {
   };
 }
 
+function projectCare() {
+  return {
+    care: {
+      panel: "",
+      data: null,
+      pinned: null,
+      diff: null,
+      user: "",
+      role: "viewer",
+      keep: 3,
+      limit: "",
+      saved: null,
+      folder: "",
+      snapshot: null,
+      target: "",
+      busy: false,
+      note: "",
+      epoch: 0,
+    },
+    resetCare() {
+      const c = this.care;
+      if (this.$refs?.teamKey) this.$refs.teamKey.value = "";
+      Object.assign(c, {
+        panel: "",
+        data: null,
+        pinned: null,
+        diff: null,
+        user: "",
+        role: "viewer",
+        saved: null,
+        folder: "",
+        snapshot: null,
+        target: "",
+        busy: false,
+        note: "",
+        epoch: c.epoch + 1,
+      });
+    },
+    async projectRequest(body, route = "project-tools") {
+      const t = this.team,
+        c = this.care,
+        epoch = c.epoch;
+      if (!this.desktopMode || this.staticMode || this.page !== "projects" || c.busy || t.busy)
+        return null;
+      c.busy = true;
+      c.note = "";
+      t.error = "";
+      try {
+        const result = await this.privateRequest(route, body);
+        if (epoch !== c.epoch || this.page !== "projects") return null;
+        if (!result) t.error = this.flash || "Could not complete this project action.";
+        return result;
+      } finally {
+        if (epoch === c.epoch) c.busy = false;
+      }
+    },
+    async projectPanel(panel) {
+      const c = this.care;
+      if (c.panel === panel) {
+        this.resetCare();
+        return;
+      }
+      this.resetCare();
+      c.panel = panel;
+      if (panel === "link") {
+        const info = await this.projectRequest({ action: "status" }, "team-link");
+        if (info) c.saved = info;
+      }
+      if (panel === "manage") await this.readPolicy();
+    },
+    async readPolicy() {
+      const c = this.care,
+        t = this.team;
+      if (!this.teamManage() || !t.project) return;
+      const info = await this.teamCall("management", { project: t.project });
+      if (!info || c.panel !== "manage") return;
+      c.data = info;
+      c.limit = String(info.limit);
+      c.keep = info.backups?.keep || 0;
+    },
+    async changeLink(action) {
+      const ref = this.$refs.teamKey;
+      const value = ref?.value?.trim() || "";
+      if (ref) ref.value = "";
+      const origin =
+        action === "forget" ? this.care.saved?.origin : this.$refs.teamOrigin.value.trim();
+      if (
+        !origin ||
+        !window.confirm(
+          action === "forget"
+            ? "Forget the saved credential for " + origin + "? Membership is unchanged."
+            : "Verify this account at " +
+                origin +
+                " and store the token in this computer’s credential manager?",
+        )
+      )
+        return;
+      const result = await this.projectRequest(
+        { action, origin, confirm: true, ...(action === "link" ? { token: value } : {}) },
+        "team-link",
+      );
+      if (result) await this.connectTeam(action === "link");
+    },
+    async changePolicy(change) {
+      const c = this.care,
+        t = this.team;
+      if (t.busy || c.busy || this.teamRole() !== "owner") return;
+      const target = { project: t.project, change };
+      const plan = await this.teamCall("review", target);
+      if (
+        !plan ||
+        plan.review?.identity !== t.identity ||
+        plan.review?.actor !== t.actor ||
+        plan.review?.project !== t.project ||
+        plan.review?.kind !== change.kind ||
+        !plan.approval
+      )
+        return;
+      const r = plan.review;
+      const prompt =
+        change.kind === "limit"
+          ? "Set the reserved storage limit to " + (r.size ? r.size + " bytes" : "unlimited") + "?"
+          : "Change " +
+            r.user +
+            " from " +
+            (r.prior || "no access") +
+            " to " +
+            (r.authority || "no access") +
+            "?";
+      if (!window.confirm(t.project + " · " + prompt)) return;
+      const done = await this.teamCall("confirm", { ...target, approval: plan.approval });
+      if (done) {
+        c.note = done.backup_warning || "Project policy saved.";
+        c.user = "";
+        await this.readPolicy();
+      }
+    },
+    async backupProject() {
+      const project = this.team.project;
+      if (this.team.remote || !project || this.teamRole() !== "owner") return;
+      await this.openBrowse({
+        mode: "folder",
+        title: "Choose a parent folder for a new private snapshot",
+        onPick: async (folder) => {
+          if (
+            project !== this.team.project ||
+            this.team.remote ||
+            !window.confirm(
+              "Back up " +
+                project +
+                " including its files, access history and members? Store this private snapshot safely.",
+            )
+          )
+            return;
+          const answer = await this.projectRequest({
+            project,
+            action: "backup",
+            folder,
+            confirm: true,
+          });
+          if (answer)
+            this.care.note = "Verified " + answer.records + " revisions · " + answer.folder;
+        },
+      });
+    },
+    async retention() {
+      const keep = Number(this.care.keep);
+      if (
+        this.team.remote ||
+        !window.confirm(
+          keep
+            ? "Keep the latest " +
+                keep +
+                " managed restore points? Older managed copies can be removed. Manual exports stay intact."
+            : "Pause automatic backups and keep existing copies?",
+        )
+      )
+        return;
+      const reply = await this.projectRequest({
+        project: this.team.project,
+        action: "retention",
+        keep,
+        confirm: true,
+      });
+      if (reply) {
+        this.care.note = keep ? "Automatic backup enabled." : "Automatic backup paused.";
+        await this.readPolicy();
+      }
+    },
+    async inspectBackup(path = "") {
+      if (this.team.remote) return;
+      const c = this.care;
+      const inspect = async (folder) => {
+        if (this.team.remote) return;
+        c.snapshot = null;
+        c.target = "";
+        c.folder = folder;
+        const data = await this.projectRequest({
+          action: "verify",
+          project: this.team.project || "local",
+          folder,
+        });
+        if (data) {
+          c.snapshot = data;
+          c.panel = "restore";
+        }
+      };
+      if (path) return inspect(path);
+      return this.openBrowse({
+        mode: "folder",
+        title: "Choose the snapshot folder containing project.json",
+        onPick: inspect,
+      });
+    },
+    async restoreBackup() {
+      const c = this.care,
+        snap = c.snapshot,
+        target = c.target.trim();
+      if (
+        this.team.remote ||
+        !snap ||
+        !target ||
+        !window.confirm(
+          "Restore " +
+            snap.records +
+            " verified revisions as private project " +
+            target +
+            "? Existing projects stay unchanged.",
+        )
+      )
+        return;
+      const reply = await this.projectRequest({
+        action: "restore",
+        folder: c.folder,
+        project: snap.project,
+        target,
+        digest: snap.digest,
+        confirm: true,
+      });
+      if (reply) {
+        await this.connectTeam(false, reply.restored);
+        this.team.notice = "Restored into " + reply.restored + ". No jobs started.";
+      }
+    },
+    async recreateStudy() {
+      const t = this.team;
+      if (!t.entry || t.busy || this.care.busy) return;
+      const body = { project: t.project, remote: t.remote, revision: t.entry.summary.revision };
+      const review = await this.projectRequest({ ...body, action: "files" });
+      if (!review || t.entry?.summary.revision !== body.revision) return;
+      await this.openBrowse({
+        mode: "folder",
+        title: "Pick a folder for a new working copy",
+        onPick: async (folder) => {
+          if (
+            t.entry?.summary.revision !== body.revision ||
+            t.project !== body.project ||
+            t.remote !== body.remote
+          )
+            return;
+          if (
+            !window.confirm(
+              "Copy " +
+                review.title +
+                " · " +
+                review.workflow.slice(0, 12) +
+                "?\n" +
+                Object.keys(review.files).join("\n") +
+                "\nPinned dependencies: " +
+                review.dependencies +
+                ". Inspect the templates and any external inputs before running. No calculation starts.",
+            )
+          )
+            return;
+          const copy = await this.projectRequest({
+            ...body,
+            action: "checkout",
+            folder,
+            approve: review.workflow,
+            confirm: true,
+          });
+          if (copy) {
+            t.notice = "Working copy saved · " + copy.path;
+            await this.showPage("builder");
+            if (this.page === "builder") {
+              await this.openConfigFrom(copy.path);
+              this.showTab("left", "builder");
+              this.showTab("right", "plan");
+            }
+          }
+        },
+      });
+    },
+    async compareRecord() {
+      const c = this.care,
+        t = this.team,
+        summary = t.entry?.summary;
+      if (!summary) return;
+      c.diff = null;
+      if (!c.pinned || c.pinned.kind !== summary.kind || c.pinned.revision === summary.revision) {
+        c.pinned = c.pinned?.revision === summary.revision ? null : summary;
+        return;
+      }
+      const answer = await this.projectRequest({
+        action: "compare",
+        remote: t.remote,
+        project: t.project,
+        revision: summary.revision,
+        other: c.pinned.revision,
+      });
+      if (answer && t.entry?.summary.revision === answer.revision) c.diff = answer;
+    },
+  };
+}
+
+function cloudCare() {
+  return {
+    spending: {
+      open: false,
+      policy: null,
+      report: null,
+      name: "",
+      note: "",
+      error: "",
+      inventory: null,
+      results: null,
+      deployment: "",
+      busy: false,
+    },
+    async cloudControl(action, batch = null) {
+      const d = this.spending,
+        c = this.cloud,
+        p = this.selectedCloud();
+      if (this.page !== "cloud" || !this.desktopMode || this.staticMode || d.busy || c.busy) return;
+      let body = { action },
+        name = c.name;
+      if (action === "limits" && p) {
+        action = "profile";
+        body.action = action;
+      }
+      if (["profile", "inventory", "reference", "alert", "budgets"].includes(action)) {
+        if (!p) return;
+        body.name = name;
+      }
+      if (action === "save") {
+        if (
+          !d.policy ||
+          !window.confirm(
+            "Apply these forecast limits to all new cloud jobs on this host? Existing jobs keep running. Zero disables the corresponding limit.",
+          )
+        )
+          return;
+        body = { action, confirm: true, policy: { ...d.policy } };
+      }
+      if (action === "alert") {
+        if (
+          !window.confirm(
+            "I checked billing controls for " +
+              this.cloudLabel(p) +
+              " in the provider console. Record my review for 30 days? This does not create an alert or cap charges.",
+          )
+        )
+          return;
+        body.confirm = true;
+      }
+      if (
+        action === "inventory" &&
+        !window.confirm(
+          "Refresh the default SkyPilot workspace? This can update local SSH configuration. No resources will be created or removed.",
+        )
+      )
+        return;
+      if (
+        action === "budgets" &&
+        !window.confirm(
+          "Use your active AWS CLI identity to read cost budgets and notification counts? No account numbers or budget names will be displayed.",
+        )
+      )
+        return;
+      if (action === "tofu") body.name = d.deployment.trim();
+      if (action === "verify") body.id = batch.run_id;
+      if (["reference", "alert", "save"].includes(action)) this.clearReview();
+      d.busy = true;
+      d.error = "";
+      d.note = "";
+      d.results = null;
+      try {
+        const result = await this.privateRequest("cloud-controls", body);
+        if (this.page !== "cloud" || name !== c.name) return;
+        if (!result) {
+          d.error = this.flash || "Could not check the cloud configuration.";
+          return;
+        }
+        if (action === "inventory") {
+          d.inventory = result.observed;
+          d.name = name;
+          d.note =
+            "Default workspace refreshed. Confirm actual resources and costs in the provider console.";
+        }
+        if (action === "budgets")
+          d.note =
+            result.cost_budgets +
+            " AWS cost budgets · " +
+            result.notifications +
+            " notifications. Check recipients and thresholds in the billing console.";
+        if (action === "tofu")
+          d.note =
+            result.name +
+            " · " +
+            result.phase +
+            " · " +
+            (result.workers ?? "unknown") +
+            " workers. Local OpenTofu state only.";
+        if (action === "verify") d.results = result;
+        if (action === "reference") {
+          Object.assign(c, {
+            directory: result.directory,
+            workers: 1,
+            confirmed: false,
+            plan: result,
+          });
+          d.report = result.controls;
+          d.name = name;
+          d.note = "One-worker reference prepared offline. No upload or launch.";
+          this.$nextTick?.(() => this.$refs?.cloudApproval?.scrollIntoView({ block: "center" }));
+        }
+        if (action === "alert" && d.report) d.report.billing = result;
+        if (["profile", "limits", "save"].includes(action)) {
+          d.report = result;
+          d.policy = { ...result.policy };
+          d.name = name;
+          d.inventory = null;
+          if (action === "save") d.note = "Limits saved. Review the billing checks before launch.";
+        }
+      } finally {
+        d.busy = false;
+      }
+      if (action === "save" && p) await this.cloudControl("profile");
+    },
+    async spendingPanel() {
+      this.spending.open = !this.spending.open;
+      if (this.spending.open) await this.cloudControl("limits");
+    },
+    async changeCloudProfile() {
+      this.clearReview();
+      Object.assign(this.spending, { name: "", inventory: null, note: "", results: null });
+      if (this.spending.open) await this.cloudControl("limits");
+    },
+    cloudBlocked() {
+      return !!this.cloud.plan?.controls?.blocked?.length;
+    },
+    money(value) {
+      return Number(value || 0).toLocaleString(undefined, { style: "currency", currency: "USD" });
+    },
+  };
+}
+
+function desktopStart() {
+  return {
+    chemistry: { elements: {}, kcal: null, kj: null },
+    home: { goal: "energy", recent: null, request: 0, error: "" },
+    destinations: {
+      home: "Home",
+      molecules: "Molecules",
+      library: "Workflow library",
+      builder: "Builder",
+      compute: "Compute",
+      cloud: "Cloud",
+      pools: "Pools",
+      jobs: "Jobs",
+      results: "Results",
+      projects: "Projects",
+      tools: "Tools",
+    },
+    objectives: [
+      {
+        id: "energy",
+        title: "Single-point energy",
+        summary: "Evaluate a fixed geometry",
+        steps: ["T01", "T05", "T28"],
+        icon: "M3 6h6l3 12 4-15 2 8h4M3 20h18",
+        description:
+          "Calculate an electronic energy at fixed coordinates. Review charge, spin and basis before starting.",
+        goal: "energy",
+      },
+      {
+        id: "relax",
+        title: "Geometry optimization",
+        summary: "Relax a structure",
+        steps: ["T01", "T08", "T28"],
+        icon: "M3 4Q10 29 15 13L21 5M4 19H20M12 3v8m-3-3 3 3 3-3",
+        description:
+          "Find a nearby minimum with a geometry optimization. Check convergence and frequencies before interpreting a minimum.",
+        goal: "relax",
+        example: "first-run",
+      },
+      {
+        id: "screen",
+        title: "Conformer screening",
+        summary: "Rank a molecular ensemble",
+        steps: ["T01", "T08", "T30", "T28"],
+        icon: "M5 7l6 7 7-9M5 7l-1 11 7-4 8 5M3 7a2 2 0 1 0 4 0a2 2 0 1 0-4 0M9 14a2 2 0 1 0 4 0a2 2 0 1 0-4 0",
+        description:
+          "Screen several input structures, retain populated conformers and refine low-energy candidates. Start from one or more XYZ frames.",
+        goal: "screen",
+        example: "first-run",
+      },
+      {
+        id: "path",
+        title: "Reaction paths",
+        summary: "Study a transition state",
+        steps: ["T12", "T13", "T20"],
+        icon: "M2 17C8 17 6 4 12 4S16 19 22 19M12 8v2m0 3v2m0 3v2",
+        description:
+          "Inspect a scan and the refinement of candidate saddle points. Check the imaginary modes before assigning a transition state.",
+        example: "transition-state",
+      },
+      {
+        id: "spin",
+        title: "Charge and spin",
+        summary: "Compare electronic states",
+        steps: ["T06", "T08", "T31"],
+        icon: "M4 20h16M8 16V3m-4 4 4-4 4 4M16 3v13m-4-4 4 4 4-4",
+        description:
+          "Review charge and multiplicity for each state. Compare energies using consistent methods and an appropriate reference.",
+        example: "spin-gap",
+      },
+      {
+        id: "binding",
+        title: "Molecular binding",
+        summary: "Explore host–guest poses",
+        steps: ["T03", "T08", "T04"],
+        icon: "M3 8v5a9 9 0 0 0 18 0V8M8 7l4-4 4 4v5l-4 3-4-3z",
+        description:
+          "Inspect docking, solvent placement and pose refinement. Check fragment identities before comparing poses.",
+        example: "host-guest",
+      },
+      {
+        id: "quantum",
+        title: "Quantum workflows",
+        summary: "Prepare a solver or circuit",
+        steps: ["T34", "T35", "T36", "T37"],
+        icon: "M2 6h5m5 0h10M2 18h20M7 3h5v6H7zM17 6v15m-3-3a3 3 0 1 0 6 0a3 3 0 1 0-6 0",
+        description:
+          "Choose orbitals, build a Hamiltonian and inspect the solver outputs. Start with a local exact calculation before considering hardware.",
+      },
+      {
+        id: "training",
+        title: "Model training",
+        summary: "Fit an interatomic potential",
+        steps: ["T05", "T32", "T33"],
+        icon: "M5 6l8 5-8 7m0-12 0 12M13 11l6-6m-6 6 6 7M3 6a2 2 0 1 0 4 0a2 2 0 1 0-4 0M11 11a2 2 0 1 0 4 0a2 2 0 1 0-4 0",
+        description:
+          "Prepare reference data, fit a potential and evaluate it on held-out structures. Review GPU and software requirements.",
+        category: "Model training",
+      },
+    ],
+    objective() {
+      return this.objectives.find((x) => x.id === this.home.goal) || this.objectives[0];
+    },
+    recommendedStudy() {
+      const x = this.objective(),
+        id = x.id === "energy" ? this.waterReference?.id : x.example;
+      return this.library.rows.find((row) =>
+        id ? row.id === id : x.category && row.category === x.category,
+      );
+    },
+    chooseObjective(id) {
+      this.home.goal = id;
+      this.showHomeMolecule();
+    },
+    showHomeMolecule() {
+      const row = this.recommendedStudy();
+      if (!row?.xyz || this.page !== "home") return;
+      this.$nextTick?.(() => {
+        if (this.page === "home" && this.$refs?.homeImage && this.home.goal !== "quantum") {
+          this.plotHomeSeed(row.xyz);
+        }
+      });
+    },
+    plotHomeSeed(text) {
+      const lines = text.split("\n").slice(2);
+      const frame = { symbols: [], positions: [] };
+      for (const line of lines) {
+        const [symbol, x, y, z] = line.trim().split(/\s+/);
+        if (!z) continue;
+        frame.symbols.push(symbol);
+        frame.positions.push([x, y, z].map(Number));
+      }
+      this.drawMolecule("homeImage", frame, true);
+    },
+    async homeSnapshot() {
+      const seq = ++this.home.request;
+      this.home.error = "";
+      this.showHomeMolecule();
+      const view = await this.privateRequest("jobs", { action: "list" });
+      if (this.page !== "home" || seq !== this.home.request) return;
+      this.home.recent = view?.rows?.slice(0, 3) || [];
+      if (!view || view.warnings?.length)
+        this.home.error = "Some local receipts could not be read. Open Jobs for details.";
+    },
+    async startObjective() {
+      const x = this.objective();
+      if (x.goal) {
+        this.molecule.goal = x.goal;
+        await this.showPage("molecules");
+      } else if (x.id === "quantum") await this.exploreTask("T34");
+      else await this.focusExample();
+    },
+    async focusExample() {
+      const row = this.recommendedStudy();
+      if (!row) return;
+      Object.assign(this.library, {
+        scope: "All",
+        query: "",
+        engine: "",
+        category: "",
+        role: "",
+        selected: row.id,
+        destination: "",
+        message: "",
+      });
+      await this.showPage("library");
+      this.$nextTick?.(() =>
+        document
+          .querySelector('.workflow-item[aria-pressed="true"]')
+          ?.scrollIntoView?.({ block: "nearest" }),
+      );
+    },
+    async exploreTask(id) {
+      await this.openRolesFromLibrary();
+      if (this.page === "builder") this.scientific.query = id;
+    },
+    async openRecent(row) {
+      Object.assign(this.jobs, { kind: "", filter: "all", search: "", key: row.key });
+      await this.showPage("jobs");
+    },
+    async startOpen() {
+      await this.showPage("builder");
+      if (this.page === "builder") this.openConfig();
+    },
+    async startValidation() {
+      this.tools.tab = "validate";
+      await this.showPage("tools");
+    },
+    exampleSoftware() {
+      const row = this.recommendedStudy();
+      if (!row) return "";
+      return (
+        "Example · " +
+        row.engines.map((e) => this.softwareTitle(e)).join(" + ") +
+        (row.gpu ? " · GPU" : " · CPU")
+      );
+    },
+    pilotSoftware() {
+      const row = this.library.rows.find(
+        (r) => r.id === (this.molecule.goal === "energy" ? this.waterReference?.id : "first-run"),
+      );
+      return (
+        row?.engines?.map((e) => this.softwareTitle(e)).join(" + ") || "Review software in Builder"
+      );
+    },
+  };
+}
+
+// Orthographic Cartesian projection. Rotation and hit testing work without a GPU.
+// Cameras and the render buffers live outside Alpine and are never serialized.
+function moleculeScenes() {
+  const scenes = new Map();
+  const fresh = () => ({ yaw: -0.46, pitch: 0.29, zoom: 1, drag: null, radius: 0 });
+  const unit = (p) => Math.hypot(...p);
+  const diff = (a, b) => a.map((q, i) => q - b[i]);
+  const dot = (a, b) => a.reduce((v, q, i) => v + q * b[i], 0);
+  const cross = (a, b) => [
+    a[1] * b[2] - a[2] * b[1],
+    a[2] * b[0] - a[0] * b[2],
+    a[0] * b[1] - a[1] * b[0],
+  ];
+  const project = (p, camera) => {
+    const a = camera.yaw,
+      b = camera.pitch,
+      [x, y, z] = p;
+    const px = x * Math.cos(a) + z * Math.sin(a),
+      pz = z * Math.cos(a) - x * Math.sin(a);
+    return [px, y * Math.cos(b) - pz * Math.sin(b), y * Math.sin(b) + pz * Math.cos(b)];
+  };
+  function render(entry, chemistry) {
+    const { canvas, frame, selected, cam, labels } = entry;
+    const rect = canvas.getBoundingClientRect();
+    if (!rect.width || !rect.height) return;
+    const w = rect.width,
+      h = rect.height,
+      ratio = Math.min(2, window.devicePixelRatio || 1);
+    canvas.width = Math.round(w * ratio);
+    canvas.height = Math.round(h * ratio);
+    const ctx = canvas.getContext("2d");
+    ctx.scale(ratio, ratio);
+    const positions = frame.positions,
+      extent = positions.length;
+    if (!extent) {
+      entry.atoms = [];
+      return;
+    }
+    const mid = [0, 1, 2].map((axis) => {
+      let lo = Infinity,
+        hi = -Infinity;
+      for (const point of positions) {
+        lo = Math.min(lo, point[axis]);
+        hi = Math.max(hi, point[axis]);
+      }
+      return (lo + hi) / 2;
+    });
+    const base = positions.map((pos) => diff(pos, mid));
+    let radius = 0.55;
+    for (const p of base) radius = Math.max(radius, unit(p));
+    if (!cam.radius) {
+      cam.radius = radius;
+      const spans = [0, 1, 2].map((k) => base.reduce((m, p) => Math.max(m, Math.abs(p[k])), 0));
+      cam.side = spans[0] < radius * 0.12 && spans[2] > spans[0];
+      if (cam.side) {
+        cam.yaw = -0.16;
+        cam.pitch = 0.12;
+      }
+    }
+    const scale = (Math.min(w * 0.89, h * 0.98) * cam.zoom) / (2 * (cam.radius + 0.38));
+    const atoms = base.map((p, i) => {
+      const [x, y, z] = project(cam.side ? [p[1], p[2], p[0]] : p, cam);
+      const symbol = frame.symbols[i];
+      const [, r, color] = chemistry.elements[symbol] || [0, 0.75, "#8898a8"];
+      const tint =
+        { C: "#47627a", O: "#e63e43", N: "#3864cb", H: "#f1f6fc", S: "#efbe37" }[symbol] || color;
+      return {
+        i,
+        symbol,
+        x: w / 2 + x * scale,
+        y: h / 2 - y * scale,
+        z,
+        r,
+        tint,
+        size: Math.max(1.25, (0.125 + Math.min(r, 1.6) * 0.31) * scale),
+      };
+    });
+    // Build neighbor pairs from a spatial grid in the original coordinates, never screen space.
+    if (!entry.pairs) {
+      const groups = new Map(),
+        pairs = [];
+      const side = 6;
+      for (const a of atoms) {
+        const cell = positions[a.i].map((v) => Math.floor(v / side));
+        const [x, y, z] = cell;
+        for (let i = x - 1; i <= x + 1; i++)
+          for (let j = y - 1; j <= y + 1; j++)
+            for (let k = z - 1; k <= z + 1; k++) {
+              const neighbors = groups.get([i, j, k].join(","));
+              if (!neighbors) continue;
+              for (const b of neighbors) {
+                const d = unit(diff(positions[a.i], positions[b]));
+                if (d > 0.32 && d < 1.18 * (a.r + atoms[b].r) && pairs.length < extent * 6)
+                  pairs.push([a.i, b]);
+              }
+            }
+        const key = cell.join(",");
+        if (!groups.has(key)) groups.set(key, []);
+        groups.get(key).push(a.i);
+      }
+      entry.pairs = pairs;
+    }
+    ctx.lineCap = "round";
+    const layers = atoms.map((a) => ({ z: a.z, a }));
+    for (const [i, j] of entry.pairs) {
+      const a = atoms[i],
+        b = atoms[j];
+      // Draw the bond just behind the farther endpoint to preserve both atom rims.
+      layers.push({ z: Math.min(a.z, b.z) - 0.001, bond: [a, b] });
+    }
+    layers.sort((a, b) => a.z - b.z);
+    for (const layer of layers) {
+      if (layer.bond) {
+        const [a, b] = layer.bond;
+        const shade = ctx.createLinearGradient(a.x, a.y, b.x, b.y);
+        shade.addColorStop(0, a.tint);
+        shade.addColorStop(0.45, "#92a7b9");
+        shade.addColorStop(0.55, "#92a7b9");
+        shade.addColorStop(1, b.tint);
+        ctx.beginPath();
+        ctx.moveTo(a.x, a.y);
+        ctx.lineTo(b.x, b.y);
+        ctx.lineWidth = Math.max(1.5, 0.146 * scale);
+        ctx.strokeStyle = "#647f99";
+        ctx.stroke();
+        ctx.lineWidth = Math.max(1, 0.127 * scale);
+        ctx.strokeStyle = shade;
+        ctx.stroke();
+        continue;
+      }
+      const a = layer.a,
+        r = a.size;
+      const color = ctx.createRadialGradient(
+        a.x - r * 0.33,
+        a.y - r * 0.42,
+        r * 0.009,
+        a.x,
+        a.y,
+        r,
+      );
+      color.addColorStop(0, "#ffffff");
+      color.addColorStop(0.27, a.tint);
+      color.addColorStop(0.67, a.tint);
+      color.addColorStop(1, a.symbol === "H" ? "#a5bcd0" : "#23384d");
+      ctx.fillStyle = color;
+      ctx.beginPath();
+      ctx.arc(a.x, a.y, r, 0, Math.PI * 2);
+      ctx.fill();
+      if (selected.includes(a.i)) {
+        ctx.beginPath();
+        ctx.arc(a.x, a.y, r + 3, 0, Math.PI * 2);
+        ctx.lineWidth = 2.5;
+        ctx.strokeStyle = "#007a78";
+        ctx.stroke();
+      }
+      if (labels || selected.includes(a.i)) {
+        ctx.font = "600 12px system-ui";
+        ctx.textAlign = "center";
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = "#ffffff";
+        const t = a.symbol + (a.i + 1);
+        ctx.strokeText(t, a.x, a.y + 4);
+        ctx.fillStyle = "#0f304a";
+        ctx.fillText(t, a.x, a.y + 4);
+      }
+    }
+    entry.atoms = atoms.sort((a, b) => b.z - a.z);
+    if (selected.length > 1) {
+      ctx.beginPath();
+      ctx.strokeStyle = "#087374";
+      ctx.setLineDash([5, 4]);
+      ctx.lineWidth = 1.8;
+      for (const id of selected) {
+        const p = atoms.find((v) => v.i === id);
+        if (p) ctx.lineTo(p.x, p.y);
+      }
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+  }
+  return {
+    drawMolecule(id, frame, reset = false, selected = [], labels = false) {
+      const canvas = this.$refs?.[id];
+      if (!canvas || !frame || typeof canvas.getContext !== "function") return;
+      const cam = (!reset && scenes.get(id)?.cam) || fresh();
+      const entry = { canvas, frame, cam, selected, labels, atoms: [] };
+      scenes.set(id, entry);
+      render(entry, this.chemistry);
+    },
+    fitMolecule(id, zoom = 0) {
+      const entry = scenes.get(id);
+      if (!entry) return;
+      if (zoom) entry.cam.zoom = Math.max(0.3, Math.min(entry.cam.zoom * zoom, 6));
+      else entry.cam = fresh();
+      render(entry, this.chemistry);
+    },
+    rotateStart(id, e) {
+      const obj = scenes.get(id);
+      if (!obj) return;
+      obj.cam.drag = { x: e.clientX, y: e.clientY, start: e.clientX, top: e.clientY };
+      e.currentTarget.setPointerCapture?.(e.pointerId);
+    },
+    rotateView(id, e) {
+      const obj = scenes.get(id),
+        drag = obj?.cam.drag;
+      if (!drag) return;
+      obj.cam.yaw += (e.clientX - drag.x) * 0.014;
+      obj.cam.pitch -= (e.clientY - drag.y) * 0.014;
+      drag.x = e.clientX;
+      drag.y = e.clientY;
+      render(obj, this.chemistry);
+    },
+    rotateEnd(id, e) {
+      const obj = scenes.get(id),
+        drag = obj?.cam.drag;
+      if (!drag) return;
+      obj.cam.drag = null;
+      if (
+        id !== "molImage" ||
+        e.type === "pointercancel" ||
+        Math.hypot(e.clientX - drag.start, e.clientY - drag.top) > 4
+      )
+        return;
+      const rect = obj.canvas.getBoundingClientRect();
+      const atom = obj.atoms.find(
+        (a) =>
+          Math.hypot(a.x - e.clientX + rect.left, a.y - e.clientY + rect.top) <
+          Math.max(a.size + 3, 6),
+      );
+      if (atom) this.pickAtom(atom.i);
+    },
+    redrawScenes() {
+      for (const item of scenes.values())
+        if (item.canvas.isConnected && item.canvas.offsetWidth) render(item, this.chemistry);
+    },
+    measureAtoms(points) {
+      const [a, b, c, d] = points;
+      if (!a || !b) return "";
+      const u = diff(a, b);
+      if (!c) return unit(u).toFixed(4) + " Å";
+      const v = diff(c, b),
+        den = unit(u) * unit(v);
+      if (!den) return "Undefined";
+      if (!d)
+        return (
+          ((Math.acos(Math.max(-1, Math.min(1, dot(u, v) / den))) * 180) / Math.PI).toFixed(2) + "°"
+        );
+      const n1 = cross(u, v),
+        n2 = cross(diff(d, c), v);
+      if (unit(n1) * unit(n2) < 1e-12) return "Undefined";
+      return (
+        ((Math.atan2(dot(cross(n1, n2), v) / unit(v), dot(n1, n2)) * 180) / Math.PI).toFixed(2) +
+        "°"
+      );
+    },
+  };
+}
+
+function moleculeWorkbench() {
+  return {
+    molecule: {
+      frames: [],
+      index: 0,
+      source: "",
+      mode: "file",
+      smiles: "",
+      text: "",
+      goal: "energy",
+      selected: [],
+      labels: false,
+      timer: null,
+      play: false,
+      prior: null,
+      changed: false,
+      folder: "",
+      study: "My-study",
+      all: false,
+      begin: 0,
+      busy: false,
+      error: "",
+      message: "",
+      add: "H",
+      charge: 0,
+      multiplicity: 1,
+      output: "",
+      revision: 0,
+    },
+    currentFrame() {
+      return this.molecule.frames[this.molecule.index];
+    },
+    selectedAtoms() {
+      const d = this.molecule,
+        f = this.currentFrame();
+      return f ? d.selected.map((i) => f.symbols[i] + (i + 1)).join(" – ") : "";
+    },
+    measureSelection() {
+      const d = this.molecule,
+        f = this.currentFrame();
+      if (!f || d.selected.length < 2) return "";
+      return this.measureAtoms(d.selected.map((i) => f.positions[i]));
+    },
+    moleculeElectrons() {
+      const f = this.currentFrame();
+      if (!f) return 0;
+      return (
+        f.symbols.reduce((v, s) => v + (this.chemistry.elements[s]?.[0] || 0), 0) -
+        this.molecule.charge
+      );
+    },
+    spinNotice() {
+      const d = this.molecule,
+        n = this.moleculeElectrons(),
+        m = d.multiplicity;
+      if (!this.currentFrame()) return "";
+      return Number.isInteger(d.charge) &&
+        Number.isInteger(m) &&
+        m > 0 &&
+        n >= m - 1 &&
+        (n - m + 1) % 2 === 0
+        ? n + " electrons · parity consistent"
+        : "Check charge and multiplicity for this electron count.";
+    },
+    frameFormula(frame = this.currentFrame()) {
+      if (!frame) return "";
+      const counts = new Map();
+      for (const atom of frame.symbols) counts.set(atom, (counts.get(atom) || 0) + 1);
+      const order = (s) => (!counts.has("C") ? 2 : s === "C" ? 0 : s === "H" ? 1 : 2);
+      return [...counts.keys()]
+        .sort((a, b) => order(a) - order(b) || a.localeCompare(b))
+        .map((s) => s + (counts.get(s) > 1 ? counts.get(s) : ""))
+        .join("");
+    },
+    tableAtoms() {
+      const d = this.molecule,
+        f = this.currentFrame();
+      return f
+        ? f.symbols
+            .slice(d.begin, d.begin + 12)
+            .map((symbol, i) => ({ symbol, idx: i + d.begin, point: f.positions[i + d.begin] }))
+        : [];
+    },
+    stopMolecule() {
+      clearTimeout(this.molecule.timer);
+      this.molecule.play = false;
+    },
+    toggleMolecule() {
+      const d = this.molecule;
+      if (d.play || d.frames.length < 2) {
+        this.stopMolecule();
+        return;
+      }
+      d.play = true;
+      const advance = () => {
+        if (!d.play || this.page !== "molecules") {
+          this.stopMolecule();
+          return;
+        }
+        this.selectFrame((d.index + 1) % d.frames.length);
+        d.timer = setTimeout(advance, 450);
+      };
+      advance();
+    },
+    renderFrame(reset = false) {
+      const d = this.molecule;
+      this.$nextTick?.(() => {
+        if (this.page === "molecules")
+          this.drawMolecule("molImage", this.currentFrame(), reset, d.selected, d.labels);
+      });
+    },
+    selectFrame(n, initial = false) {
+      const d = this.molecule;
+      d.index = Number(n);
+      const f = this.currentFrame();
+      if (!f) return;
+      d.begin = 0;
+      d.selected = [];
+      d.prior = null;
+      d.charge = f.charge ?? 0;
+      d.multiplicity = f.multiplicity ?? (this.moleculeElectrons() % 2 === 0 ? 1 : 2);
+      this.renderFrame(initial);
+    },
+    async readMoleculeFile(event) {
+      const input = event.target,
+        file = input.files?.[0];
+      input.value = "";
+      if (!file) return;
+      if (file.size > 4194304) {
+        this.molecule.error = "Choose a structure file up to 4 MiB.";
+        return;
+      }
+      try {
+        const contents = await file.text();
+        await this.importMolecule(file.name.split(".").pop().toLowerCase(), contents, file.name);
+      } catch {
+        this.molecule.error = "Cannot read the selected text file.";
+      }
+    },
+    async sampleMolecule() {
+      const row = this.library.rows.find((r) => r.id === this.waterReference?.id);
+      if (row?.xyz) await this.importMolecule("xyz", row.xyz, row.system);
+    },
+    acceptFrames(frames, label) {
+      const d = this.molecule;
+      const formula = frames[0].symbols.join(".");
+      const same = frames.every(
+        (f) =>
+          f.symbols.join(".") === formula &&
+          f.charge === frames[0].charge &&
+          f.multiplicity === frames[0].multiplicity,
+      );
+      Object.assign(d, {
+        frames,
+        source: label,
+        prior: null,
+        changed: false,
+        output: "",
+        message: "",
+        error: "",
+        all: frames.length > 1 && same,
+      });
+      this.selectFrame(0, true);
+    },
+    async importMolecule(format, text, label) {
+      const d = this.molecule;
+      if (!text.trim() || d.busy || this.page !== "molecules") return;
+      this.stopMolecule();
+      if (d.changed && !window.confirm("Replace the unsaved molecular edits in this tab?")) return;
+      d.busy = true;
+      d.error = "";
+      d.message = "";
+      const request = ++d.revision;
+      try {
+        const result = await this.privateRequest("molecules", { action: "read", format, text });
+        if (d.revision !== request || this.page !== "molecules") return;
+        if (!result?.frames?.length) {
+          d.error = this.flash || "No usable molecular frames found.";
+          return;
+        }
+        this.acceptFrames(result.frames, label);
+      } finally {
+        d.busy = false;
+      }
+    },
+    pickAtom(index) {
+      const d = this.molecule;
+      this.stopMolecule();
+      d.selected = d.selected.includes(index)
+        ? d.selected.filter((v) => v !== index)
+        : d.selected.length === 4
+          ? [index]
+          : [...d.selected, index];
+      d.begin = Math.floor(index / 12) * 12;
+      this.renderFrame();
+    },
+    rememberFrame() {
+      const d = this.molecule;
+      this.stopMolecule();
+      d.prior = JSON.stringify({
+        frame: this.currentFrame(),
+        changed: d.changed,
+        charge: d.charge,
+        multiplicity: d.multiplicity,
+      });
+      d.changed = true;
+      d.error = "";
+      d.output = "";
+      d.message = "";
+    },
+    undoFrame() {
+      const d = this.molecule;
+      if (!d.prior) return;
+      this.stopMolecule();
+      const snapshot = JSON.parse(d.prior);
+      d.frames[d.index] = snapshot.frame;
+      Object.assign(d, {
+        prior: null,
+        selected: [],
+        charge: snapshot.charge,
+        multiplicity: snapshot.multiplicity,
+        changed: snapshot.changed,
+        begin: 0,
+        error: "",
+        output: "",
+        message: "",
+      });
+      this.renderFrame(true);
+    },
+    editAtom(i, axis, input) {
+      const d = this.molecule,
+        f = this.currentFrame();
+      const value = input.value.trim();
+      if (axis < 0) {
+        const symbol = value[0]?.toUpperCase() + value.slice(1).toLowerCase();
+        if (!Object.hasOwn(this.chemistry.elements, symbol)) {
+          input.value = f.symbols[i];
+          d.error = "Use an element symbol from the periodic table.";
+          return;
+        }
+        this.rememberFrame();
+        f.symbols[i] = symbol;
+        input.value = symbol;
+      } else {
+        if (!value || !Number.isFinite(Number(value)) || Math.abs(Number(value)) > 1e5) {
+          input.value = f.positions[i][axis];
+          d.error = "Enter a finite coordinate in ångström.";
+          return;
+        }
+        this.rememberFrame();
+        f.positions[i][axis] = Number(value);
+      }
+      this.renderFrame();
+    },
+    editState(field, input) {
+      const d = this.molecule,
+        value = Number(input.value);
+      if (
+        !input.value.trim() ||
+        !Number.isInteger(value) ||
+        value < (field === "charge" ? -999 : 1) ||
+        value > 999
+      ) {
+        input.value = d[field];
+        d.error = "Use a whole number for charge and a positive integer for multiplicity.";
+        return;
+      }
+      this.rememberFrame();
+      d[field] = value;
+      this.currentFrame()[field] = value;
+    },
+    appendAtom() {
+      const d = this.molecule,
+        f = this.currentFrame();
+      if (!f || f.symbols.length >= 1500) return;
+      this.rememberFrame();
+      f.symbols.push(d.add);
+      const last = f.positions[d.selected.at(-1) ?? f.positions.length - 1];
+      f.positions.push([last[0] + 1.1, last[1], last[2]]);
+      d.selected = [f.symbols.length - 1];
+      d.begin = Math.floor(d.selected[0] / 12) * 12;
+      this.renderFrame(true);
+    },
+    deleteAtom(i) {
+      const d = this.molecule,
+        f = this.currentFrame();
+      if (!f || f.symbols.length <= 1) return;
+      this.rememberFrame();
+      f.symbols.splice(i, 1);
+      f.positions.splice(i, 1);
+      d.selected = [];
+      if (d.begin >= f.symbols.length) d.begin = Math.max(0, d.begin - 12);
+      this.renderFrame(true);
+    },
+    chooseStudyFolder() {
+      return this.openBrowse({
+        mode: "folder",
+        title: "Choose an existing folder on this device",
+        onPick: (path) => {
+          this.molecule.folder = path;
+        },
+      });
+    },
+    async writeMolecule(action) {
+      const d = this.molecule,
+        f = this.currentFrame(),
+        study = action === "study";
+      if (!f || d.busy || this.page !== "molecules") return;
+      this.stopMolecule();
+      d.error = "";
+      d.message = "";
+      d.output = "";
+      if (study && !/^[\p{L}\p{N}][\p{L}\p{N}\u0020._-]{0,95}$/u.test(d.study.trim())) {
+        d.error = "Enter one new study folder name without path separators.";
+        return;
+      }
+      const frames = d.all ? d.frames : [f];
+      if (
+        d.all &&
+        frames.some(
+          (item) =>
+            (item.charge ?? 0) !== d.charge ||
+            (item.multiplicity ?? d.multiplicity) !== d.multiplicity,
+        )
+      ) {
+        d.error =
+          "Charges or multiplicities differ. Save the current frame only or align their states.";
+        return;
+      }
+      const destination = study
+        ? joinPath(d.folder.trim() || "~", d.study.trim())
+        : d.folder.trim() || "~";
+      const changed = this.savedPath
+        ? this.dirty()
+        : this.library.starter !== JSON.stringify(this.cfg);
+      const title = study
+        ? "Create and open a new study at " + destination + "?"
+        : "Save a new XYZ file in " + destination + "?";
+      const caution =
+        study && (changed || this.rawEdit) ? "\nThis replaces the unsaved Builder draft." : "";
+      if (
+        !window.confirm(
+          title +
+            "\n" +
+            this.poolCount(frames.length, "frame") +
+            " · charge " +
+            d.charge +
+            " · multiplicity " +
+            d.multiplicity +
+            "\nOnly Cartesian coordinates, elements, charge and multiplicity are copied. No calculation starts." +
+            caution,
+        )
+      )
+        return;
+      d.busy = true;
+      try {
+        const reply = await this.privateRequest("molecules", {
+          action,
+          folder: destination,
+          goal: d.goal,
+          charge: d.charge,
+          multiplicity: d.multiplicity,
+          frames: frames.map(({ symbols, positions }) => ({ symbols, positions })),
+          confirm: true,
+        });
+        if (!reply) {
+          d.error = this.flash || "Check the selected folder and structure.";
+          return;
+        }
+        if (d.all || d.frames.length === 1) d.changed = false;
+        d.output = reply.xyz || reply.path;
+        d.message = "Saved · " + d.output;
+        if (!study || this.page !== "molecules") return;
+        if (await this.loadConfigFrom(reply.path, { reason: "open", force: true })) {
+          await this.showPage("builder");
+          this.showTab("left", "builder");
+          this.showTab("right", "plan");
+          this.flash = "Study created. Check the plan, software and charge state before running.";
+        }
+      } finally {
+        d.busy = false;
+      }
+    },
+  };
+}
+
+function planCanvas() {
+  return {
+    graph: {
+      open: false,
+      source: "",
+      target: "",
+      record: "",
+      scale: 1,
+      notice: "",
+      adding: false,
+      filter: "",
+    },
+    openGraph() {
+      if (this.rawEdit || !this.rolesEnabled()) return;
+      Object.assign(this.graph, {
+        open: true,
+        scale: 1,
+        adding: !this.roleNodes().length,
+        filter: "",
+      });
+      this.resetLink();
+      this.$nextTick?.(() => {
+        const box = this.$refs?.planGraph;
+        if (box && !box.open) box.showModal();
+        this.centerRole();
+      });
+    },
+    resetLink() {
+      Object.assign(this.graph, { source: "", target: "", record: "", notice: "" });
+    },
+    closeGraph() {
+      this.$refs?.planGraph?.close();
+      this.graph.open = false;
+      this.resetLink();
+    },
+    graphFocus(id) {
+      this.resetLink();
+      this.graph.adding = false;
+      Object.assign(this.scientific, { selected: id, picking: false, replacing: "", record: "" });
+    },
+    centerRole() {
+      this.$nextTick?.(() =>
+        this.$refs?.graphPaper
+          ?.querySelector(".cr-node[aria-pressed='true']")
+          ?.scrollIntoView({ block: "nearest", inline: "center" }),
+      );
+    },
+    zoomGraph(delta) {
+      this.graph.scale = delta === 0 ? 1 : Math.max(0.55, Math.min(1.4, this.graph.scale + delta));
+      this.centerRole();
+    },
+    editOnGraph() {
+      const id = this.selectedRole()?.id;
+      this.closeGraph();
+      if (id) this.selectRole(id);
+    },
+    graphList() {
+      const q = this.graph.filter.trim().toLowerCase();
+      return (this.schema.roles?.roles || []).filter(
+        (r) => !q || [r.id, r.name, r.kind, r.unit].join(" ").toLowerCase().includes(q),
+      );
+    },
+    graphAdd(code) {
+      if (this.rawEdit || this.scientific.busy) return;
+      this.scientific.replacing = "";
+      this.chooseRole(code);
+      this.graphFocus(this.selectedRole()?.id || "");
+      this.centerRole();
+    },
+    graphConnect(id) {
+      this.graphFocus(id);
+      this.graph.source = id;
+      this.graph.notice = "Choose a highlighted destination for this role’s output.";
+      if (!this.roleNodes().some((n) => this.graphRecords(n.id).length)) {
+        this.graph.notice = "No later role accepts this output. Add a compatible role first.";
+      }
+    },
+    graphRecords(id) {
+      const source = this.roleNodes().find((n) => n.id === this.graph.source);
+      const target = this.roleNodes().find((n) => n.id === id);
+      if (!source || !target) return [];
+      const outputs = new Set(this.rolePorts(source.role, "outputs"));
+      return this.rolePorts(target.role, "inputs").filter(
+        (code) =>
+          outputs.has(code) && this.roleSourceOptions(target, code).some((n) => n.id === source.id),
+      );
+    },
+    graphChoose(id) {
+      const d = this.graph;
+      if (!d.source || d.source === id) {
+        this.graphFocus(id);
+        return;
+      }
+      const choices = this.graphRecords(id);
+      if (!choices.length) {
+        d.notice = "Select a later role with a matching input, or cancel this connection.";
+        d.target = "";
+        d.record = "";
+        return;
+      }
+      d.target = id;
+      d.record = choices[0];
+      d.notice = "Choose the record to share. Check the role requirements before running.";
+    },
+    graphCommit() {
+      const d = this.graph;
+      if (!this.graphRecords(d.target).includes(d.record) || this.scientific.busy || this.rawEdit)
+        return;
+      const target = this.roleNodes().find((n) => n.id === d.target);
+      const prior = this.roleConnected(target, d.record);
+      if (
+        prior &&
+        prior !== d.source &&
+        !window.confirm("Replace the existing source and clear dependent review evidence?")
+      )
+        return;
+      this.wireRole(d.target, d.record, d.source);
+      this.graphFocus(d.target);
+      this.centerRole();
+    },
+    graphDisconnect(link) {
+      if (this.rawEdit || this.scientific.busy) return;
+      if (!window.confirm("Disconnect this record and clear dependent review evidence?")) return;
+      this.wireRole(link.target, link.record, "");
+      this.graphFocus(link.target);
+    },
+    graphLinks() {
+      const id = this.selectedRole()?.id;
+      return (this.activeRolePlan()?.links || []).filter(
+        (edge) => edge.target === id || edge.source === id,
+      );
+    },
+    graphLayout() {
+      // Rank by actual incoming data. Nodes without links remain independent roots.
+      const plan = this.activeRolePlan(),
+        rows = [],
+        byId = new Map(),
+        nodes = [],
+        edges = [];
+      for (const node of plan?.nodes || []) {
+        const parents = plan.links
+          .filter((e) => e.target === node.id)
+          .map((e) => byId.get(e.source))
+          .filter(Boolean);
+        const level = parents.reduce((v, n) => Math.max(v, n.level + 1), 0);
+        const row = Math.max(rows[level] || 0, parents[0]?.row || 0);
+        const item = {
+          node,
+          level,
+          row,
+          x: 28 + level * 287,
+          y: 32 + row * 164,
+          order: nodes.length + 1,
+        };
+        rows[level] = row + 1;
+        byId.set(node.id, item);
+        nodes.push(item);
+      }
+      const lanes = new Map();
+      for (const edge of plan?.links || []) {
+        const a = byId.get(edge.source),
+          b = byId.get(edge.target);
+        if (!a || !b || a.order >= b.order) continue;
+        const key = a.order + "-" + b.order,
+          lane = lanes.get(key) || 0;
+        lanes.set(key, lane + 1);
+        const x = a.x + 205,
+          y = a.y + 57,
+          endX = b.x,
+          endY = b.y + 57;
+        const mid = (x + endX) / 2,
+          dy = Math.ceil(lane / 2) * (lane % 2 ? -23 : 23);
+        let path =
+          "M" +
+          x +
+          " " +
+          y +
+          " C" +
+          (x + 42) +
+          " " +
+          y +
+          " " +
+          (endX - 42) +
+          " " +
+          endY +
+          " " +
+          endX +
+          " " +
+          endY;
+        let cy = (y + endY) / 2;
+        if (b.level > a.level + 1) {
+          cy = Math.min(a.y, b.y) - 18;
+          path = "M" + x + " " + y + " h18 V" + cy + " H" + (endX - 18) + " V" + endY + " H" + endX;
+        }
+        edges.push({ edge, path: path + " m-7 -4 l7 4 -7 4", left: mid - 20, top: cy - 10 + dy });
+      }
+      return {
+        nodes,
+        edges,
+        width: Math.max(1, rows.length) * 287 - 26,
+        height: Math.max(1, ...rows) * 164 + 12,
+      };
+    },
+  };
+}
+
+function resultExplorer() {
+  return {
+    analysis: {
+      field: "energy_hartree",
+      unit: "kcal",
+      series: "all",
+      timer: null,
+      playing: false,
+      baseline: null,
+      notice: "",
+      point: 0,
+    },
+    fieldsOfEnergy: [
+      { id: "energy_hartree", title: "Electronic energy" },
+      { id: "gibbs_hartree", title: "Gibbs energy" },
+      { id: "enthalpy_hartree", title: "Enthalpy" },
+      { id: "energy_zpe_hartree", title: "With zero-point energy" },
+    ],
+    seriesIndices() {
+      const d = this.analysis,
+        s = this.resultStep();
+      if (!s) return [];
+      if (d.series === "all") return s.observations.map((_, i) => i);
+      if (d.series === "selected") return s.selected || [];
+      return s.paths?.[Number(d.series)]?.points || [];
+    },
+    timelineLabel() {
+      if (this.analysis.series === "all") return "Observation order";
+      if (this.analysis.series === "selected") return "Selection order";
+      return "Recorded path order";
+    },
+    selectSeries(value) {
+      const d = this.analysis;
+      this.stopSeries();
+      d.series = value;
+      const list = this.seriesIndices();
+      if (!list.length) {
+        d.series = "all";
+        this.showObservation(this.catalog.rowIndex);
+        return;
+      }
+      this.showObservation(list[0], 0);
+    },
+    stopSeries() {
+      clearTimeout(this.analysis.timer);
+      this.analysis.playing = false;
+    },
+    toggleSeries() {
+      const d = this.analysis,
+        list = this.seriesIndices();
+      if (d.playing || list.length < 2) {
+        this.stopSeries();
+        return;
+      }
+      d.playing = true;
+      const tick = () => {
+        if (!d.playing || this.page !== "results" || !this.resultStep()) {
+          this.stopSeries();
+          return;
+        }
+        const i = (d.point + 1) % list.length;
+        this.showObservation(list[i], i);
+        d.timer = setTimeout(tick, 600);
+      };
+      tick();
+    },
+    seekSeries(value) {
+      this.stopSeries();
+      const offset = Number(value),
+        row = this.seriesIndices()[offset];
+      if (row != null) this.showObservation(row, offset);
+    },
+    showObservation(index, offset = null) {
+      const d = this.analysis;
+      if (offset === null) this.stopSeries();
+      this.catalog.rowIndex = Number(index);
+      this.catalog.atomStart = 0;
+      d.point = offset ?? this.seriesIndices().indexOf(Number(index));
+      if (d.point < 0) {
+        d.series = "all";
+        d.point = Number(index);
+      }
+      this.paintResult(false);
+    },
+    readEnergy(step, row) {
+      if (
+        !row ||
+        !step ||
+        step.passthrough ||
+        row.converged === false ||
+        row.terminated_normally === false
+      )
+        return null;
+      const value = row[this.analysis.field];
+      return Number.isFinite(value) ? value : null;
+    },
+    signatureOf(step, row) {
+      if (!step || !row) return "";
+      const stoichiometry = (row.symbols || [])
+        .map((s, i) => s + ":" + (row.isotopes?.[i] || 0))
+        .sort();
+      return JSON.stringify([
+        stoichiometry,
+        row.pbc ?? [false, false, false],
+        row.cell_angstrom ?? null,
+        step.charge,
+        step.multiplicity,
+        step.engine,
+        step.operation,
+        step.algorithm,
+        step.basis,
+        step.xc,
+        step.fingerprint,
+      ]);
+    },
+    energySeries() {
+      const stage = this.resultStep(),
+        d = this.analysis,
+        indices = this.seriesIndices();
+      const signature = this.signatureOf(stage, this.resultRow());
+      let base = Infinity,
+        top = -Infinity,
+        count = 0;
+      const points = indices.map((index) => {
+        const row = stage.observations[index];
+        const energy = this.readEnergy(stage, row);
+        if (energy === null || this.signatureOf(stage, row) !== signature) return null;
+        base = Math.min(energy, base);
+        top = Math.max(energy, top);
+        count++;
+        return energy;
+      });
+      const factor = d.unit === "ha" ? 1 : this.chemistry[d.unit];
+      const origin = d.unit === "ha" ? 0 : base;
+      const unit = { ha: "Ha", kcal: "kcal/mol", kj: "kJ/mol" }[d.unit];
+      const data = points.map((v) => (v === null ? null : (v - origin) * factor));
+      return {
+        data,
+        unit,
+        factor,
+        count,
+        low: count ? (base - origin) * factor : null,
+        high: count ? (top - origin) * factor : null,
+        value: data[d.point] ?? null,
+        omitted: indices.length - count,
+      };
+    },
+    formatEnergy(n) {
+      return Number.isFinite(n) ? n.toFixed(this.analysis.unit === "ha" ? 9 : 4) : "Unavailable";
+    },
+    plotSeries() {
+      const canvas = this.$refs?.energyPlot;
+      if (!canvas || !canvas.offsetWidth) return;
+      const chart = this.energySeries(),
+        list = chart.data;
+      const w = canvas.offsetWidth,
+        h = canvas.offsetHeight,
+        dpr = Math.min(2, window.devicePixelRatio || 1);
+      canvas.width = Math.round(w * dpr);
+      canvas.height = Math.round(h * dpr);
+      const ctx = canvas.getContext("2d");
+      ctx.scale(dpr, dpr);
+      if (!chart.count) return;
+      const a = this.analysis,
+        range = chart.high - chart.low;
+      const sx = (i) => (list.length === 1 ? w / 2 : 16 + (i * (w - 32)) / (list.length - 1));
+      const sy = (v) => (!range ? h / 2 : h - 24 - ((h - 46) * (v - chart.low)) / range);
+      ctx.lineWidth = 1;
+      ctx.strokeStyle = "#d8e6ed";
+      for (let i = 0; i < 4; i++) {
+        const y = 22 + ((h - 46) * i) / 3;
+        ctx.beginPath();
+        ctx.moveTo(12, y);
+        ctx.lineTo(w - 12, y);
+        ctx.stroke();
+      }
+      ctx.beginPath();
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = "#167b80";
+      let gap = true;
+      list.forEach((v, i) => {
+        if (v === null) {
+          gap = true;
+          return;
+        }
+        if (gap) ctx.moveTo(sx(i), sy(v));
+        else ctx.lineTo(sx(i), sy(v));
+        gap = false;
+      });
+      ctx.stroke();
+      list.forEach((v, i) => {
+        if (v === null) return;
+        ctx.fillStyle = "#147c82";
+        ctx.beginPath();
+        ctx.arc(sx(i), sy(v), list.length > 110 ? 1.2 : 3, 0, Math.PI * 2);
+        ctx.fill();
+      });
+      const x = sx(a.point);
+      ctx.beginPath();
+      ctx.moveTo(x, 11);
+      ctx.lineTo(x, h - 18);
+      ctx.lineWidth = 1;
+      ctx.strokeStyle = "#204c77";
+      ctx.stroke();
+      if (chart.value !== null) {
+        ctx.beginPath();
+        ctx.arc(x, sy(chart.value), 5, 0, Math.PI * 2);
+        ctx.fillStyle = "#154975";
+        ctx.fill();
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = "#fff";
+        ctx.stroke();
+      }
+      ctx.fillStyle = "#466276";
+      ctx.font = "11px system-ui";
+      ctx.textAlign = "center";
+      ctx.fillText("1", sx(0), h - 6);
+      if (list.length > 1) ctx.fillText(String(list.length), sx(list.length - 1), h - 6);
+    },
+    jumpToPoint(event) {
+      const box = event.currentTarget.getBoundingClientRect();
+      const fraction = Math.min(
+        1,
+        Math.max(0, (event.clientX - box.left - 16) / Math.max(1, box.width - 32)),
+      );
+      this.seekSeries(Math.round(fraction * (this.seriesIndices().length - 1)));
+    },
+    plotGeometry(id, row, reset) {
+      if (row?.symbols?.length && row.symbols.length <= 1500) {
+        this.drawMolecule(id, { symbols: row.symbols, positions: row.positions_angstrom }, reset);
+      }
+    },
+    paintResult(reset = false) {
+      if (!this.desktopMode || this.page !== "results") return;
+      this.$nextTick?.(() => {
+        if (!this.resultRow()) return;
+        this.plotGeometry("resultImage", this.resultRow(), reset);
+        if (this.analysis.baseline)
+          this.plotGeometry("baselineImage", this.analysis.baseline.row, true);
+        this.plotSeries();
+      });
+    },
+    pinResult(clear = false) {
+      const s = this.resultStep(),
+        r = this.resultRow();
+      this.stopSeries();
+      if (clear) this.analysis.baseline = null;
+      else if (s && r) {
+        const { observations: _observations, paths: _paths, ...context } = s;
+        const details = { row: r, step: context, summary: this.catalog.detail.summary };
+        this.analysis.baseline = JSON.parse(JSON.stringify(details));
+      }
+      this.paintResult(true);
+    },
+    resultDifference() {
+      const a = this.analysis,
+        ref = a.baseline,
+        s = this.resultStep(),
+        r = this.resultRow();
+      if (!ref || !r) return "";
+      if (!s.fingerprint || this.signatureOf(s, r) !== this.signatureOf(ref.step, ref.row)) {
+        return "Difference withheld. Composition, cell, charge, spin or calculation settings do not match.";
+      }
+      const current = this.readEnergy(s, r),
+        previous = this.readEnergy(ref.step, ref.row);
+      if (previous === null || current === null)
+        return "Difference unavailable for these observations.";
+      const { factor, unit } = this.energySeries();
+      return "Current − pinned  " + this.formatEnergy((current - previous) * factor) + " " + unit;
+    },
+    projectedValue(stage, row) {
+      const value = this.readEnergy(stage, row);
+      return value === null ? "Energy unavailable" : value.toFixed(10) + " Ha";
+    },
+    async editResultMolecule() {
+      const d = this.molecule,
+        s = this.resultStep(),
+        r = this.resultRow();
+      if (!this.desktopMode || !s || !r || d.busy) return;
+      if (r.pbc?.some(Boolean) || r.cell_angstrom || r.symbols.length > 1500) {
+        this.analysis.notice = "Only isolated molecules up to 1,500 atoms can go to the editor.";
+        return;
+      }
+      if (
+        !window.confirm(
+          "Copy these coordinates, elements, charge and multiplicity to Molecules? Atom IDs, isotope labels and results stay with the original record." +
+            (d.changed ? " Unsaved molecular edits will be replaced." : ""),
+        )
+      )
+        return;
+      const copy = {
+        symbols: r.symbols,
+        positions: r.positions_angstrom,
+        charge: s.charge,
+        multiplicity: s.multiplicity,
+      };
+      const label = this.catalog.detail.summary.label + " · " + r.structure_id;
+      await this.showPage("molecules");
+      if (this.page === "molecules") this.acceptFrames([JSON.parse(JSON.stringify(copy))], label);
+    },
+  };
+}
+
 function builder() {
   return {
     ...rolePlanner(),
+    ...planCanvas(),
+    ...resultExplorer(),
+    ...desktopStart(),
+    ...moleculeScenes(),
+    ...moleculeWorkbench(),
     ...jobCenter(),
+    ...cloudCare(),
+    ...projectCare(),
     ...desktopTools(),
     token: sessionToken(),
     staticMode: false,
@@ -2752,6 +4624,7 @@ function builder() {
       return `${item.cpus} vCPUs · ${item.memory_gb} GB${gpu} per worker`;
     },
     async openCloud() {
+      this.spending.open = false;
       this.clearReview();
       await this.refreshCompute();
       if (!this.selectedCloud()) this.cloud.name = this.compute.clouds[0]?.name || "";
@@ -2846,7 +4719,14 @@ function builder() {
     async launchCloud() {
       if (!this.supports("cloud")) return;
       const plan = this.cloud.plan;
-      if (!plan || plan.image_required || !this.cloud.confirmed || this.cloud.busy) return;
+      if (
+        !plan ||
+        plan.image_required ||
+        this.cloudBlocked() ||
+        !this.cloud.confirmed ||
+        this.cloud.busy
+      )
+        return;
       const { profile, directory, workers, approval } = plan;
       if (
         !window.confirm(
@@ -3091,6 +4971,7 @@ function builder() {
       if (!preferred) c.message = "";
       c.error = "";
       c.integrity = "";
+      this.stopSeries();
       c.detail = null;
       c.selected = "";
       c.more = false;
@@ -3127,6 +5008,7 @@ function builder() {
       c.loading = true;
       c.selected = revision;
       c.error = "";
+      this.stopSeries();
       c.detail = null;
       const { data, error } = await this.catalogPost("detail", { revision });
       if (generation !== c.generation || this.page !== "results") return;
@@ -3157,8 +5039,13 @@ function builder() {
     selectResultStep(index) {
       const c = this.catalog;
       c.stepIndex = Number(index);
+      this.stopSeries();
+      this.analysis.notice = "";
       c.rowIndex = this.resultStep()?.selected?.[0] ?? 0;
       c.atomStart = 0;
+      this.analysis.series = "all";
+      this.analysis.point = c.rowIndex;
+      this.paintResult(true);
     },
     resultStep() {
       return this.catalog.detail?.manifest.steps[this.catalog.stepIndex];
@@ -3352,6 +5239,7 @@ function builder() {
       if (this.draft.members.length && !window.confirm("Discard the current dataset selection?"))
         return;
       this.resetTeamDraft();
+      this.resetCare();
       Object.assign(t, {
         remote,
         projects: [],
@@ -3378,6 +5266,7 @@ function builder() {
       if (this.draft.members.length && !window.confirm("Discard the current dataset selection?"))
         return;
       this.resetTeamDraft();
+      this.resetCare();
       Object.assign(t, { project: name, query: "", kind: "", notice: "" });
       await this.searchTeam();
     },
@@ -3631,6 +5520,7 @@ function builder() {
         (done.created === false
           ? "This version is already in the project."
           : "Version saved to project.");
+      if (done.backup_warning) t.notice = done.backup_warning;
       await this.searchTeam(0, done.revision);
     },
 
@@ -3641,6 +5531,7 @@ function builder() {
         !window.confirm("Discard the current dataset selection?")
       )
         return;
+      this.resetCare();
       this.team.generation++;
       this.team.busy = false;
       this.resetTeamDraft();
@@ -3663,7 +5554,11 @@ function builder() {
         this.sshSetup.busy = false;
       }
       this.stopJobView();
+      this.stopSeries();
+      this.stopMolecule();
+      this.molecule.revision++;
       this.page = page;
+      if (this.desktopMode && typeof window.scrollTo === "function") window.scrollTo(0, 0);
       if (page === "jobs") await this.readJobs();
       if (page === "tools") await this.toolTask();
       if (page === "projects")
@@ -3679,12 +5574,14 @@ function builder() {
         if (this.desktopMode && !this.batch.name && this.clusterTargets().length === 1)
           this.chooseCluster(this.clusterTargets()[0], false);
       }
-      if (page === "library" && !this.library.rows.length) {
+      if (["library", "molecules", "home"].includes(page) && !this.library.rows.length) {
         this.library.error = "Loading workflows…";
         const catalog = await this.api("GET", "/api/workflows");
         this.library.rows = catalog?.workflows || [];
         this.library.error = catalog ? "" : this.flash;
       }
+      if (this.page === page && page === "home") await this.homeSnapshot();
+      if (this.page === page && page === "molecules") this.renderFrame();
     },
     libraryEngines() {
       return Array.from(new Set(this.library.rows.flatMap((entry) => entry.engines))).sort();
@@ -4088,6 +5985,7 @@ function builder() {
         }
         this.capabilities = data.capabilities || null;
         this.desktopMode = !!data.desktop;
+        if (data.chemistry) this.chemistry = data.chemistry;
         this.workerCatalog = data.worker_catalog || {};
         this.waterReference = data.water_reference || null;
         this.desktopBuild = data.desktop_build || "";
@@ -4123,7 +6021,7 @@ function builder() {
         this.refreshCompute();
         if (!data.initial) {
           this.library.starter = JSON.stringify(this.cfg);
-          this.showPage("library");
+          this.showPage(this.desktopMode ? "home" : "library");
         }
       }
       this.ready = true;
@@ -4373,7 +6271,7 @@ function builder() {
         boltzmann: "Boltzmann selection",
       };
       const rule = method[sample.method] || sample.method || "Selection";
-      if (sample.count != null) return rule + " · " + sample.count + " structures";
+      if (sample.count != null) return rule + " · " + this.poolCount(sample.count, "structure");
       if (sample.percent_cumulative != null) return rule + " · " + sample.percent_cumulative + "%";
       return rule;
     },
@@ -4932,20 +6830,42 @@ function builder() {
       const rebuild = action === "rebuild-cache" || action === "rebuild-nms";
       const profile = rebuild ? null : this.compute.selected || null;
       const dispatch = profile ? `compute profile ${profile}` : "workflow dispatch settings";
+      const request = { config_path: this.savedPath, action, target, compute_profile: profile };
+      let caution = "";
+      if (this.desktopMode) {
+        const preview = await this.api("POST", "/api/run-review", request);
+        if (!preview || request.config_path !== this.savedPath) return;
+        const files = preview.files
+          .slice(0, 8)
+          .map((f) => f.kind + " · " + f.file + (f.missing ? " (missing)" : ""));
+        if (preview.files.length > 8) files.push("… and " + (preview.files.length - 8) + " more");
+        caution = [
+          "",
+          "Run only a trusted workflow. Scripts, headers and programs can execute commands with your permissions.",
+          preview.steps +
+            " steps · " +
+            preview.programs +
+            " configured programs · dispatch " +
+            preview.dispatch,
+          ...files,
+          "Review SHA-256 · " + preview.digest,
+          "Continue?",
+        ].join("\n");
+        request.approval = preview.ticket;
+      }
       if (
         !window.confirm(
-          `${action}${where}${this.savedPath}?\nThis will ${this.actionSpec(action).blurb} — ` +
-            (rebuild ? "no jobs will be submitted." : `${dispatch}.`),
+          action +
+            where +
+            request.config_path +
+            "?\nThis will " +
+            this.actionSpec(action).blurb +
+            (rebuild ? " — no jobs will be submitted." : " using " + dispatch + ".") +
+            caution,
         )
-      ) {
+      )
         return;
-      }
-      const started = await this.api("POST", "/api/run", {
-        config_path: this.savedPath,
-        action,
-        target,
-        compute_profile: profile,
-      });
+      const started = await this.api("POST", "/api/run", request);
       if (started) {
         this.clearExecutions();
         this.flash = `${action} started (pid ${started.pid}); log: ${started.log}`;

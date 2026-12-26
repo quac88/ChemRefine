@@ -426,12 +426,14 @@ def create_app(
     app.extensions["catalog_review_key"] = secrets.token_bytes(32)
     app.extensions["team_review_key"] = secrets.token_bytes(32)
     if desktop:
-        from chemrefine.gui import maintenance
+        from chemrefine.gui import diagnostics, maintenance, trust
         from chemrefine.gui.slurm import Session
         from chemrefine.worker_setup import DesktopSetup
 
         tools = maintenance.Session()
         app.extensions["desktop_tools"] = tools
+        app.extensions["diagnostics"] = diagnostics.Session()
+        app.extensions["launch_reviews"] = trust.Reviews()
         app.config["DESKTOP_UPDATE_CHECKS"] = tools.automatic()
         app.extensions["worker_setup"] = DesktopSetup()
         app.extensions["slurm_desk"] = Session()
@@ -556,6 +558,10 @@ def create_app(
             "desktop_build": worker_setup.desktop_build() if desktop else None,
             "heartbeat": heartbeat is not None,
         }
+        if desktop:
+            from chemrefine.gui.molecules import display_data
+
+            payload["chemistry"] = display_data()
         if getattr(g, "issue_token", False):
             payload["session_token"] = token
         return jsonify(payload)
@@ -1016,6 +1022,14 @@ def create_app(
         path = workflows.copy_workflow(body.identifier, destination, version=body.version)
         return jsonify({"path": str(path)})
 
+    @app.post("/api/run-review")
+    def run_review() -> Any:
+        """Inspect the saved workflow before a native Builder launch."""
+        if not desktop:
+            raise ConfigError("Use ChemRefine Desktop to review a local run.")
+        body = _read(_RunRequest, _body())
+        return jsonify(app.extensions["launch_reviews"].preview(body.model_dump()))
+
     @app.post("/api/run")
     def run() -> Any:
         """Launch a detached run — same semantics as the agent's start_run.
@@ -1030,10 +1044,12 @@ def create_app(
         call has already returned a pid and a log path. Unset stays unset, because the
         callee reads ``None`` as "resolve it yourself".
         """
-        body = _read(_RunRequest, _body())
+        payload = _body()
+        body = _read(_RunRequest, payload)
         if desktop:
             from chemrefine.gui.jobs import track
 
+            app.extensions["launch_reviews"].consume(body.model_dump(), payload.get("approval"))
             track(body.config_path, "workflow")
         return jsonify(
             agent_tools.start_run(

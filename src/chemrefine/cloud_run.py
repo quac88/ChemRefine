@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import Any
 
 from chemrefine import (
+    cloud_controls,
     cloud_plan,
     cloud_provider,
     cloud_worker,
@@ -29,6 +30,7 @@ from chemrefine import (
     paths,
     platforms,
     portable_files,
+    remote_wire,
     runtime,
 )
 from chemrefine.compute import CloudProfile, get_cloud
@@ -86,7 +88,9 @@ def _record(path: Path) -> dict[str, Any]:
 def _ticket(nonce: str, profile: CloudProfile, directory: Path, digest: str) -> str:
     """Bind the preview to one request, source location and CLI configuration selectors."""
     settings = cloud_provider.sky_environment(profile.provider)
-    data = json.dumps([nonce, str(directory), digest, settings], sort_keys=True)
+    data = json.dumps(
+        [nonce, str(directory), digest, settings, cloud_controls.binding(profile)], sort_keys=True
+    )
     return nonce + hashlib.sha256(data.encode()).hexdigest()[:44]
 
 
@@ -97,6 +101,8 @@ def preview(name: str, directory: str, workers: int) -> dict[str, Any]:
     summary = cloud_plan.plan(profile, source, workers)
     return {
         **summary,
+        "controls": cloud_controls.assess(profile, workers, summary["estimated_usd"]),
+        "reference": cloud_controls.reference(source, summary["files"]),
         "profile": profile.model_dump(),
         "directory": str(source),
         "software": profile.image_id or cloud_worker.DEFAULT_SOFTWARE,
@@ -159,16 +165,38 @@ def status(run_id: str) -> dict[str, Any]:
     }
 
 
-def recent() -> list[dict[str, Any]]:
+def _published(path: Path, *, enforce: bool) -> bool:
+    """Incomplete staging never spends. Lost or changed reservations block further admission."""
+    manifest = path / "run.json"
+    if not enforce:
+        return io.file_there(manifest)
+    proof = path / "reservation.sha256"
+    if not io.file_there(manifest):
+        if io.file_there(path / "started") or not io.absent(proof):
+            raise ConfigError("A cloud receipt is missing. Review provider usage before launching.")
+        return False
+    _private(path)
+    if (not io.absent(proof) or _record(manifest).get("reserved")) and (
+        io.absent(proof)
+        or not portable_files.is_private(proof)
+        or proof.stat().st_size != 64
+        or manifest.is_symlink()
+        or proof.read_bytes() != hashlib.sha256(manifest.read_bytes()).hexdigest().encode()
+    ):
+        raise ConfigError("A cloud reservation changed. Review the original receipt.")
+    return True
+
+
+def recent(*, limit: int | None = 20) -> list[dict[str, Any]]:
     """Return recent deployments, newest first, excluding incomplete local staging."""
     runs = [
         path
         for path, is_dir in io.tree_entries(_home())
-        if is_dir and _RUN.fullmatch(path.name) and io.file_there(path / "run.json")
+        if is_dir and _RUN.fullmatch(path.name) and _published(path, enforce=limit is None)
     ]
     return [
         status(path.name)
-        for path in sorted(runs, key=lambda p: p.stat().st_mtime, reverse=True)[:20]
+        for path in sorted(runs, key=lambda p: p.stat().st_mtime, reverse=True)[:limit]
     ]
 
 
@@ -206,6 +234,7 @@ def launch(name: str, directory: str, workers: int, approve: str) -> dict[str, A
         raise ConfigError("Select a prepared worker image for the requested engines and devices.")
     if not shutil.which("ssh") or not shutil.which("rsync"):
         raise ConfigError("Install SSH and rsync before launching cloud workers.")
+    cloud_controls.admit(profile, workers, summary["estimated_usd"])
     cloud_provider.check_cloud(profile)
     root = _home()
     path = root / run_id
@@ -228,13 +257,27 @@ def launch(name: str, directory: str, workers: int, approve: str) -> dict[str, A
             _Worker(path, i, profile, "").save("pending")
         info = {
             "profile": profile.model_dump(),
+            "reserved": True,
+            "reference": cloud_controls.reference(source, summary["files"]),
             "count": workers,
             "created": int(time.time()),
             "estimated_usd": summary["estimated_usd"],
             "sources": summary["sources"],
             "digest": summary["digest"],
         }
-        io.write_user_file(path / "run.json", json.dumps(info))
+        # Stage privately before contending for capacity. Publish the reservation and
+        # only then start a controller. A concurrent policy change invalidates approval.
+        with portable_files.directory_lock(root, exclusive=True):
+            if not secrets.compare_digest(
+                approve, _ticket(run_id, profile, source, summary["digest"])
+            ):
+                raise ConfigError("Cloud settings changed. Review a new plan.")
+            cloud_controls.admit(profile, workers, summary["estimated_usd"])
+            data = json.dumps(info).encode()
+            io.write_tree_file(
+                path / "reservation.sha256", hashlib.sha256(data).hexdigest(), mode=0o600
+            )
+            io.write_user_file(path / "run.json", data)
     _spawn(run_id, cleanup=False)
     return status(run_id)
 
@@ -275,6 +318,7 @@ class _Worker:
     submitted_at: int | None = None
     result_dir: str | None = None
     collected_state: str | None = None
+    evidence: str | None = None
 
     @property
     def name(self) -> str:
@@ -294,6 +338,7 @@ class _Worker:
                     "submitted_at": self.submitted_at,
                     "result_dir": self.result_dir,
                     "collected_state": self.collected_state,
+                    **({"result_sha256": self.evidence} if self.evidence is not None else {}),
                 }
             ),
         )
@@ -424,12 +469,19 @@ class _Worker:
             if result.returncode:
                 return "transfer_failed"
             ok = self._verified(stage)
+            if ok and _record(self.path / "run.json").get("reference"):
+                cloud_controls.measurement(stage)
+            evidence = remote_wire.pack(stage)
             outcome = "complete" if ok and code == 0 else "failed"
             dest = root / f"{self.index:03d}"
             if dest.is_symlink() or not io.absent(dest):
                 dest = root / f"{self.index:03d}-{secrets.token_hex(8)}"
             with io.user_write(dest):
                 stage.rename(dest)
+                io.write_tree_file(
+                    self.path / ("result-" + dest.name + ".sha256"), evidence, mode=0o600
+                )
+            self.evidence = evidence
             self.result_dir = dest.name
             self.collected_state = outcome
             # A controller may die between receiving the last byte and teardown.
@@ -505,6 +557,15 @@ class _Worker:
             if root.is_symlink():
                 return "recovery_required"
             ok = self._verified(root / self.result_dir)
+            digest = self.path / ("result-" + self.result_dir + ".sha256")
+            if self.evidence is not None or not io.absent(digest):
+                if not io.file_there(digest) or digest.is_symlink() or digest.stat().st_size != 64:
+                    return "recovery_required"
+                expected = digest.read_text("ascii")
+                if (
+                    self.evidence is not None and self.evidence != expected
+                ) or expected != remote_wire.pack(root / self.result_dir):
+                    return "recovery_required"
             if self.collected_state == "complete" and not ok:
                 return "recovery_required"
             return self.collected_state
@@ -521,6 +582,7 @@ class _Worker:
         self.submitted_at = previous.get("submitted_at")
         self.result_dir = previous.get("result_dir")
         self.collected_state = previous.get("collected_state")
+        self.evidence = previous.get("result_sha256")
         pending = previous["state"] == "pending"
         stopping = cleanup or io.file_there(self.path / "stop")
         if pending and (stopping or recovery):

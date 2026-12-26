@@ -213,3 +213,59 @@ during provisioning. A missing local record cannot prove release.
 and requests teardown of known workers. **Uncollected remote files may be lost.**
 Use recovery first if you need those files. Once stopping is requested, retry
 cleanup with the same down command and verify termination in the provider console.
+
+## Control overlapping deployments
+
+In the native app choose **Cloud → Review limits**. Configure a ceiling on
+open workers, open cost estimates, estimated spend over 30 days, or all
+three. Zero disables an individual ceiling. Set a warning percentage for
+approaching a limit. The limits apply across profiles using this local
+state directory. Other users, machines, applications and resources outside
+the recorded deployments are outside the calculation.
+
+The rolling total includes each batch started in the last 30 days and older
+unresolved batches. While any worker remains unresolved the full estimate
+stays reserved. Warnings in the panel and review identify stale workers and
+thresholds. An action checks the limits again before creating a deployment
+receipt. Changing a limit or confirming billing invalidates an old launch
+approval. Preserve receipts for recovery. A missing or inconsistent reservation
+can block new launches until investigated.
+
+Before approving paid work, set the provider's own alerts, quotas and
+deletion permissions. **Record billing review** records your acknowledgement
+for this profile and launch configuration for up to 30 days. Enabling
+**Require billing review before launch** enforces that check locally.
+These controls do not create a provider alert or stop an existing worker.
+For AWS, the optional read-only CLI check counts cost budgets and notification
+rules for the active CLI identity. Verify the account, recipients and thresholds
+in the [AWS console](https://docs.aws.amazon.com/cost-management/latest/userguide/budgets-managing-costs.html).
+For [Google Cloud](https://docs.cloud.google.com/billing/docs/how-to/budgets)
+and other providers, inspect billing directly.
+
+**Inspect SkyPilot** refreshes the default workspace and compares exact names
+and identities with saved deployments. It can update the local CLI cache and
+SSH configuration. Treat untracked, mismatched, absent or still-visible
+workers as prompts for investigation. The inspection never takes ownership
+or deletes resources. OpenTofu state inspection is local. A provider console
+is the authority on existing resources and costs.
+
+## Qualify a provider
+
+Use a separate test account and a preapproved budget. Confirm the provider,
+region, account, hourly ceiling, resource limits and worker image. A reference
+requires at least four CPUs and 8 GB per worker. **Review water test** prepares
+one worker and a local copy of the exact bundled inputs. This step is offline.
+**Launch workers** is a separate, billable action. CPU qualification does not
+establish the accuracy of a GPU backend or a licensed engine.
+
+After a separately approved run, check that its receipt records collection
+and release. The desktop verifies the returned geometry, execution status,
+single electronic energy row and local result-tree digest before reporting
+agreement with the bundled tolerance. Check billing and leftover disks in
+the provider console, even after a successful check. A failed or ambiguous
+transfer needs recovery by the original run ID. Never retry by submitting a
+second copy of the same work.
+
+On the launch host, `chemrefine cloud safety --profile NAME` reads the local
+assessment. `chemrefine cloud inventory --profile NAME` contacts SkyPilot.
+`chemrefine cloud limits --help` describes the host-wide settings.

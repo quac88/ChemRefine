@@ -31,6 +31,32 @@ env:
   OPENBLAS_NUM_THREADS: "1"
 
 jobs:
+  dependencies:
+    name: Audit pinned desktop and worker distributions
+    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/codex/integrated-python'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Compare every pin with the advisory feed
+        run: |
+          python -I -m pip install pip-audit==2.10.1
+          flags=()
+          if [[ $CHEMREFINE_CHANNEL == preview ]]; then flags+=(--preview); fi
+          python -I packaging/desktop/audit.py "${flags[@]}"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: desktop-dependencies
+          path: desktop-dependencies.json
+          if-no-files-found: error
+          retention-days: 30
+
   worker:
     name: Reproduce portable worker
     if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/codex/integrated-python'
@@ -177,7 +203,7 @@ jobs:
           retention-days: 7
 
   preview:
-    needs: package
+    needs: [package, dependencies]
     if: >-
       github.repository == 'quac88/ChemRefine' &&
       (!inputs.channel || inputs.channel == 'preview') &&
@@ -187,12 +213,24 @@ jobs:
     timeout-minutes: 15
     permissions:
       contents: write
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: standalone-*
           merge-multiple: true
           path: installers
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: desktop-dependencies
+          path: evidence
+      - name: Attest the native installers and locked package inventory
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: |
+            installers/ChemRefine-*
+            evidence/desktop-dependencies.json
       - name: Publish the tested files without replacing another release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -204,11 +242,15 @@ jobs:
                  ChemRefine-*-"$EDITION"-linux-x86_64.tar.gz)
           [[ ${#files[@]} == 5 ]]
           for file in "${files[@]}"; do test -s "$file"; done
+          cp ../evidence/desktop-dependencies.json .
+          files+=(desktop-dependencies.json)
           sha256sum "${files[@]}" > SHA256SUMS
           tag="desktop-$EDITION-${GITHUB_SHA:0:12}"
           cat > "$RUNNER_TEMP/notes" <<EOF
           Standalone **$EDITION** preview. Python, desktop dependencies and example workflows are included.
           No separate Python installation or Docker is required.
+
+          **Home** starts with the scientific goal. Use **Molecules** to prepare coordinates, **Builder** to review role connections and **Results** to compare structures and energy series. **Projects** adds storage limits, verified backups and revision recovery. **Cloud** adds cost controls and worker reconciliation.
 
           Open **Jobs** for saved receipts and recovery. **Tools** includes isolated engine setup, numerical validation and optional update checks. Preview downloads remain manual to install. Existing workers are preserved and new ones install beside them.
 
@@ -222,6 +264,8 @@ jobs:
 
           These test builds lack an Authenticode certificate and Apple notarization. Operating system policies can block them. Use the browser fallback if a native renderer is unavailable. Compute engines and remote services are separate.
 
+          **Tools → Diagnostics** lets you inspect a private support report before saving. GitHub build attestations cover the five installers and dependency inventory. Review desktop-dependencies.json for exact pins and any findings, including the [unpatched Pillow advisory](https://github.com/advisories/GHSA-rr9w-vmjp-9cg9).
+
           [Install, run and uninstall](https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_SHA/packaging/desktop/README.md) · [Source](https://github.com/$GITHUB_REPOSITORY/tree/$GITHUB_SHA)
           EOF
           gh release create "$tag" "${files[@]}" SHA256SUMS --repo "$GITHUB_REPOSITORY" \
@@ -230,7 +274,7 @@ jobs:
 
   signed:
     name: Publish authenticated desktop channel
-    needs: package
+    needs: [package, dependencies]
     if: >-
       github.repository == 'quac88/ChemRefine' &&
       github.event_name == 'workflow_dispatch' && inputs.preview &&
@@ -240,6 +284,8 @@ jobs:
     environment: desktop-publish
     permissions:
       contents: write
+      id-token: write
+      attestations: write
       actions: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -273,6 +319,16 @@ jobs:
           pattern: standalone-*
           merge-multiple: true
           path: installers
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: desktop-dependencies
+          path: evidence
+      - name: Attest the native installers and locked package inventory
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: |
+            installers/ChemRefine-*
+            evidence/desktop-dependencies.json
       - name: Sign the exact platform matrix with the matching update identity
         env:
           CHEMREFINE_UPDATE_SIGNING_SEED: ${{ secrets.CHEMREFINE_UPDATE_SIGNING_SEED }}
@@ -285,7 +341,7 @@ jobs:
           tag="desktop-$EDITION-$CHEMREFINE_CHANNEL-${GITHUB_SHA:0:12}"
           flags=(--latest=false)
           if [[ $CHEMREFINE_CHANNEL != stable ]]; then flags+=(--prerelease); fi
-          gh release create "$tag" installers/* --repo "$GITHUB_REPOSITORY" \
+          gh release create "$tag" installers/* evidence/desktop-dependencies.json --repo "$GITHUB_REPOSITORY" \
             --target "$GITHUB_SHA" "${flags[@]}" \
             --title "ChemRefine Desktop $DESKTOP_BUILD · $EDITION · $CHEMREFINE_CHANNEL" \
             --notes "Verified standalone installers, SHA256SUMS and signed desktop-update.json. See https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_SHA/packaging/desktop/README.md"

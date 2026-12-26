@@ -1120,6 +1120,10 @@ _INPUTS = (
     "tests",
     "examples",
     "packaging/desktop/sign_release.py",  # Verify the real signer against synthetic assets.
+    "packaging/desktop/audit.py",  # Check the same distribution pins in isolation.
+    "packaging/desktop/locks",
+    "packaging/desktop/python.json",
+    "packaging/desktop/worker-releases.json",
     "docs",
     "README.md",
     "pyproject.toml",

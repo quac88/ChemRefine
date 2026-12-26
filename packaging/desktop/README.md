@@ -18,6 +18,14 @@ Desktop sessions use a private local webview. Windows uses WebView2 and macOS us
 
 ## Try it
 
+Desktop **2.0.0.dev4-r5** opens on **Home**. Choose **Single-point energy →
+Prepare molecule → Load water**. Use the coordinates table to select the two
+hydrogens and the oxygen for a measurement. Choose an unused study folder,
+then **Create and open in Builder → Workflow map**. Inspect the roles and
+shared records. This creates a private copy and starts no jobs. See the
+[desktop study guide](../../docs/running/studies.md).
+
+
 Open **Workflow library**, select the water single-point example, choose a new working folder and click **Copy and open in builder**. Inspect the geometry and validate the configuration. **Host details** shows the capabilities of the computer running the interface. Opening a study never starts a paid or local job.
 
 ## Connections and workflow design
@@ -55,7 +63,7 @@ duplicate protection, recovery and optional transfer to a saved workstation.
 
 ## Desktop refreshes
 
-The **2.0.0.dev4-r4** desktop adds **Jobs** and **Tools**. Open Jobs to
+Desktop refresh 4 introduced **Jobs** and **Tools**. Open Jobs to
 inspect local evidence and reconnect to existing receipts. Open Tools to
 install or repair local engines, run CPU reference checks and configure
 updates. The [desktop guide](../../docs/running/desktop-tools.md) covers
@@ -65,6 +73,20 @@ The build is displayed in Compute and Host details. Keep the existing 2.0.0.dev4
 desktop revision and `version` identifies the compatible package version.
 The worker import check now allows 120 seconds and the enclosing SSH check
 allows 180 seconds. Worker setup and submission are separate actions.
+
+## Project recovery and cloud safety
+
+Use **Projects → Access & storage** for membership, storage accounting and
+restore points. Check a manual backup in a new project before relying on it.
+See [Projects](../../docs/running/team-gui.md). Use **Cloud → Review limits**
+before enabling any paid work. Read the [provider qualification guide](../../docs/running/cloud.md)
+for launch-host prerequisites, billing limits and recovery.
+
+**Tools → Diagnostics** previews an offline support report. Save it only if
+you want a private copy. See [security and support](../../SECURITY.md) for
+the known Pillow advisory and reporting process. Check the release archive
+inventory in `desktop-dependencies.json` and build provenance using
+[the publisher guide](SIGNED-RELEASES.md).
 
 ## Upgrade and uninstall
 

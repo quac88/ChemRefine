@@ -319,3 +319,70 @@ def serve(
 
     with report():
         start(keys, port)
+
+
+@app.command("backup")
+def backup(
+    project: str, destination: Path, owner: str = "local", coordinator: bool = False
+) -> None:
+    """Create and verify a full project snapshot on the storage host."""
+    from chemrefine import project_backup as snapshots
+
+    with report():
+        _show(
+            snapshots.backup(
+                snapshots.operator(coordinator), project, owner, destination.absolute()
+            )
+        )
+
+
+@app.command("inspect-backup")
+def inspect_backup(directory: Path) -> None:
+    """Check record, lineage and object integrity without executing any workflow."""
+    from chemrefine import project_backup as snapshots
+
+    with report():
+        _show(snapshots.inspect(directory.absolute()))
+
+
+@app.command("restore-backup")
+def restore_backup(
+    project: str,
+    directory: Path,
+    approve: Approval,
+    owner: str = "local",
+    coordinator: bool = False,
+    preserve_access: bool = False,
+) -> None:
+    """Restore only to a new ID. Preserve old grants only for a trusted administrative recovery."""
+    from chemrefine import project_backup as snapshots
+
+    with report():
+        _show(
+            snapshots.restore(
+                snapshots.operator(coordinator),
+                directory.absolute(),
+                project,
+                owner,
+                approve,
+                preserve_access=preserve_access,
+            )
+        )
+
+
+@app.command("retention")
+def retention(project: str, keep: int, owner: str = "local", coordinator: bool = False) -> None:
+    """Retain 1-30 managed backups after changes, or 0 to pause without deleting copies."""
+    from chemrefine import project_backup as snapshots
+
+    with report():
+        _show(snapshots.configure(snapshots.operator(coordinator), project, owner, keep))
+
+
+@app.command("storage")
+def storage(project: str, limit_bytes: int | None = None, remote: Remote = False) -> None:
+    """Inspect unique reserved storage. Only owners can set a limit, with 0 for unlimited."""
+    if limit_bytes is None:
+        _call(remote, "usage", project=project)
+    else:
+        _call(remote, "limit", project=project, size=limit_bytes)

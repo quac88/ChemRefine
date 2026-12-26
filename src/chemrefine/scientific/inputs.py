@@ -186,30 +186,35 @@ def read_frames(path: Path) -> tuple[Frame, ...]:
     frames: list[Frame] = []
     for file in _sources(path):
         data = file.read_bytes()
-        digest = hashlib.sha256(data).hexdigest()
-        text = data.decode("utf-8-sig")
-        reader = _smiles if file.suffix.lower() == ".csv" else _xyz
-        before = len(frames)
-        try:
-            for index, fields in reader(text):
-                symbols = fields["symbols"]
-                if "atom_ids" not in fields:
-                    scope = hashlib.sha256(f"{file.name}:{digest}:{index}".encode()).hexdigest()
-                    fields["atom_ids"] = tuple(f"{scope}:{i}" for i in range(len(symbols)))
-                frames.append(
-                    Frame(
-                        structure_id=str(len(frames)),
-                        source=file.name,
-                        source_digest=digest,
-                        source_index=index,
-                        **fields,
-                    )
-                )
-        except (ValueError, csv.Error, OverflowError) as exc:
-            raise ValueError(f"{file.name}: {exc}") from exc
-        if len(frames) == before:
-            raise ValueError(f"no molecular frames in {file.name}")
+        frames.extend(iter_frames(file.name, data, offset=len(frames)))
     return tuple(frames)
+
+
+def iter_frames(name: str, data: bytes, *, offset: int = 0) -> Iterator[Frame]:
+    """Read the same file bytes in a desktop upload or an on-disk collection."""
+    file = Path(name)
+    count = 0
+    digest = hashlib.sha256(data).hexdigest()
+    text = data.decode("utf-8-sig")
+    reader = _smiles if file.suffix.lower() == ".csv" else _xyz
+    try:
+        for index, fields in reader(text):
+            symbols = fields["symbols"]
+            if "atom_ids" not in fields:
+                scope = hashlib.sha256(f"{file.name}:{digest}:{index}".encode()).hexdigest()
+                fields["atom_ids"] = tuple(f"{scope}:{i}" for i in range(len(symbols)))
+            yield Frame(
+                structure_id=str(offset + count),
+                source=file.name,
+                source_digest=digest,
+                source_index=index,
+                **fields,
+            )
+            count += 1
+    except (ValueError, csv.Error, OverflowError) as exc:
+        raise ValueError(f"{file.name}: {exc}") from exc
+    if not count:
+        raise ValueError(f"no molecular frames in {file.name}")
 
 
 def _smiles(text: str) -> Iterator[tuple[int, dict[str, Any]]]:

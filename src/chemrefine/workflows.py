@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import shutil
 import tomllib
 from pathlib import Path
@@ -17,9 +18,8 @@ from chemrefine.errors import ConfigError, WriteRefusedError
 
 _DATA = Path(__file__).resolve().with_name("data")
 _BUNDLED = _DATA / "examples"
-_Relative = Annotated[
-    str, Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]*(/[A-Za-z0-9][A-Za-z0-9_.-]*)*$")
-]
+_NAME = r"^[A-Za-z0-9][A-Za-z0-9_.-]*(/[A-Za-z0-9][A-Za-z0-9_.-]*)*$"
+_Relative = Annotated[str, Field(pattern=_NAME)]
 
 
 class _Bundle(BaseModel):
@@ -150,6 +150,13 @@ def suggested_folder(identifier: str) -> str:
 def copy_workflow(identifier: str, destination: Path, *, version: str | None = None) -> Path:
     """Check all inputs first, then write only declared files to a new private directory."""
     inputs = files(identifier, version=version)
+    return write_study(inputs, destination)
+
+
+def write_study(inputs: dict[str, str], destination: Path) -> Path:
+    """Publish a complete, private new study. Never reuse a pre-existing destination."""
+    if "input.yaml" not in inputs or any(not re.fullmatch(_NAME, k) for k in inputs):
+        raise ConfigError("Expected a complete workflow with relative filenames.")
     directory = io.expand_user_path(str(destination))
     try:
         with io.user_write(directory):

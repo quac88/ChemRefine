@@ -31,6 +31,15 @@ for those and the full map.
 
 ### Added
 
+- Desktop refresh 5 opens with scientific goals, a molecular editor, a
+  workflow map and energy comparisons for archived structures.
+- Projects add credential-store linking, membership review, storage
+  accounting, verified backups and recovery into a new private project.
+- Cloud profiles support aggregate spending forecasts, billing checks,
+  identity reconciliation and a reviewed one-worker qualification study.
+- Desktop support adds local diagnostic previews, one-use Builder reviews,
+  an inventory of locked distributions and release provenance.
+
 - Desktop Jobs combines saved local histories, SSH and Slurm receipts,
   cloud deployments, pools and linked provider journals. Selecting a worker
   for a new job leaves the existing run's environment intact.

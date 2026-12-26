@@ -20,7 +20,7 @@
 <script src="static/vendor/js-yaml.min.js"></script>
 <script src="static/vendor/alpine.min.js" defer></script>
 </head>
-<body x-data="builder()">
+<body x-data="builder()" :class="{'cr-desktop':desktopMode && !staticMode}" @resize.window.debounce.100ms="redrawScenes();plotSeries()">
 
 <header>
   <!-- The mark carries no alt text: the h1 beside it already says the name, and a
@@ -34,16 +34,23 @@
     <h1>ChemRefine</h1>
   </div>
   <div class="workspace-nav" x-show="ready && !staticMode" style="display:none">
-    <button type="button" @click="showPage('library')" :aria-pressed="page === 'library'">Workflow library</button>
-    <button type="button" @click="showPage('builder')" :aria-pressed="page === 'builder'">Builder</button>
-    <button type="button" @click="showPage('compute')" :aria-pressed="page === 'compute'">Compute</button>
-    <button type="button" @click="showPage('cloud')" :aria-pressed="page === 'cloud'">Cloud</button>
-    <button type="button" @click="showPage('pools')" :aria-pressed="page === 'pools'">Pools</button>
-    <button type="button" x-show="desktopMode" @click="showPage('jobs')" :aria-pressed="page==='jobs'">Jobs</button>
-    <button type="button" @click="showPage('results')" :aria-pressed="page === 'results'">Results</button>
-    <button type="button" @click="showPage('projects')" :aria-pressed="page === 'projects'">Projects</button>
-    <button type="button" x-show="desktopMode" @click="showPage('tools')" :aria-pressed="page==='tools'">Tools<span x-show="tools.releases.some(item=>item.action==='upgrade')" class="tool-update"> · Update</span></button>
+    <span class="cr-group" x-show="desktopMode">Workspace</span>
+    <button type="button" x-show="desktopMode" @click="showPage('home')" :aria-pressed="page==='home'"><svg aria-hidden="true" class="cr-icon" viewBox="0 0 24 24"><path d="M3 10 12 3 21 10v11h-6v-7H9v7H3Z"></path></svg>Home</button>
+    <button type="button" x-show="desktopMode" @click="showPage('molecules')" :aria-pressed="page==='molecules'"><svg aria-hidden="true" class="cr-icon" viewBox="0 0 24 24"><path d="M6 8l5 8 7-10M3 6a3 3 0 1 0 6 0a3 3 0 1 0-6 0M8 18a3 3 0 1 0 6 0a3 3 0 1 0-6 0M15 5a3 3 0 1 0 6 0a3 3 0 1 0-6 0"></path></svg>Molecules</button>
+    <button type="button" @click="showPage('library')" :aria-pressed="page === 'library'"><svg aria-hidden="true" class="cr-icon" viewBox="0 0 24 24"><path d="M3 4h4v16H3zM10 4h3v16h-3zM16 5l3-1 3 15-3 1z"></path></svg>Workflow library</button>
+    <button type="button" @click="showPage('builder')" :aria-pressed="page === 'builder'"><svg aria-hidden="true" class="cr-icon" viewBox="0 0 24 24"><path d="M3 3h7v6H3zM14 15h7v6h-7zM6 9v9h8M14 5h7M17.5 2v6"></path></svg>Builder</button>
+    <span class="cr-group" x-show="desktopMode">Execution</span>
+    <button type="button" @click="showPage('compute')" :aria-pressed="page === 'compute'"><svg aria-hidden="true" class="cr-icon" viewBox="0 0 24 24"><path d="M4 4h16a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1M12 16v4M7 20h10"></path></svg>Compute</button>
+    <button type="button" @click="showPage('cloud')" :aria-pressed="page === 'cloud'"><svg aria-hidden="true" class="cr-icon" viewBox="0 0 24 24"><path d="M6 18a4.5 4.5 0 1 1 0-9 6.5 6.5 0 0 1 12.5 1A4 4 0 0 1 18 18Z"></path></svg>Cloud</button>
+    <button type="button" @click="showPage('pools')" :aria-pressed="page === 'pools'"><svg aria-hidden="true" class="cr-icon" viewBox="0 0 24 24"><path d="M3 4h18v6H3zM3 14h18v6H3zM6 7h2M6 17h2"></path></svg>Pools</button>
+    <button type="button" x-show="desktopMode" @click="showPage('jobs')" :aria-pressed="page==='jobs'"><svg aria-hidden="true" class="cr-icon" viewBox="0 0 24 24"><path d="M8 5h12v15H4V5h4m0-2h8v4H8zM8 13l3 3 5-5"></path></svg>Jobs</button>
+    <span class="cr-group" x-show="desktopMode">Research</span>
+    <button type="button" @click="showPage('results')" :aria-pressed="page === 'results'"><svg aria-hidden="true" class="cr-icon" viewBox="0 0 24 24"><path d="M3 3v18h18M7 15l5-6 4 3 5-6"></path></svg>Results</button>
+    <button type="button" @click="showPage('projects')" :aria-pressed="page === 'projects'"><svg aria-hidden="true" class="cr-icon" viewBox="0 0 24 24"><path d="M3 5h7l2 3h9v12H3zM3 10h18"></path></svg>Projects</button>
+    <button type="button" x-show="desktopMode" @click="showPage('tools')" :aria-pressed="page==='tools'"><svg aria-hidden="true" class="cr-icon" viewBox="0 0 24 24"><path d="M4 7h7m5 0h4M4 17h2m6 0h8M11 7a2.5 2.5 0 1 0 5 0a2.5 2.5 0 1 0-5 0M6 17a3 3 0 1 0 6 0a3 3 0 1 0-6 0"></path></svg>Tools<span x-show="tools.releases.some(item=>item.action==='upgrade')" class="tool-update"> · Update</span></button>
+    <span class="cr-build" x-show="desktopMode" x-text="desktopBuild"></span>
   </div>
+  <div class="cr-location" x-show="desktopMode"><span>Workspace</span><span aria-hidden="true">/</span><b x-text="destinations[page]"></b></div>
   <button type="button" class="host-toggle" style="display:none" x-show="ready && !staticMode && capabilities"
           :aria-expanded="hostDetails" aria-controls="host-details" @click="hostDetails = !hostDetails"
           x-text="(capabilities?.system || '') + ' · Host details'"></button>
@@ -93,6 +100,179 @@
 <p id="fatal" x-show="fatal" style="display:none" x-text="fatal"></p>
 
 <div id="workspace" class="workspace" x-show="ready && !fatal && !staticMode && page !== 'builder'" style="display:none">
+  <section x-show="page==='home' && desktopMode" class="cr-home" aria-label="Scientific workspace">
+    <div class="workspace-title cr-head">
+      <div><h2>Start a study</h2><p>Choose a scientific goal to see the steps, starting structures and software you’ll need.</p></div>
+      <div class="desk-controls">
+        <button type="button" class="secondary" @click="startOpen()">Open workflow…</button>
+        <button type="button" @click="openRolesFromLibrary()" x-text="'Explore '+(schema.roles?.roles?.length||'')+' roles'"></button>
+      </div>
+    </div>
+    <div class="cr-start">
+      <fieldset class="cr-choices" aria-label="Scientific goal">
+        <template x-for="objectiveRow in objectives" :key="objectiveRow.id">
+          <button type="button" :aria-pressed="home.goal===objectiveRow.id" @click="chooseObjective(objectiveRow.id)" class="cr-objective">
+            <svg viewBox="0 0 24 24" aria-hidden="true" class="cr-icon"><path :d="objectiveRow.icon"></path></svg>
+            <span><b x-text="objectiveRow.title"></b><small x-text="objectiveRow.summary"></small></span>
+          </button>
+        </template>
+      </fieldset>
+      <article class="sheet cr-recommendation">
+        <div class="cr-demo" x-show="recommendedStudy()?.xyz">
+          <canvas width="640" height="220" x-ref="homeImage" aria-label="Example structure" @pointerdown="rotateStart('homeImage',$event)" @pointermove="rotateView('homeImage',$event)" @pointerup="rotateEnd('homeImage',$event)" @pointercancel="rotateEnd('homeImage',$event)"></canvas>
+          <span class="cr-caption" x-text="recommendedStudy()?.system"></span>
+          <span class="cr-gesture">Drag to rotate</span>
+        </div>
+        <div class="cr-recommendation-body">
+          <b class="desk-overline" x-text="objective().goal?'Guided setup':recommendedStudy()?'Library example':'Role planner'"></b>
+          <h3 x-text="objective().title"></h3>
+          <p x-text="objective().description"></p>
+          <div class="cr-flow">
+            <template x-for="code in objective().steps" :key="code"><button type="button" class="cr-port" @click="inspectRole(code)" :title="roleName(code)" x-text="code+' · '+roleName(code)"></button></template>
+          </div>
+          <p class="desk-muted" x-show="recommendedStudy()" x-text="exampleSoftware()"></p>
+          <div class="desk-controls">
+            <button type="button" @click="startObjective()" x-text="objective().goal?'Prepare molecule':recommendedStudy()?'View example':'Explore solver roles'"></button>
+            <button type="button" class="secondary" x-show="objective().goal && recommendedStudy()" @click="focusExample()">View example</button>
+            <button type="button" class="secondary" x-show="!objective().goal && recommendedStudy()" @click="exploreTask(objective().steps[0])">Plan my own</button>
+            <button type="button" class="secondary" x-show="!recommendedStudy()" @click="startValidation()">Local checks</button>
+          </div>
+        </div>
+      </article>
+    </div>
+    <p x-show="library.error" x-text="library.error" class="desk-message" role="status"></p>
+    <div class="cr-recent">
+      <section class="sheet cr-work">
+        <div class="cr-line cr-head"><h3>Recent jobs</h3><button type="button" class="text-action" @click="showPage('jobs')">All jobs →</button></div>
+        <p class="desk-muted" x-show="!home.recent?.length" x-text="home.recent?'Your local job receipts will appear here.':'Reading local receipts…'"></p>
+        <p class="desk-muted" role="status" x-show="home.error" x-text="home.error"></p>
+        <template x-for="entry in home.recent || []" :key="entry.key">
+          <button type="button" class="cr-recent-item" @click="openRecent(entry)">
+            <span><b x-text="entry.title+(entry.job_id?' · '+entry.job_id:'')"></b><small x-text="jobLabels[entry.kind]+' · '+jobDate(entry)"></small></span>
+            <span class="desk-state" :class="jobTone(entry)" x-text="entry.state.replaceAll('_',' ')"></span>
+          </button>
+        </template>
+      </section>
+      <section class="sheet cr-work">
+        <div class="cr-head cr-line"><h3>This computer</h3><button type="button" class="text-action" @click="showPage('compute')">Compute →</button></div>
+        <p x-text="(capabilities?.system||'')+'  ·  '+(compute.machine?.cpus||'—')+' CPUs  ·  '+poolCount(Math.max(0,compute.targets.length-1),'saved target')"></p>
+        <button type="button" class="text-action" @click="startValidation()">Check local installation →</button>
+      </section>
+    </div>
+  </section>
+  <section x-show="desktopMode && page==='molecules'" aria-label="Molecule editor">
+    <div class="workspace-title cr-head">
+      <div><h2>Molecules</h2><p>Prepare an isolated structure or a set of conformers. Your original files stay unchanged.</p></div>
+      <div class="desk-controls"><button type="button" class="secondary" @click="sampleMolecule()" :disabled="molecule.busy || !library.rows.length">Load water</button>
+        <button type="button" :disabled="!currentFrame() || molecule.busy" @click="writeMolecule('export')">Export XYZ…</button>
+      </div>
+    </div>
+    <div class="cr-import desk-card">
+      <fieldset class="desk-tabs desk-controls" aria-label="Structure import format">
+        <button type="button" class="secondary" :aria-pressed="molecule.mode==='file'" @click="molecule.mode='file'">File</button>
+        <button type="button" class="secondary" :aria-pressed="molecule.mode==='smiles'" @click="molecule.mode='smiles'">SMILES</button>
+        <button type="button" class="secondary" :aria-pressed="molecule.mode==='xyz'" @click="molecule.mode='xyz'">Paste XYZ</button>
+      </fieldset>
+      <div class="cr-line" x-show="molecule.mode==='file'">
+        <input type="file" accept=".xyz,.extxyz,.mol,.sdf" x-ref="geometryFile" @change="readMoleculeFile($event)" aria-label="Open molecular file" hidden>
+        <button type="button" @click="$refs.geometryFile.click()" :disabled="molecule.busy">Choose file…</button>
+        <span class="desk-muted">XYZ, extended XYZ, MOL or SDF · up to 4 MiB</span>
+      </div>
+      <form x-show="molecule.mode==='smiles'" class="cr-line" @submit.prevent="importMolecule('smiles',molecule.smiles,'SMILES')">
+        <input aria-label="SMILES string" x-model="molecule.smiles" autocomplete="off" spellcheck="false" placeholder="Example  CCO" maxlength="256">
+        <button type="submit" :disabled="molecule.busy || !molecule.smiles.trim()">Generate 3D</button>
+      </form>
+      <form x-show="molecule.mode==='xyz'" class="cr-line" @submit.prevent="importMolecule('xyz',molecule.text,'Pasted XYZ')">
+        <textarea rows="4" aria-label="XYZ coordinates" x-model="molecule.text" spellcheck="false" placeholder="Atom count, comment and coordinates in Å"></textarea>
+        <button type="submit" :disabled="molecule.busy || !molecule.text.trim()">Read XYZ</button>
+      </form>
+    </div>
+    <p role="status" x-show="molecule.error||molecule.message||molecule.busy" :class="{caution:molecule.error}" class="desk-message" x-text="molecule.busy?'Preparing structure…':molecule.error||molecule.message"></p>
+    <div class="cr-mol-layout">
+      <div class="desk-card cr-mol-view">
+        <div class="cr-head cr-line">
+          <div class="cr-line"><h3 x-text="frameFormula()||'Structure preview'"></h3><span class="desk-muted" x-text="currentFrame()?poolCount(currentFrame().symbols.length,'atom')+' · '+molecule.source:''"></span></div>
+          <div x-show="currentFrame()" class="desk-controls">
+            <button type="button" class="secondary" @click="molecule.labels=!molecule.labels; renderFrame()" :aria-pressed="molecule.labels">Labels</button>
+            <button type="button" class="secondary" aria-label="Zoom out" @click="fitMolecule('molImage',0.84)">−</button>
+            <button type="button" class="secondary" aria-label="Zoom in" @click="fitMolecule('molImage',1.2)">+</button>
+            <button type="button" class="secondary" @click="fitMolecule('molImage')">Fit</button>
+          </div>
+        </div>
+        <div class="cr-scene">
+          <canvas x-ref="molImage" aria-label="Molecular structure. Rotate by dragging. Select atoms here or in the coordinates table."
+            @pointerdown="rotateStart('molImage',$event)" @pointermove="rotateView('molImage',$event)"
+            @pointerup="rotateEnd('molImage',$event)" @pointercancel="rotateEnd('molImage',$event)"></canvas>
+          <div class="cr-empty" x-show="!currentFrame()">
+            <h3>Start with coordinates or a SMILES string</h3><p>Use the controls above or try the water example.</p>
+            <button type="button" @click="sampleMolecule()" :disabled="!library.rows.length || molecule.busy">Try water</button>
+          </div>
+          <span class="cr-caption" x-show="currentFrame()">Drag to rotate · Select atoms to measure</span>
+        </div>
+        <div class="cr-line cr-playback" x-show="molecule.frames.length>1">
+          <button type="button" class="secondary" @click="toggleMolecule()" x-text="molecule.play?'Pause':'Play frames'"></button>
+          <input type="range" aria-label="Molecular frame" min="0" :max="molecule.frames.length-1" :value="molecule.index" @input="stopMolecule();selectFrame($event.target.value)">
+          <span x-text="(molecule.index+1)+' / '+molecule.frames.length"></span>
+        </div>
+        <div class="cr-head cr-line cr-measure" x-show="currentFrame()">
+          <span x-text="selectedAtoms()||'Select 2, 3 or 4 atoms for a distance, angle or dihedral.'"></span>
+          <strong x-text="measureSelection()"></strong>
+          <button type="button" x-show="molecule.selected.length" class="text-action" @click="molecule.selected=[];renderFrame()">Clear selection</button>
+        </div>
+        <p class="desk-muted">Bonds are estimated from distances. Check atom order and electronic state. Generated coordinates are starting guesses.</p>
+        <p class="desk-muted" x-show="currentFrame()?.embedded || currentFrame()?.hydrogens" x-text="(currentFrame()?.embedded?'Embedded in 3D. ':'')+(currentFrame()?.hydrogens||0)+' hydrogens added.'"></p>
+        <p class="desk-muted" x-show="currentFrame()?.annotated">XYZ export keeps elements and Cartesian coordinates. Bond annotations, atom maps and isotope metadata remain in the original file.</p>
+      </div>
+      <div class="desk-card desk-detail cr-mol-setup">
+        <b class="desk-overline">Guided setup</b>
+        <h3>Create a study</h3>
+        <label>Scientific goal
+          <select x-model="molecule.goal"><option value="energy">Single-point energy</option><option value="relax">Geometry optimization</option><option value="screen">Conformer screening</option></select>
+        </label>
+        <p class="desk-muted" x-text="pilotSoftware()+' · 4 CPUs · '+(molecule.goal==='energy'?'Install the local package in Tools.':'Set the licensed program path in Builder.')"></p>
+        <div class="cr-grid2">
+          <label>Charge<input type="number" :disabled="!currentFrame()||molecule.busy" :value="molecule.charge" @change="editState('charge',$event.target)"></label>
+          <label>Multiplicity<input type="number" :disabled="!currentFrame()||molecule.busy" min="1" :value="molecule.multiplicity" @change="editState('multiplicity',$event.target)"></label>
+        </div>
+        <p class="desk-muted" x-text="spinNotice()"></p>
+        <label class="cr-check" x-show="molecule.frames.length>1"><input type="checkbox" x-model="molecule.all">Use all frames in the study or export</label>
+        <label>Save in <span class="cr-line"><input type="text" x-model="molecule.folder" placeholder="Home folder"><button type="button" class="secondary" @click="chooseStudyFolder()">Browse…</button></span></label>
+        <label>New study folder<input type="text" maxlength="96" x-model="molecule.study"></label>
+        <button class="cr-wide" type="button" @click="writeMolecule('study')" :disabled="!currentFrame()||!molecule.study.trim()||molecule.busy">Create and open in Builder</button>
+        <p class="desk-muted">Review the plan and software in Builder. This creates files only.</p>
+      </div>
+    </div>
+    <div class="desk-card desk-detail cr-panel" x-show="currentFrame()">
+      <div class="cr-head cr-line"><h3>Cartesian coordinates · Å</h3>
+        <div class="desk-controls">
+          <button type="button" @click="undoFrame()" class="secondary" :disabled="!molecule.prior||molecule.busy">Undo edit</button>
+          <select aria-label="New atom element" x-model="molecule.add">
+            <template x-for="element in Object.keys(chemistry.elements)" :key="element"><option :value="element" :selected="element===molecule.add" x-text="element"></option></template>
+          </select>
+          <button type="button" @click="appendAtom()" :disabled="molecule.busy || currentFrame()?.symbols.length>=1500">Add atom</button>
+        </div>
+      </div>
+      <div class="cr-scroll">
+        <table class="cr-atoms"><thead><tr><th>Atom</th><th>Element</th><th>X</th><th>Y</th><th>Z</th><th>Actions</th></tr></thead>
+          <tbody><template x-for="coordinate in tableAtoms()" :key="molecule.index+'-'+coordinate.idx">
+            <tr :class="{'cr-picked':molecule.selected.includes(coordinate.idx)}">
+              <td><button type="button" class="secondary" @click="pickAtom(coordinate.idx)" :aria-pressed="molecule.selected.includes(coordinate.idx)" x-text="coordinate.idx+1"></button></td>
+              <td><input :aria-label="'Element '+(coordinate.idx+1)" maxlength="2" :value="coordinate.symbol" @change="editAtom(coordinate.idx,-1,$event.target)" :disabled="molecule.busy"></td>
+              <template x-for="(coord,axis) in coordinate.point" :key="axis">
+                <td><input type="number" step="any" :aria-label="'XYZ'[axis]+' atom '+(coordinate.idx+1)" :value="coord" @change="editAtom(coordinate.idx,axis,$event.target)" :disabled="molecule.busy"></td>
+              </template>
+              <td><button type="button" class="text-action" @click="deleteAtom(coordinate.idx)" :disabled="molecule.busy || currentFrame()?.symbols.length<=1">Remove</button></td>
+            </tr>
+          </template></tbody>
+        </table>
+      </div>
+      <div x-show="currentFrame()?.symbols.length>12" class="cr-line cr-head">
+        <button type="button" class="secondary" :disabled="!molecule.begin" @click="molecule.begin-=12">Previous atoms</button>
+        <span x-text="(molecule.begin+1)+'–'+Math.min(molecule.begin+12,currentFrame()?.symbols.length||0)"></span>
+        <button type="button" class="secondary" :disabled="molecule.begin+12>=currentFrame()?.symbols.length" @click="molecule.begin+=12">Next atoms</button>
+      </div>
+    </div>
+  </section>
   <section x-show="page==='jobs' && desktopMode" aria-label="Jobs">
     <div class="workspace-title">
       <div><h2>Jobs</h2><p>Saved execution records on this computer. Refresh reads local files only.</p></div>
@@ -191,6 +371,7 @@
       <button type="button" class="secondary" :aria-pressed="tools.tab==='engines'" @click="tools.tab='engines'">Engines</button>
       <button type="button" class="secondary" :aria-pressed="tools.tab==='validate'" @click="tools.tab='validate'">Validation</button>
       <button type="button" class="secondary" :aria-pressed="tools.tab==='updates'" @click="tools.tab='updates'">Updates</button>
+      <button type="button" class="secondary" :aria-pressed="tools.tab==='diagnostics'" @click="tools.tab='diagnostics'">Diagnostics</button>
     </div>
     <div class="desk-message" role="status" x-show="tools.busy || tools.message || tools.error" :class="{caution:tools.error}">
       <progress x-show="tools.busy" aria-label="Desktop task in progress"></progress>
@@ -280,6 +461,34 @@
             </details>
           </div>
         </template>
+      </div>
+    </div>
+    <div x-show="tools.tab==='diagnostics'" class="desk-layout ref-layout">
+      <div class="desk-card desk-detail">
+        <b class="desk-overline">Local support</b>
+        <h3>Prepare a diagnostic report</h3>
+        <p>Check the build, libraries and machine capabilities. See counts of engines, connections, jobs needing attention and worker setup stages.</p>
+        <p>Names, paths, credentials, logs, molecular structures and results stay out of the report. Nothing is sent online.</p>
+        <div class="desk-controls"><button type="button" @click="supportReport()" :disabled="support.busy" x-text="support.busy?'Working…':'Preview report'"></button></div>
+        <template x-if="support.report">
+          <div class="cr-panel">
+            <label>Save in
+              <span class="cr-line"><input type="text" x-model="support.destination" placeholder="Choose an existing folder"><button type="button" @click="supportFolder()" class="secondary">Browse…</button></span>
+            </label>
+            <p class="desk-muted">The preview expires in 15 minutes. Check the contents before sharing the file with a trusted support contact.</p>
+            <button type="button" @click="supportReport(true)" :disabled="support.busy || !support.destination.trim()">Save private JSON</button>
+          </div>
+        </template>
+        <p class="desk-message" :class="{caution:support.error}" role="status" x-show="support.notice||support.error" x-text="support.notice||support.error"></p>
+        <details><summary>What to include when reporting a problem</summary>
+          <p>Include the action, expected behavior and the first safe error. Remove project names and account details. Report security problems privately.</p>
+        </details>
+      </div>
+      <div class="desk-card desk-detail">
+        <h3>File preview</h3>
+        <p x-show="!support.report" class="desk-muted">Choose Preview report to see the entire file here before saving.</p>
+        <pre class="cr-preview" x-show="support.report" x-text="support.report?.preview"></pre>
+        <code x-show="support.report" x-text="'SHA-256 · '+support.report?.sha256"></code>
       </div>
     </div>
     <div x-show="tools.tab==='updates'" class="desk-layout ref-layout">
@@ -1200,6 +1409,78 @@
       </div>
       <button class="secondary" type="button" :disabled="cloud.busy" @click="openCloud()">Refresh</button>
     </div>
+    <div class="desk-card cr-cloud cr-panel" x-show="desktopMode">
+      <div class="desk-controls cr-head">
+        <div><b>Spending and resource checks</b><p class="desk-muted">Review overlapping forecasts, deadlines and untracked workers on this launch host.</p></div>
+        <button type="button" class="secondary" @click="spendingPanel()" :aria-expanded="spending.open" :disabled="spending.busy || cloud.busy" x-text="spending.open?'Hide controls':'Review limits'"></button>
+      </div>
+      <p class="desk-message" x-show="spending.busy || spending.error || spending.note" :class="{caution:spending.error}" role="status" x-text="spending.busy?'Checking…':spending.error||spending.note"></p>
+      <p x-show="spending.results" class="desk-message" :class="{caution:!spending.results?.passed}" x-text="'Reference '+(spending.results?.passed?'passed':'outside tolerance')+' · '+spending.results?.energy+' Hartree · release confirmed for '+spending.results?.run_id"></p>
+      <template x-if="spending.open && spending.policy && spending.report">
+        <div>
+          <div class="cr-metrics">
+            <div><span>Open workers</span><strong x-text="spending.report.open_workers"></strong></div>
+            <div><span>Open estimates</span><strong x-text="money(spending.report.reserved_usd)"></strong></div>
+            <div><span>30-day estimates</span><strong x-text="money(spending.report.month_usd)"></strong></div>
+          </div>
+          <p class="desk-muted">An unresolved batch retains its whole estimate. The rolling total also includes older open batches. Actual charges may exceed forecasts.</p>
+          <template x-for="reason in spending.report.blocked"><p class="desk-message caution" x-text="reason"></p></template>
+          <template x-for="alert in spending.report.alerts"><p class="desk-message caution" x-text="alert"></p></template>
+          <div class="desk-layout cr-panel">
+            <div class="desk-detail desk-card">
+              <h3>Launch limits</h3><p>Apply to this host across all profiles. Set a limit to zero to disable it.</p>
+              <form @submit.prevent="cloudControl('save')">
+                <div class="cr-grid2">
+                  <label>Open workers<input type="number" min="0" max="10000" required x-model.number="spending.policy.workers"></label>
+                  <label>Open estimates · USD<input type="number" min="0" step="0.01" required x-model.number="spending.policy.open_usd"></label>
+                  <label>30 days · USD<input type="number" min="0" step="0.01" required x-model.number="spending.policy.month_usd"></label>
+                  <label>Warning at %<input type="number" min="1" max="100" required x-model.number="spending.policy.warn_percent"></label>
+                </div>
+                <label class="cr-check"><input type="checkbox" x-model="spending.policy.require_alert">Require billing review before launch</label>
+                <div class="desk-controls"><button type="submit" :disabled="spending.busy || cloud.busy">Save limits</button>
+                  <button type="button" class="secondary" @click="cloudControl('limits')" :disabled="spending.busy || cloud.busy">Refresh estimates</button></div>
+              </form>
+              <details><summary>Open reservations</summary>
+                <p x-show="!spending.report.active.length">No open worker reservations.</p>
+                <template x-for="row in spending.report.active" :key="row.cluster">
+                  <div class="tool-line"><code x-text="row.cluster"></code>
+                    <span class="desk-state" :class="row.overdue?'problem':'active'" x-text="row.state"></span>
+                    <small x-text="'Estimated deadline · '+executionTime(row.deadline)"></small>
+                  </div>
+                </template>
+              </details>
+            </div>
+            <div class="desk-detail desk-card">
+              <h3>Provider checks</h3>
+              <p x-show="!selectedCloud()">Select a cloud profile below to check your billing controls.</p>
+              <template x-if="selectedCloud() && spending.name===cloud.name && spending.report.billing">
+                <div>
+                  <strong x-text="cloudLabel(selectedCloud())"></strong>
+                  <p x-text="spending.report.billing.guide"></p>
+                  <p class="desk-muted" x-text="spending.report.billing.current?'You recorded a billing review on '+executionTime(spending.report.billing.checked):'Review alerts, limits and recipients in your provider console. Confirmation expires after 30 days.'"></p>
+                  <div class="desk-controls">
+                    <button type="button" class="secondary" @click="cloudControl('alert')" :disabled="spending.busy">Record billing review</button>
+                    <button type="button" class="secondary" x-show="selectedCloud()?.provider==='aws'" @click="cloudControl('budgets')" :disabled="spending.busy">Check AWS budgets</button>
+                    <button type="button" class="secondary" @click="cloudControl('inventory')" :disabled="spending.busy || !supports('cloud')">Inspect SkyPilot workspace</button>
+                  </div>
+                  <p class="desk-muted">Investigate untracked or conflicting identities with the provider. An absent workspace entry alone cannot verify termination.</p>
+                  <p x-show="spending.inventory?.length===0">No matching active or untracked names were reported.</p>
+                  <template x-for="row in spending.inventory||[]" :key="row.cluster">
+                    <div class="tool-line"><code x-text="row.cluster"></code><span class="desk-state" :class="row.state==='matched'?'ok':'problem'" x-text="row.state.replaceAll('_',' ')"></span></div>
+                  </template>
+                </div>
+              </template>
+              <details><summary>OpenTofu state</summary>
+                <div class="cr-line"><label>Saved deployment<input type="text" x-model="spending.deployment" maxlength="64"></label>
+                  <button type="button" class="secondary" :disabled="!spending.deployment.trim() || spending.busy" @click="cloudControl('tofu')">Read local state</button>
+                </div>
+              </details>
+            </div>
+          </div>
+        </div>
+      </template>
+    </div>
+
     <div class="library-layout" :class="{'first-cloud': !compute.clouds.length}">
       <div>
         <div class="group-title" x-text="compute.clouds.length ? 'Plan a batch' : 'Before you launch'"></div>
@@ -1211,7 +1492,7 @@
           </div>
           <form x-show="compute.clouds.length" @submit.prevent="reviewCloud()">
             <label>Cloud profile
-              <select x-model="cloud.name" @change="clearReview()" required>
+              <select x-model="cloud.name" @change="changeCloudProfile()" required>
                 <option value="">Choose a profile</option>
                 <template x-for="item in compute.clouds" :key="item.name">
                   <option :value="item.name" :selected="cloud.name === item.name" x-text="cloudLabel(item)"></option>
@@ -1228,6 +1509,7 @@
                 </div>
                 <div class="cloud-actions">
                   <button class="secondary" type="button" :disabled="!supports('cloud') || cloud.busy" @click="testCloud()">Test launch access</button>
+                  <button type="button" class="secondary" x-show="desktopMode" :disabled="cloud.busy || spending.busy" @click="cloudControl('reference')">Review water test</button>
                   <button type="button" class="text-action" :disabled="cloud.busy" @click="forgetCloud()">Remove profile</button>
                 </div>
               </div>
@@ -1266,13 +1548,16 @@
               <template x-for="note in cloud.plan.normalizations" :key="note"><p class="help" x-text="note"></p></template>
               <template x-for="file in cloud.plan.files" :key="file"><code x-text="file"></code></template>
             </details>
-            <p class="help" x-text="cloud.plan.notice"></p>
+            <p class="help" x-text="cloud.plan.notice" x-ref="cloudApproval"></p>
+            <p class="desk-message" x-show="cloud.plan.reference">Single worker water qualification. A launch is billable.</p>
+            <template x-for="warning in (cloud.plan.controls?.alerts || [])"><p class="desk-message caution" x-text="warning"></p></template>
+            <template x-for="problem in (cloud.plan.controls?.blocked || [])"><p class="desk-message caution" x-text="problem"></p></template>
             <p class="feedback" x-show="cloud.plan.image_required">A prepared image is required. Save a profile with the requested engines and GPU support installed.</p>
-            <label class="cloud-consent" x-show="!cloud.plan.image_required">
+            <label class="cloud-consent" x-show="!cloud.plan.image_required && !cloudBlocked()">
               <input type="checkbox" x-model="cloud.confirmed">
               I trust these workflows, have isolated my cloud credentials and approve this upload and billable run.
             </label>
-            <button class="primary-wide" type="button" :disabled="!supports('cloud') || cloud.plan.image_required || !cloud.confirmed || cloud.busy" @click="launchCloud()">Launch workers</button>
+            <button class="primary-wide" type="button" :disabled="!supports('cloud') || cloud.plan.image_required || cloudBlocked() || !cloud.confirmed || cloud.busy" @click="launchCloud()">Launch workers</button>
           </div>
         </template>
         <div class="group-title cloud-heading" x-show="compute.clouds.length || cloud.runs.length">Recent runs</div>
@@ -1283,6 +1568,7 @@
             <div class="cloud-run">
               <div class="cloud-actions">
                 <b x-text="cloudLabel(batch.profile)"></b>
+                <button type="button" class="secondary" x-show="desktopMode && batch.reference && !canStopCloud(batch)" :disabled="spending.busy" @click="cloudControl('verify',batch)">Verify returned water test</button>
                 <div class="cloud-actions" x-show="canStopCloud(batch)">
                   <button type="button" class="secondary" x-show="canRecoverCloud(batch)" :disabled="!supports('cloud') || cloud.busy" @click="recoverCloud(batch)">Recover</button>
                   <button type="button" class="secondary" :disabled="!supports('cloud') || cloud.busy" @click="stopCloud(batch)">Stop and release</button>
@@ -1561,7 +1847,7 @@
                 </select>
               </label>
               <label>Structure
-                <select :value="catalog.rowIndex" @change="catalog.rowIndex = Number($event.target.value); catalog.atomStart = 0"
+                <select :value="catalog.rowIndex" @change="showObservation($event.target.value)"
                         :disabled="!resultStep()?.observations.length">
                   <template x-for="(row, index) in resultStep()?.observations || []" :key="index">
                     <option :value="index" :selected="index === catalog.rowIndex"
@@ -1570,6 +1856,87 @@
                 </select>
               </label>
             </div>
+            <template x-if="desktopMode && resultStep() && resultRow()">
+              <div class="cr-result-view">
+                <div class="cr-line cr-head">
+                  <b>Structure comparison</b>
+                  <div class="desk-controls">
+                    <button type="button" class="secondary" @click="pinResult()" x-text="analysis.baseline?'Replace pin':'Pin structure'"></button>
+                    <button type="button" class="text-action" x-show="analysis.baseline" @click="pinResult(true)">Unpin</button>
+                  </div>
+                </div>
+                <div class="cr-pair" :class="{'cr-split':analysis.baseline}">
+                  <div>
+                    <div class="cr-result-scene">
+                      <canvas x-ref="resultImage" x-show="resultRow().symbols.length<=1500" aria-label="Current geometry"
+                        @pointerdown="rotateStart('resultImage',$event)" @pointermove="rotateView('resultImage',$event)"
+                        @pointerup="rotateEnd('resultImage',$event)" @pointercancel="rotateEnd('resultImage',$event)"></canvas>
+                      <span class="cr-caption" x-text="resultRow().symbols.length>1500?'See atom table':'Current · '+resultRow().structure_id"></span>
+                    </div>
+                    <strong x-text="projectedValue(resultStep(),resultRow())"></strong>
+                    <small class="desk-muted" x-text="catalog.detail.summary.label+' · step '+resultStep().number+' · '+catalog.detail.summary.revision.slice(0,10)"></small>
+                  </div>
+                  <div x-show="analysis.baseline">
+                    <div class="cr-result-scene">
+                      <canvas x-ref="baselineImage" x-show="analysis.baseline?.row.symbols.length<=1500" aria-label="Pinned geometry"
+                        @pointerdown="rotateStart('baselineImage',$event)" @pointermove="rotateView('baselineImage',$event)"
+                        @pointerup="rotateEnd('baselineImage',$event)" @pointercancel="rotateEnd('baselineImage',$event)"></canvas>
+                      <span class="cr-caption" x-text="analysis.baseline?.row.symbols.length>1500?'See atom table':'Pinned · '+analysis.baseline?.row.structure_id"></span>
+                    </div>
+                    <strong x-text="projectedValue(analysis.baseline?.step,analysis.baseline?.row)"></strong>
+                    <small class="desk-muted" x-text="analysis.baseline?.summary.label+' · step '+analysis.baseline?.step.number+' · '+analysis.baseline?.summary.revision.slice(0,10)"></small>
+                  </div>
+                </div>
+                <p class="cr-delta" x-show="analysis.baseline" x-text="resultDifference()"></p>
+                <p class="desk-muted">Drag to rotate. Bonds are distance hints. Pin a structure, then select another observation or archived run.</p>
+                <div class="cr-head cr-line">
+                  <button type="button" class="text-action" @click="editResultMolecule()">Copy to Molecules →</button>
+                  <button type="button" class="text-action" @click="paintResult(true)">Reset view</button>
+                </div>
+                <p class="desk-message caution" x-text="analysis.notice" x-show="analysis.notice"></p>
+                <div class="cr-trace-options">
+                  <label>Energy
+                    <select x-model="analysis.field" @change="paintResult()">
+                      <template x-for="measure in fieldsOfEnergy" :key="measure.id">
+                        <option :value="measure.id" :selected="analysis.field===measure.id" x-text="measure.title"></option>
+                      </template>
+                    </select>
+                  </label>
+                  <label>Scale
+                    <select x-model="analysis.unit" @change="paintResult()">
+                      <option value="kcal">Relative · kcal/mol</option><option value="kj">Relative · kJ/mol</option><option value="ha">Absolute · Ha</option>
+                    </select>
+                  </label>
+                </div>
+                <label x-show="resultStep()?.observations.length>1">Playback order
+                  <select :value="analysis.series" @change="selectSeries($event.target.value)">
+                    <option value="all" :selected="analysis.series==='all'">All observations</option>
+                    <option value="selected" :disabled="!resultStep()?.selected?.length" :selected="analysis.series==='selected'">Retained observations</option>
+                    <template x-for="(trajectory,pathIndex) in resultStep()?.paths || []" :key="pathIndex">
+                      <option :value="pathIndex" :selected="analysis.series===String(pathIndex)" x-text="'Path '+(pathIndex+1)+' · '+trajectory.input_id"></option>
+                    </template>
+                  </select>
+                </label>
+                <template x-for="curve in [energySeries()]">
+                  <div>
+                    <div class="cr-head cr-line cr-plot-label"><b x-text="timelineLabel()"></b>
+                      <strong x-text="curve.value===null?'No value':formatEnergy(curve.value)+' '+curve.unit"></strong>
+                    </div>
+                    <div x-show="curve.count && curve.data.length>1" class="cr-trace">
+                      <div><span x-text="formatEnergy(curve.high)"></span><span x-text="formatEnergy(curve.low)"></span></div>
+                      <canvas x-ref="energyPlot" aria-label="Energy by observation. Choose an observation with the slider." @click="jumpToPoint($event)"></canvas>
+                    </div>
+                    <div class="cr-line cr-playback" x-show="curve.data.length>1">
+                      <button type="button" class="secondary" @click="toggleSeries()" x-text="analysis.playing?'Pause':'Play'"></button>
+                      <input type="range" min="0" :max="curve.data.length-1" :value="analysis.point" @input="seekSeries($event.target.value)" aria-label="Observation in playback order">
+                      <span x-text="(analysis.point+1)+' / '+curve.data.length"></span>
+                    </div>
+                    <p class="desk-muted" x-show="curve.count && analysis.unit!=='ha'">Relative to the lowest included energy in this series. Check convergence and method details before interpreting differences.</p>
+                    <p class="desk-muted" x-show="curve.omitted" x-text="curve.omitted+' omitted from the curve. Missing energies, failed results, carried values and different compositions are excluded.'"></p>
+                  </div>
+                </template>
+              </div>
+            </template>
             <template x-if="resultStep()">
               <dl class="facts">
                 <dt>Scientific roles</dt><dd x-text="roleNames(catalog.detail.stage_roles?.[catalog.stepIndex]) || 'Not recorded'"></dd>
@@ -1655,6 +2022,89 @@
                 @click="connectTeam(true)">Team service</button>
       </div>
     </div>
+    <div class="desk-controls cr-shelf" x-show="desktopMode">
+      <button type="button" class="secondary" @click="projectPanel('link')" :disabled="team.busy || care.busy" :aria-pressed="care.panel==='link'">Team connection</button>
+      <button type="button" class="secondary" x-show="teamManage()" @click="projectPanel('manage')" :disabled="team.busy || care.busy" :aria-pressed="care.panel==='manage'">Access &amp; storage</button>
+      <button type="button" class="secondary" x-show="!team.remote && teamRole()==='owner'" @click="backupProject()" :disabled="care.busy || team.busy">Back up project…</button>
+      <button type="button" class="secondary" x-show="!team.remote" @click="inspectBackup()" :disabled="care.busy || team.busy">Restore a snapshot…</button>
+    </div>
+    <p class="desk-message" role="status" x-show="care.busy || care.note" x-text="care.busy?'Checking project storage…':care.note"></p>
+    <div class="desk-card desk-detail cr-panel" x-show="care.panel==='link'">
+      <div class="workspace-title"><h3>Team connection</h3><button type="button" class="text-action" @click="resetCare()" :disabled="care.busy">Close</button></div>
+      <p x-show="care.saved?.managed">An administrator configured the coordinator on this computer.</p>
+      <div class="desk-controls" x-show="care.saved?.origin"><code x-text="care.saved?.origin"></code>
+        <button type="button" class="secondary" @click="changeLink('forget')" :disabled="care.busy">Forget connection</button>
+      </div>
+      <div x-show="care.saved &amp;&amp; !care.saved.managed &amp;&amp; !care.saved.origin">
+        <p>Use your lab’s HTTPS address. The token goes to that service for verification and stays in this computer’s credential store.</p>
+        <div class="cr-line">
+          <label>Team service address<input type="url" x-ref="teamOrigin" placeholder="https://lab.example.org" autocomplete="off"></label>
+          <label>Team access token<input type="password" x-ref="teamKey" autocomplete="new-password" maxlength="128" spellcheck="false"></label>
+          <button type="button" @click="changeLink('link')" :disabled="care.busy">Verify and link</button>
+        </div>
+      </div>
+    </div>
+    <template x-if="care.panel==='manage' && care.data">
+      <div class="desk-layout cr-panel">
+        <div class="desk-card desk-detail">
+          <b class="desk-overline">Project access</b>
+          <h3 x-text="team.project"></h3>
+          <template x-for="member in care.data.members" :key="member.user">
+            <div class="tool-line"><strong x-text="member.user"></strong><small x-text="member.role"></small>
+              <button type="button" class="text-action" x-show="member.role!=='owner' && teamRole()==='owner'" @click="changePolicy({kind:'revoke',user:member.user})" :disabled="team.busy">Revoke</button>
+            </div>
+          </template>
+          <div class="cr-line" x-show="teamRole()==='owner'">
+            <label>Member ID<input x-model="care.user" maxlength="64" placeholder="Existing service user"></label>
+            <label>Permission<select x-model="care.role"><option value="viewer">Viewer</option><option value="contributor">Contributor</option><option value="maintainer">Maintainer</option></select></label>
+            <button type="button" @click="changePolicy({kind:'grant',user:care.user.trim(),role:care.role})" :disabled="!care.user.trim() || team.busy">Review access</button>
+          </div>
+          <details><summary>Latest 25 audit events</summary>
+            <template x-for="event in care.data.events" :key="event.sequence">
+              <div class="tool-line"><b x-text="event.actor+' · '+event.action"></b><small x-text="executionTime(event.stamp)"></small><code x-text="event.subject"></code></div>
+            </template>
+          </details>
+        </div>
+        <div class="desk-card desk-detail">
+          <b class="desk-overline">Storage accounting</b>
+          <h3 x-text="care.data.bytes.toLocaleString()+' bytes reserved'"></h3>
+          <p x-text="care.data.objects+' unique objects and reservations · '+(care.data.limit?care.data.limit.toLocaleString()+' bytes allowed':'no configured limit')"></p>
+          <div class="cr-line" x-show="teamRole()==='owner'">
+            <label>Limit in bytes · 0 for unlimited<input type="number" x-model="care.limit" min="0" step="1"></label>
+            <button type="button" class="secondary" :disabled="team.busy || care.limit===''" @click="changePolicy({kind:'limit',size:Number(care.limit)})">Review limit</button>
+          </div>
+          <template x-if="care.data.backups">
+            <div>
+              <h3>Restore points</h3>
+              <p>Save a verified snapshot after project changes. Choose 0 to pause. Keep an exported copy on independent storage.</p>
+              <div class="cr-line">
+                <label>Copies to retain<input type="number" x-model.number="care.keep" min="0" max="30" step="1"></label>
+                <button type="button" class="secondary" :disabled="care.busy || care.keep==null || care.keep===''" @click="retention()">Save retention</button>
+              </div>
+              <template x-for="code in care.data.backups.copies" :key="code">
+                <div class="tool-line"><code x-text="code.slice(0,16)"></code>
+                  <button type="button" class="text-action" :disabled="care.busy" @click="inspectBackup(care.data.backups.directory+'/'+code)">Inspect restore point</button></div>
+              </template>
+            </div>
+          </template>
+        </div>
+      </div>
+    </template>
+    <template x-if="care.panel==='restore' && care.snapshot">
+      <div class="desk-card desk-detail cr-panel">
+        <b class="desk-overline">Verified snapshot</b>
+        <h3 x-text="care.snapshot.project+' · '+care.snapshot.records+' revisions'"></h3>
+        <p x-text="care.snapshot.objects+' unique objects · '+care.snapshot.bytes.toLocaleString()+' bytes · '+care.snapshot.events+' audit events'"></p>
+        <code x-text="care.snapshot.digest"></code>
+        <p>Check this digest against the original backup. Recovery creates a private project without restoring other members’ access.</p>
+        <div class="cr-line">
+          <label>New project ID<input x-model="care.target" placeholder="restored-study" maxlength="64"></label>
+          <button type="button" @click="restoreBackup()" :disabled="care.busy || !care.target.trim() || care.target.trim()===care.snapshot.project">Restore private copy</button>
+          <button type="button" class="text-action" @click="resetCare()" :disabled="care.busy">Cancel</button>
+        </div>
+      </div>
+    </template>
+
     <div class="team-toolbar">
       <label>Project
         <select aria-label="Current project" :disabled="!team.projects.length || team.busy" :value="team.project"
@@ -1900,6 +2350,19 @@
                       @click="beginTeam(team.entry.summary.published ? 'withdraw' : 'publish')"
                       x-text="team.entry.summary.published ? 'Review withdrawal' : 'Review publication'"></button>
             </div>
+            <div class="cr-panel" x-show="desktopMode">
+              <div class="desk-controls">
+                <button type="button" class="secondary" :disabled="team.busy || care.busy" @click="recreateStudy()" x-show="team.entry.summary.kind==='workflow' || team.entry.document.workflow">Reproduce in Builder…</button>
+                <button type="button" class="secondary" :disabled="team.busy || care.busy" @click="compareRecord()" x-text="care.pinned?.revision===team.entry.summary.revision?'Unpin version':care.pinned?.kind===team.entry.summary.kind?'Compare versions':'Pin for comparison'"></button>
+              </div>
+              <p class="desk-muted" x-show="care.pinned" x-text="'Pinned · '+(care.pinned?.title||'')+' · '+(care.pinned?.version||'')"></p>
+              <div class="desk-message" x-show="care.diff?.revision===team.entry.summary.revision">
+                <strong x-text="care.diff?.left+' → '+care.diff?.right"></strong>
+                <p x-text="'Changed fields · '+(care.diff?.changed.join(', ')||'None')"></p>
+                <p x-show="care.diff?.files.length" x-text="'Changed files · '+care.diff?.files.join(', ')"></p>
+              </div>
+            </div>
+
             <template x-if="team.graph">
               <div class="team-graph">
                 <span class="eyebrow">Provenance</span>
@@ -2626,6 +3089,7 @@
     <div x-show="tabs.right === 'plan'" class="study-plan" style="display:none">
       <div class="design-title">
         <h2>Workflow plan</h2>
+        <button type="button" x-show="rolesEnabled()" class="cr-map-open" :disabled="rawEdit" @click="openGraph()">Workflow map</button>
         <button type="button" class="mini" @click="showTab('right', 'yaml')">View YAML</button>
       </div>
       <p class="plan-hint" x-show="rawEdit">Apply your text edits to refresh this plan.</p>
@@ -3038,6 +3502,118 @@
     <p id="flash" class="muted" x-text="flash"></p>
   </section>
 </main>
+
+<dialog class="cr-graph" x-ref="planGraph" aria-labelledby="graph-title" @close="graph.open=false; resetLink()">
+  <div class="cr-head cr-line cr-graph-bar">
+    <div>
+      <h2 id="graph-title">Workflow map</h2>
+      <small class="desk-muted" x-text="roleCounts().nodes+' · '+roleCounts().links+' · '+roleCounts().steps"></small>
+    </div>
+    <div class="desk-controls">
+      <button type="button" class="secondary" @click="zoomGraph(-0.15)" aria-label="Zoom out of map">−</button>
+      <button type="button" class="secondary" @click="zoomGraph(0)" x-text="Math.round(graph.scale*100)+'%'"></button>
+      <button type="button" class="secondary" @click="zoomGraph(0.15)" aria-label="Zoom into map">+</button>
+      <button type="button" class="secondary" @click="undoPlan();resetLink()" :disabled="!canUndoPlan()">Undo</button>
+      <button type="button" @click="resetLink();graph.adding=true;graph.filter='';$nextTick(()=>$refs.graphSearch.focus())">Add role</button>
+      <button type="button" class="secondary" @click="closeGraph()">Done</button>
+    </div>
+  </div>
+  <div class="cr-map-grid">
+    <section class="cr-map" aria-label="Role connections">
+      <div class="cr-map-hint">
+        <span class="role-status" :data-state="scientific.report?.ready?'ready':'review'" x-text="scientific.busy?'Checking…':scientific.report?.ready?'Plan ready':'Draft'"></span>
+        <span x-text="graph.notice||'Arrows show shared records. The numbers give the workflow order.'"></span>
+        <button type="button" x-show="graph.source" class="mini" @click="resetLink()">Cancel link</button>
+      </div>
+      <div class="cr-map-window" x-ref="graphPaper">
+        <template x-for="drawing in (graph.open?[graphLayout()]:[])">
+          <div :style="{width:drawing.width*graph.scale+'px',height:drawing.height*graph.scale+'px'}">
+            <div class="cr-map-sheet" :style="{width:drawing.width+'px',height:drawing.height+'px',transform:'scale('+graph.scale+')'}">
+              <template x-for="(arc,arcId) in drawing.edges" :key="arcId">
+                <div class="cr-arc" :class="{'cr-active':arc.edge.source===selectedRole()?.id||arc.edge.target===selectedRole()?.id}">
+                  <svg aria-hidden="true" width="100%" height="100%"><path :d="arc.path"></path></svg>
+                  <button type="button" @click="graphFocus(arc.edge.target)" :style="{left:arc.left+'px',top:arc.top+'px'}" :title="recordName(arc.edge.record)" x-text="arc.edge.record"></button>
+                </div>
+              </template>
+              <template x-for="block in drawing.nodes" :key="block.node.id">
+                <button type="button" class="cr-node" :style="{left:block.x+'px',top:block.y+'px'}"
+                  :class="{'cr-compatible':graphRecords(block.node.id).length,'cr-target':graph.target===block.node.id}"
+                  :aria-pressed="selectedRole()?.id===block.node.id" @click="graphChoose(block.node.id)"
+                  draggable="true" @dragstart="graphConnect(block.node.id);$event.dataTransfer.setData('text/plain',block.node.id)"
+                  @dragover.prevent="true" @drop.prevent="graphChoose(block.node.id)"
+                  :aria-label="roleNodeTitle(block.node.id)" :title="roleName(block.node.role)">
+                  <span class="cr-line cr-head">
+                    <span class="role-code" x-text="block.order+' · '+(block.node.role||'Draft')"></span>
+                    <small class="role-status" :data-state="roleStatus(block.node.id)?.status" x-text="roleStatusText(roleStatus(block.node.id)?.status)"></small>
+                  </span>
+                  <b x-text="roleName(block.node.role)"></b>
+                  <small class="desk-muted" x-text="roleActivity(block.node)"></small>
+                </button>
+              </template>
+            </div>
+          </div>
+        </template>
+        <div class="cr-empty" x-show="!roleNodes().length">Choose the first role in your workflow.</div>
+      </div>
+      <div class="cr-map-end">
+        <span role="status" x-text="scientific.message||scientific.report?.issues?.[0]||(!cfg.role_plan?'Inferred plan. The first edit adds it to the workflow.':'Save in Builder to keep your changes.')"></span>
+        <button type="button" class="secondary" :disabled="scientific.busy||rawEdit||!roleNodes().length" @click="reviewRoles()">Check plan</button>
+      </div>
+    </section>
+    <aside class="cr-map-inspector">
+      <div x-show="graph.adding">
+        <div class="cr-line cr-head"><h3>Choose a role</h3><button type="button" x-show="roleNodes().length" @click="graph.adding=false" class="mini">Back</button></div>
+        <input type="search" x-ref="graphSearch" x-model.debounce.100ms="graph.filter" aria-label="Find a role on the map" placeholder="Find a role by name or number">
+        <template x-for="optionRole in (graph.open && graph.adding?graphList():[])" :key="optionRole.id">
+          <button type="button" class="cr-palette" @click="graphAdd(optionRole.id)" :disabled="scientific.busy || rawEdit"><span class="role-code" x-text="optionRole.id"></span><span x-text="optionRole.name"></span></button>
+        </template>
+        <p x-show="!graphList().length" class="desk-muted">No matching role</p>
+      </div>
+      <template x-if="!graph.adding && graph.source && graph.target">
+        <div>
+          <h3>Connect roles</h3>
+          <p x-text="roleNodeTitle(graph.source)+' → '+roleNodeTitle(graph.target)"></p>
+          <label>Shared record
+            <select x-model="graph.record">
+              <template x-for="recordCode in graphRecords(graph.target)" :key="recordCode">
+                <option :value="recordCode" :selected="graph.record===recordCode" x-text="recordCode+' · '+recordName(recordCode)"></option>
+              </template>
+            </select>
+          </label>
+          <p class="desk-muted" x-text="linkConditions(graph)"></p>
+          <button type="button" class="cr-wide" :disabled="!graph.record||scientific.busy||rawEdit" @click="graphCommit()">Connect record</button>
+        </div>
+      </template>
+      <template x-for="picked in (graph.open && !graph.adding && !graph.target && selectedRole()?[selectedRole()]:[])" :key="picked.id">
+        <div>
+          <b class="desk-overline" x-text="(picked.role||'Draft')+' · '+roleMode(picked.role)"></b>
+          <h3 x-text="roleName(picked.role)"></h3>
+          <p class="desk-muted" x-text="roleInfo(picked.role)?.unit"></p>
+          <div class="cr-io"><strong>Needs</strong><p x-text="roleHighlights(picked.role,'inputs')"></p><strong>Produces</strong><p x-text="roleHighlights(picked.role,'outputs')"></p></div>
+          <div class="desk-controls">
+            <button type="button" @click="editOnGraph()">Configure</button>
+            <button type="button" class="secondary" @click="graphConnect(picked.id)" :disabled="!rolePorts(picked.role,'outputs').length">Connect from here</button>
+          </div>
+          <p class="desk-muted">Drag from a source to a later role, or choose Connect from here and select a destination.</p>
+          <h4>Linked records</h4>
+          <p class="desk-muted" x-show="!graphLinks().length">No recorded links.</p>
+          <template x-for="(linked,num) in graphLinks()" :key="num">
+            <div class="cr-connection">
+              <strong x-text="linked.record+' · '+recordName(linked.record)"></strong>
+              <small x-text="roleNodeTitle(linked.source)+' → '+roleNodeTitle(linked.target)"></small>
+              <button type="button" class="mini" @click="graphDisconnect(linked)" :disabled="scientific.busy||rawEdit">Disconnect</button>
+            </div>
+          </template>
+          <div class="cr-line">
+            <button type="button" class="secondary" :disabled="roleNodes()[0]?.id===picked.id" @click="moveRole(picked.id,-1);resetLink();centerRole()">Earlier</button>
+            <button type="button" class="secondary" :disabled="roleNodes().at(-1)?.id===picked.id" @click="moveRole(picked.id,1);resetLink();centerRole()">Later</button>
+            <button type="button" class="mini" @click="removeRole(picked.id);resetLink()">Remove</button>
+          </div>
+        </div>
+      </template>
+    </aside>
+  </div>
+</dialog>
 
 <dialog class="role-reference" x-ref="roleReference" aria-labelledby="reference-title" @close="scientific.reference = ''">
   <template x-if="roleInfo(scientific.reference)">

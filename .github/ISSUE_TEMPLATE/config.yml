@@ -1,5 +1,8 @@
 blank_issues_enabled: false
 contact_links:
-  - name: Documentation
+  - name: Desktop distributor
+    url: https://github.com/quac88
+    about: Check the distributor of the standalone builds for a private support contact.
+  - name: Upstream documentation
     url: https://sterling-group.github.io/ChemRefine/
-    about: User guide, tutorials, concepts, and API reference.
+    about: Guides for the underlying workflow engine and command line.

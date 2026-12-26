@@ -15,4 +15,4 @@ What you'd like ChemRefine to do.
 Any workarounds or other approaches.
 
 **Additional context**
-Anything else — config snippets, references, the engine/backend involved.
+Include public references or a small synthetic example. Keep account, credential and research data private.

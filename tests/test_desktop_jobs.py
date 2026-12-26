@@ -42,7 +42,14 @@ def test_track_across_restarts_and_keep_original_output_path(post, tmp_path, mon
     with execution.recording(config, "run"):
         pass
     monkeypatch.setattr(agent_tools, "start_run", Mock(return_value={"pid": 1}))
-    assert post({"config_path": str(cfg)}, "/api/run").status_code == 200
+    request = {"config_path": str(cfg)}
+    assert post(request, "/api/run").status_code == 400
+    review = post(request, "/api/run-review").get_json()
+    approved = {**request, "approval": review["ticket"]}
+    assert post(approved, "/api/run").status_code == 200
+    assert post(approved, "/api/run").status_code == 400
+    assert isinstance(agent_tools.start_run, Mock)
+    agent_tools.start_run.assert_called_once()
     response = post({"action": "workflow", "path": str(cfg)})
     assert response.status_code == 200 and response.cache_control.no_store
     saved = response.get_json()

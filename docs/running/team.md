@@ -196,7 +196,60 @@ arbitrary object keys. They must know a visible revision and chunk ordinal.
 A failed transfer can leave unreferenced chunks. Retry with the same bytes
 and version. A bundle import is atomic per record and can be repeated after
 an interruption. There is no automatic publication or object deletion.
-Back up both the metadata and object store together with writes stopped.
-Set operator quotas and retention policies for the project. The service
-does not meter downloads or enforce storage budgets. A service outage
-does not change existing run recovery or submit additional calculations.
+Use project snapshots alongside independent database and bucket backups.
+A service outage does not change existing run recovery or submit additional
+calculations.
+
+### Migration and storage
+
+Open the service with the new version after backing up both storage layers.
+Upgrade every writer before relying on quotas. The additive capacity extension
+preserves base schema version 1. An unrecognized extension version stops
+startup. A storage check backfills legacy records and referenced chunks.
+Previous writers cannot enforce new accounting rules.
+
+Use `chemrefine team storage PROJECT` to inspect reserved bytes and
+`--limit-bytes N` to set a project limit as owner. Use `--remote` for the
+configured service. Zero removes the limit. A project counts unique blocks
+once. Reservations for incomplete uploads or failed writes can remain charged.
+Do not remove them while transfers are active. Allow for database overhead,
+backup copies and provider charges separately. The service does not meter
+downloads.
+
+### Restore drill
+
+Use a new destination on access-controlled storage. Snapshots contain
+research data, membership, grants and the audit history in readable form.
+Keep a separate trusted copy of the digest and encrypt the storage as needed.
+
+```bash
+chemrefine team backup lab /private/archive/lab-dec
+chemrefine team inspect-backup /private/archive/lab-dec
+chemrefine team restore-backup lab-restored /private/archive/lab-dec --approve DIGEST
+chemrefine team storage lab-restored
+```
+
+The snapshot contains committed revisions and their referenced objects.
+Unfinished uploads, engine installations, provider credentials and live
+execution state are outside it. Verification checks the canonical manifest,
+document revisions, linked dependencies, grants, audit ordering and payload
+digests. The current bounds are 10,000 documents, 32 MiB of manifest and
+256 MiB of document blocks. Numerical artifacts stream separately. If a
+project changes during a snapshot, take a fresh backup during a quiet period.
+
+On the storage host, pass `--coordinator --owner OWNER_ID` to backup or
+restore using the configured database and bucket. Only use `--preserve-access`
+after independently verifying the original owner, members and release grants.
+The default restore creates an owner-only copy under a new ID. Existing project
+IDs are never eligible. Test access and compare representative document and
+artifact hashes after a restore.
+
+For managed backups set `CHEMREFINE_TEAM_BACKUP_ROOT` on each coordinator to
+the same absolute, private directory on storage with reliable interprocess
+locks. Use `chemrefine team retention PROJECT COUNT --coordinator --owner OWNER_ID`.
+Local projects can use `chemrefine team retention PROJECT COUNT` or the
+[desktop controls](team-gui.md). A value of 1 through 30 creates a verified
+restore point and retains recent generations after project changes. Zero
+pauses backups. Monitor storage and completion time. When a post-commit backup
+fails, the change has already been saved. Inspect the project, resolve the
+storage issue and make a backup without repeating the original write.

@@ -75,3 +75,31 @@ build. Do not retag an existing release. For a suspected key compromise,
 pause publishing, revoke the affected credentials through their issuing
 service, notify users through the established support channel, and distribute
 a clean installer through a separately authenticated channel.
+
+## Dependency inventory and build provenance
+
+The standalone workflow audits the exact archive versions from the desktop
+locks, the isolated builder and offline worker catalogs. A skip, conflicting
+response, unavailable lookup or unresolved vulnerability blocks a signed
+publication. Use `python -I packaging/desktop/audit.py` with pip-audit 2.10.1
+on a connected machine to repeat this check. A preview permits only the
+specific unfixed [Pillow 13.0.0 finding](https://github.com/advisories/GHSA-rr9w-vmjp-9cg9)
+and prints the warning. A published fix ends that exception. Review
+`desktop-dependencies.json` for the scope, source revision, runtime archives,
+worker digests, named distributions and findings. Separately review system
+libraries, interpreters, optional downloaded engines and external services.
+
+GitHub Actions creates [artifact attestations](https://docs.github.com/en/actions/how-tos/secure-your-work/use-artifact-attestations/use-artifact-attestations)
+for all five native installers and the inventory before publication. In a
+trusted environment, use the [GitHub CLI](https://cli.github.com/manual/gh_attestation_verify)
+to check each downloaded file.
+
+```bash
+gh attestation verify FILE --repo quac88/ChemRefine
+```
+
+Compare the verified source revision and workflow with the reviewed commit
+and `.github/workflows/standalone.yml`. Check the digest in `SHA256SUMS`.
+Production additionally requires OS signing, notarization where applicable,
+and the protected update signature. Keep private signing identities out of
+preview environments.
