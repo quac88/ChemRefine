@@ -198,3 +198,20 @@ def test_jobs_ui_only_recovers_the_selected_receipt():
         ["POST", "/api/remote/recover", {"run_id": "id1"}],
         ["jobs", {"action": "list"}],
     ]
+
+
+@pytest.mark.parametrize(
+    ("winner", "others"),
+    [
+        ("cleanup_required", ["transfer_failed", "recovery_required", "complete"]),
+        ("transfer_failed", ["recovery_required", "running"]),
+        ("recovery_required", ["complete", "pending"]),
+    ],
+)
+@pytest.mark.parametrize("reverse", [False, True])
+def test_cloud_mixed_worker_state_precedence(winner, others, reverse):
+    states = [winner, *others]
+    if reverse:
+        states.reverse()
+    workers = [{"state": state} for state in states]
+    assert jobs._cloud({"workers": workers}) == winner

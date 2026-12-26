@@ -3097,7 +3097,7 @@ function resultExplorer() {
       if (previous === null || current === null)
         return "Difference unavailable for these observations.";
       const { factor, unit } = this.energySeries();
-      return "Current − pinned  " + this.formatEnergy((current - previous) * factor) + " " + unit;
+      return "Current − pinned " + this.formatEnergy((current - previous) * factor) + " " + unit;
     },
     projectedValue(stage, row) {
       const value = this.readEnergy(stage, row);
