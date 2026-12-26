@@ -174,3 +174,30 @@ def test_cloud_review_is_local_and_aggregate_limit_blocks_confirmation():
     assert out["blocked"] and "offline" in out["notice"]
     assert out["calls"] == [["cloud-controls", "profile"], ["cloud-controls", "reference"]]
     assert len(out["prompts"]) == 3
+
+
+def test_project_empty_state_requires_a_completed_search_and_no_visible_revision():
+    out = _run("""
+      b.page="projects";b.team.project="restored";b.team.actor="local";
+      const sample={revision:"first",title:"Example",kind:"workflow"};
+      const request=deferred();
+      b.teamCall=()=>request.promise;
+      const show=()=>b.noTeamRecords();
+      const states=[show()];
+      const running=b.searchTeam();
+      states.push(show());
+      request.resolve({records:[],more:false,limit:10});
+      await running;
+      states.push(show());
+      b.teamCall=async(action)=>action==="get"?{summary:sample,document:{kind:"workflow"}}:
+        {records:[sample],more:false,limit:10};
+      await b.searchTeam();
+      states.push(show());
+      b.team.records=[];
+      states.push(show());
+      b.teamCall=async()=>null;
+      await b.searchTeam();
+      states.push(show());
+      send({states});
+    """)
+    assert out["states"] == [False, False, True, False, False, False]

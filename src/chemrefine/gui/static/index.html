@@ -427,6 +427,12 @@
         <b class="desk-overline">Scientific validation</b>
         <h3>Reference calculations</h3>
         <p>These checks use fixed inputs. They never contact a cluster, cloud provider or quantum device.</p>
+        <div class="cr-cpu-run" x-show="tools.inventory?.local && tools.suites.length">
+          <strong x-text="localCheckCount()+' local checks'"></strong>
+          <p x-show="pendingLocal().length">Each desktop build uses private engine folders. Older installations stay in place for rollback. This build needs the following packages.</p>
+          <template x-for="origin in cpuSources()" :key="origin"><small x-text="origin"></small></template>
+          <button type="button" @click="runLocalChecks()" :disabled="tools.busy" x-text="pendingLocal().length?'Set up and run all checks':'Run all local checks'"></button>
+        </div>
         <template x-for="suite in tools.suites" :key="suite.id">
           <div class="tool-line">
             <div class="tool-name"><b x-text="suite.title"></b><small x-text="suite.count+' checks · '+(suite.ready?'local CPU':'needs '+suite.id)"></small></div>
@@ -438,6 +444,17 @@
         </template>
       </div>
       <div class="desk-card desk-detail">
+        <template x-if="tools.reports.length">
+          <div class="cr-cpu-overview">
+            <b x-text="checkedTotal()+' of '+localCheckCount()+' local checks passed'"></b>
+            <p>Choose a completed suite to inspect its measurements.</p>
+            <div class="desk-controls">
+              <template x-for="savedCheck in tools.reports" :key="savedCheck.suite">
+                <button type="button" class="secondary" @click="tools.report=savedCheck" :aria-pressed="tools.report?.suite===savedCheck.suite" x-text="savedCheck.suite+' · '+localPassed(savedCheck)+'/'+savedCheck.cases.length"></button>
+              </template>
+            </div>
+          </div>
+        </template>
         <template x-if="!tools.report">
           <div class="desk-blank"><h3>Validation report</h3><p>Start with Scientific contracts to check units, populations, role evidence and workflow links.</p></div>
         </template>
@@ -1796,8 +1813,10 @@
               </span>
             </button>
           </template>
-          <div class="empty-note" x-show="!catalog.rows.length && !catalog.error"
+          <template x-if="!catalog.rows.length && !catalog.error">
+            <div class="empty-note"
                x-text="catalog.loading ? 'Reading results…' : catalog.initialized ? 'No matches. Check the filters or archive a run.' : 'No local catalog yet. Archiving a run creates one.'"></div>
+          </template>
         </div>
         <div class="result-pagination">
           <button type="button" class="text-action" :disabled="catalog.loading || !catalog.offset"
@@ -1809,11 +1828,11 @@
       </div>
 
       <div class="sheet sheet-body result-detail">
-        <div x-show="!catalog.detail">
+        <template x-if="!catalog.detail"><div>
           <span class="eyebrow">Run details</span>
           <h2 x-text="catalog.loading ? 'Reading catalog…' : 'No result selected'"></h2>
           <p x-show="!catalog.loading">Select a run to inspect its structures, energies and provenance. Archive a saved workflow to keep a local copy.</p>
-        </div>
+        </div></template>
         <template x-if="catalog.detail">
           <div>
             <div class="result-row">
@@ -2285,7 +2304,10 @@
       </div>
     </template>
 
-    <div class="result-layout" x-show="team.project">
+    <!-- Conditional rendering prevents a late visibility callback from resurrecting
+         an empty state after an immediate refresh or restore. -->
+    <template x-if="team.project">
+    <div class="result-layout">
       <div class="sheet result-browser">
         <form class="result-filters" @submit.prevent="searchTeam()">
           <input type="search" x-model="team.query" placeholder="Title, key or version" maxlength="128" aria-label="Search project records">
@@ -2310,8 +2332,10 @@
               <span x-text="'Version ' + item.version"></span>
             </button>
           </template>
-          <div class="empty-note" x-show="!team.records.length && !team.busy && !team.error"
+          <template x-if="noTeamRecords()">
+            <div class="empty-note"
                x-text="teamWrite() ? 'No matching versions. Change the filters, add a result or register a workflow.' : 'No published versions match this search.'"></div>
+          </template>
         </div>
         <div class="result-pagination">
           <button type="button" class="text-action" :disabled="team.busy || !team.offset" @click="searchTeam(team.offset - team.limit)">‹ Previous</button>
@@ -2320,11 +2344,11 @@
         </div>
       </div>
       <div class="sheet sheet-body result-detail team-detail">
-        <div x-show="!team.entry">
+        <template x-if="!team.entry"><div>
           <span class="eyebrow">Version details</span>
           <h2 x-text="team.busy ? 'Reading project…' : 'No record selected'"></h2>
           <p>Choose a version to see its contents and trace the records it depends on.</p>
-        </div>
+        </div></template>
         <template x-if="team.entry">
           <div>
             <div class="result-row">
@@ -2443,6 +2467,7 @@
         </template>
       </div>
     </div>
+    </template>
   </section>
 </div>
 

@@ -27,6 +27,15 @@ class _Engine(wire.Record):
     confirm: Literal[True]
 
 
+class _LocalChecks(wire.Record):
+    """An exact selection of built-in CPU checks and their missing packages."""
+
+    action: Literal["check-local"]
+    suites: list[str] = Field(min_length=1, max_length=32)
+    install: list[str] = Field(max_length=32)
+    confirm: Literal[True]
+
+
 class _Settings(wire.Record):
     """Persist an explicit choice to check for releases or download in the background."""
 
@@ -53,6 +62,7 @@ class Session:
         self._view: Row = {"busy": False, "message": "", "operation": "", "action": "idle"}
         self._offers: list[updates.Offer] = []
         self._report: Row | None = None
+        self._reports: list[Row] = []
 
     def automatic(self) -> bool:
         """Only check on startup after opt-in. A failed or absent setup never stops startup."""
@@ -82,6 +92,7 @@ class Session:
                 inventory=environments.inventory(),
                 suites=qualification.suites(),
                 report=self._report,
+                reports=self._reports.copy(),
             )
         return view
 
@@ -108,6 +119,8 @@ class Session:
                         return self._snapshot()
                     if kind in ("download", "open"):
                         _Asset.model_validate(body)
+                    elif kind == "check-local":
+                        body = _LocalChecks.model_validate(body).model_dump()
                     else:
                         _Engine.model_validate(body)
                 except (ValueError, ValidationError):
@@ -143,11 +156,44 @@ class Session:
         updates.stage(app, target, self._progress)
         return "Download verified. Review the installer before changing the application."
 
+    def _local_checks(self, body: Row) -> str:
+        """Run only the installed CPU suite catalog and exactly the approved downloads."""
+        checks = qualification.suites()
+        missing = [c["id"] for c in checks if not c["ready"]]
+        if (
+            not environments.inventory()["local"]
+            or body["suites"] != [c["id"] for c in checks]
+            or body["install"] != missing
+        ):
+            raise ConfigError("Local engines changed. Refresh Tools and review the packages again.")
+        self._report = None
+        self._reports = []
+        for i, case in enumerate(checks, 1):
+            name = case["id"]
+            title = f"{i}/{len(checks)} · {case['title']}"
+
+            def detail(message: str, prefix: str = title) -> None:
+                """Use controlled activity names, never the output of a package installer."""
+                self._progress(prefix + " · " + message)
+
+            if name in missing:
+                detail("Preparing a new private environment")
+                environments.manage("install", name, "", detail)
+            detail("Running fixed local checks")
+            self._report = qualification.run(name, detail)
+            self._reports.append(self._report)
+            if not self._report["passed"]:
+                return f"{case['title']} needs review. Stopped before the next suite."
+        return "All local CPU checks passed."
+
     def _perform(self, body: Row) -> str:
         """Only the signed installer handoff may ask the OS to open an executable."""
         app = updates.identity()
         action = body["action"]
+        if action == "check-local":
+            return self._local_checks(body)
         if action == "validate":
+            self._reports = []
             self._report = None
             self._report = qualification.run(body["extra"], self._progress)
             return (

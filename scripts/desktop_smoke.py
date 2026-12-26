@@ -38,6 +38,14 @@ def main() -> None:
         # Populate the disposable home only. Never connect or submit a job in this smoke test.
         compute.add({"kind": "cluster", "name": "Demo", "host": "sample.invalid", "max_cores": 4})
 
+        if "--bundled" in sys.argv:
+            from chemrefine import team_client, team_records, workflows
+
+            local = team_client.connect()
+            local.call("create", project="sample")
+            record = team_records.bundled_workflow(workflows.slurm_reference()["id"])
+            local.call("put", project="sample", document=record.model_dump(mode="json"))
+
         create = webview.create_window
         ready: list[bool] = []
         stage = ["Workflow library"]
@@ -120,6 +128,19 @@ def main() -> None:
                                         wait_for("Open estimates")
                                         select("Projects")
                                         wait_for("Restore a snapshot")
+                                        wait_for("Pin for comparison")
+                                        select("Refresh")
+                                        wait_for("Pin for comparison")
+                                        stage[0] = "project list after refresh"
+                                        if not window.evaluate_js(
+                                            """(() => {
+                                                const list = document.querySelector(
+                                                  '.team-page .result-list');
+                                                return list.querySelectorAll('.result-item')
+                                                  .length===1 && !list.querySelector('.empty-note');
+                                            })()"""
+                                        ):
+                                            raise RuntimeError("Conflicting project list states.")
                                     ready.append(True)
                                     break
                                 time.sleep(0.1)

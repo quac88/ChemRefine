@@ -205,3 +205,79 @@ def test_explicit_check_reports_current_and_stale_cached_open_is_refused(desk, m
         {"action": "open", "revision": current.revision, "sha256": current.artifact.sha256}
     )
     launch.assert_called_once_with(desk, current)
+
+
+def test_all_local_checks_install_only_reviewed_missing_cpu_packages(desk, monkeypatch):
+    suites = [
+        {"id": "core", "title": "Contracts", "ready": True},
+        {"id": "installed", "title": "Here", "ready": True},
+        {"id": "missing", "title": "Optional", "ready": False},
+    ]
+    monkeypatch.setattr(m.qualification, "suites", lambda: suites)
+    packages = Mock()
+    monkeypatch.setattr(m.environments, "manage", packages)
+    run = Mock(side_effect=lambda name, progress: {"passed": True, "suite": name, "cases": []})
+    monkeypatch.setattr(m.qualification, "run", run)
+    session = m.Session()
+    body = {
+        "action": "check-local",
+        "suites": ["core", "installed", "missing"],
+        "install": ["missing"],
+        "confirm": True,
+    }
+    with pytest.raises(ConfigError, match="review"):
+        session._perform({**body, "install": ["not-approved"]})
+    with pytest.raises(ConfigError, match="review"):
+        session._perform({**body, "suites": ["installed"]})
+    with pytest.raises(ConfigError):
+        session.request({**body, "extra": "unrelated"})
+    with pytest.raises(ConfigError):
+        session.request({**body, "confirm": False})
+    with monkeypatch.context() as patch:
+        patch.setattr(m.environments, "inventory", lambda: {"local": False})
+        with pytest.raises(ConfigError, match="review"):
+            session._perform(body)
+    packages.assert_not_called()
+    run.assert_not_called()
+    session.request(body)
+    for thread in threading.enumerate():
+        if thread.name == "desktop-tools":
+            thread.join(5)
+    status = session.request({"action": "status"})
+    assert not status["busy"] and not status.get("error")
+    assert [r["suite"] for r in status["reports"]] == body["suites"]
+    assert packages.call_count == 1 and packages.call_args.args[:3] == ("install", "missing", "")
+    assert run.call_count == 3
+    suites[-1]["ready"] = True
+    with pytest.raises(ConfigError, match="review"):
+        session._perform(body)
+    run.side_effect = lambda name, progress: {"passed": False, "suite": name}
+    session._execute({**body, "install": []})
+    stopped = session.request({"action": "status"})
+    assert "needs review" in stopped["message"] and len(stopped["reports"]) == 1
+    assert packages.call_count == 1 and run.call_count == 4
+
+
+def test_local_suites_preview_names_sources_and_respect_cancellation():
+    data = _run("""
+      b.page="tools"; b.tools.suites=[
+        {id:"core",count:8,ready:true},{id:"a",count:16,ready:false},{id:"b",count:3,ready:true}];
+      const inventory={packages:[{extra:"a",pinned:true},{extra:"b",pinned:false}],local:true};
+      b.tools.inventory=inventory;
+      b.toolTask=body=>calls.push(body);
+      b.runLocalChecks();
+      allow=true;
+      b.runLocalChecks();
+      b.tools.suites[1].ready=true;b.tools.suites[2].ready=false;
+      b.runLocalChecks();
+      b.tools.suites[2].ready=true;
+      b.runLocalChecks();
+      inventory.local=false;b.runLocalChecks();
+      b.tools.reports=[{cases:[{passed:true},{passed:false}]},{cases:[{passed:true}]}];
+      send({prompts,calls,total:b.checkedTotal()});
+    """)
+    assert len(data["calls"]) == 3 and [r["install"] for r in data["calls"]] == [["a"], ["b"], []]
+    assert data["calls"][0]["suites"] == ["core", "a", "b"]
+    assert all(r["action"] == "check-local" and r["confirm"] for r in data["calls"])
+    assert "verified wheel" in data["prompts"][0] and "PyPI" in data["prompts"][2]
+    assert data["total"] == 2 and "27 checks" in data["prompts"][3]

@@ -4449,3 +4449,30 @@ fieldset.cr-choices,
     max-height: calc(100vh - 320px);
   }
 }
+
+.cr-cpu-run,
+.cr-cpu-overview {
+  margin: 16px 0;
+  border-radius: 9px;
+  background: #edf7f6;
+  padding: 16px;
+  color: #154b52;
+}
+.cr-cpu-run strong,
+.cr-cpu-overview b {
+  font-size: 16px;
+}
+.cr-cpu-run small {
+  display: block;
+  font-size: 13px;
+  margin-top: 6px;
+}
+.cr-cpu-run button,
+.cr-cpu-overview .desk-controls {
+  margin-top: 12px;
+}
+.cr-cpu-overview {
+  background: #eef5fb;
+  color: #17476b;
+  margin-top: 0;
+}
