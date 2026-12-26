@@ -249,3 +249,30 @@ def test_project_read_timeout_cannot_repopulate_a_switched_view():
     """)
     assert result["before"][0] and "timed out" in result["before"][1]
     assert result["before"][2:] == [False, 0] and "Invalid" in result["error"]
+
+
+def test_energy_difference_in_kj_uses_relative_minimum_and_signed_pin():
+    out = _run(
+        "b.chemistry="
+        + json.dumps(display_data())
+        + """;
+      b.page="results";
+      const stage={number:1,engine:"demo",operation:"sp",charge:0,multiplicity:1,
+        fingerprint:"same",selected:[1],paths:[{points:[1,0]}],
+        observations:[-1,-.999].map((energy_hartree,i)=>({
+          symbols:["He"],positions_angstrom:[[0,0,0]],energy_hartree,converged:true,
+          structure_id:String(i)}))};
+      b.catalog.detail={summary:{label:"A",revision:"a"},manifest:{steps:[stage]}};
+      b.analysis.unit="kj";
+      b.selectResultStep(0);
+      const curve=b.energySeries();
+      const higher=b.formatEnergy(curve.value)+" "+curve.unit;
+      b.pinResult();b.showObservation(0);
+      send({low:curve.low,data:curve.data,value:curve.value,higher,
+        difference:b.resultDifference()});
+    """
+    )
+    assert out["low"] == 0 and out["data"][0] == 0
+    assert out["value"] == pytest.approx(0.001 * 2625.499639479163, rel=1e-12)
+    assert out["higher"] == "2.6255 kJ/mol"
+    assert " ".join(out["difference"].split()) == "Current \u2212 pinned -2.6255 kJ/mol"
