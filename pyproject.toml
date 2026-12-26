@@ -370,6 +370,10 @@ include = [
     "/pyproject.toml",
     "/hatch_build.py",
     "/packaging/desktop/sign_release.py",
+    "/packaging/desktop/audit.py",
+    "/packaging/desktop/locks",
+    "/packaging/desktop/python.json",
+    "/packaging/desktop/worker-releases.json",
 ]
 
 # ── the lint gate: `pre-commit run --all-files` (ci.yml, release-check.sh) ──────────────────────
