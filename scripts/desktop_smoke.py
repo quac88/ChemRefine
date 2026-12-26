@@ -141,6 +141,19 @@ def main() -> None:
                                             })()"""
                                         ):
                                             raise RuntimeError("Conflicting project list states.")
+                                        # Native autofill can set a search value before an input
+                                        # event reaches Alpine. Submit the visible controls.
+                                        window.evaluate_js(
+                                            """(() => {
+                                               const form = document.querySelector(
+                                                 '.team-page form.result-filters');
+                                               form.elements.namedItem('query').value='missing-qa';
+                                               form.requestSubmit();
+                                            })();true"""
+                                        )
+                                        wait_for("No matching versions")
+                                        select("Clear filters")
+                                        wait_for("Pin for comparison")
                                     ready.append(True)
                                     break
                                 time.sleep(0.1)

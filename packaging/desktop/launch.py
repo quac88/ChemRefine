@@ -84,6 +84,13 @@ def self_test(exe: Path, workspace: Path) -> None:
     check(Path(import_module("certifi").where()).is_file(), "Missing TLS roots")
     if sys.platform == "darwin":
         import_module("WebKit")
+        from chemrefine import environments, portable_files
+
+        trial = workspace / "Local engine test"
+        portable_files.mkdir_private(trial)
+        environments.prepare_macos(trial, print)
+        check(runtime.env_python(trial).samefile(exe), "Engine runtime changed")
+        check((trial / "bin" / "pip").is_file(), "Missing local package installer")
     elif sys.platform == "win32":
         import_module("win32security")
         import_module("clr")

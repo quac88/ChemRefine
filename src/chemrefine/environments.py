@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import hashlib
 import json
 import os
@@ -11,6 +12,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import venv
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -75,6 +77,8 @@ def _folder(root: Path, key: str) -> Path:
             and portable_files.is_private(folder, directory=True)
             and portable_files.is_private(folder / ".ready")
         ):
+            if sys.platform == "darwin":
+                _bundle_link(folder)
             return folder
     raise ConfigError("Incomplete or unsafe engine environment. Repair it in a new folder.")
 
@@ -183,6 +187,12 @@ def _run(argv: list[str], cwd: Path, timeout: int, error: str) -> None:
         check=False,
     )
     if result.returncode:
+        if sys.platform == "darwin" and result.returncode < 0:
+            raise ConfigError(
+                f"macOS ended the engine process (signal {-result.returncode}). "
+                "Check system security messages and resource limits before trying again. "
+                "No installation was selected by this operation."
+            )
         raise ConfigError(error)
 
 
@@ -210,6 +220,58 @@ def _verify(python: Path, imports: tuple[str, ...], version: str) -> None:
     )
 
 
+def _bundle_link(folder: Path) -> Path:
+    """Reject copy fallback or a different interpreter before starting an environment."""
+    python = runtime.env_python(folder)
+    try:
+        if not python.is_symlink() or not python.samefile(sys.executable):
+            raise ValueError
+    except (OSError, ValueError):
+        raise ConfigError(
+            "The engine folder must link to this app's Python. "
+            "Use a local filesystem that supports symbolic links."
+        ) from None
+    return python
+
+
+def prepare_macos(folder: Path, progress: Progress) -> None:
+    """Use the installed application interpreter with a separate, verified package prefix."""
+    progress("Creating a private engine folder linked to the application runtime")
+    try:
+        # Do not let the library bootstrap pip until we have ruled out copying Python.
+        venv.EnvBuilder(symlinks=True, with_pip=False).create(str(folder))
+    except (OSError, ValueError) as exc:
+        if getattr(exc, "errno", None) in (errno.ENOSPC, errno.EDQUOT):
+            raise ConfigError("Insufficient space or quota for the engine folder.") from None
+        raise ConfigError(
+            "Cannot create a linked engine folder. Check the local storage location and access."
+        ) from None
+    python = _bundle_link(folder)
+    command = [str(python), "-I", "-B"]
+    progress("Verifying the app interpreter and private package location")
+    _run(
+        [
+            *command,
+            "-c",
+            "import os,sys; same=os.path.samefile;"
+            "sys.exit(0 if same(sys.prefix,sys.argv[1]) and "
+            "same(sys.base_prefix,sys.argv[2]) and not same(sys.prefix,sys.base_prefix) else 1)",
+            str(folder),
+            sys.prefix,
+        ],
+        folder,
+        60,
+        "The engine interpreter could not verify its private package location.",
+    )
+    progress("Initializing pip in the verified private engine folder")
+    _run(
+        [*command, "-m", "ensurepip", "--upgrade", "--default-pip"],
+        folder,
+        180,
+        "Could not initialize pip with the app's Python. Check the desktop installation.",
+    )
+
+
 def _install(root: Path, extra: str, progress: Progress) -> Path:
     """Never run pip against the app or a previous environment, including during repair."""
     wheel, expected = _app()
@@ -217,13 +279,16 @@ def _install(root: Path, extra: str, progress: Progress) -> Path:
         raise ConfigError("The bundled application wheel changed. Repair the desktop first.")
     folder = root / secrets.token_hex(12) / extra
     portable_files.mkdir_private(folder, parents=True)
-    progress("Creating an isolated environment")
-    _run(
-        [sys.executable, "-I", "-B", "-m", "venv", "--copies", str(folder)],
-        folder,
-        180,
-        "Cannot create a private environment. Check free space and permissions.",
-    )
+    if sys.platform == "darwin":
+        prepare_macos(folder, progress)
+    else:
+        progress("Creating an isolated environment")
+        _run(
+            [sys.executable, "-I", "-B", "-m", "venv", "--copies", str(folder)],
+            folder,
+            180,
+            "Cannot create a private environment. Check free space and permissions.",
+        )
     pip = [
         str(runtime.env_python(folder)),
         "-I",

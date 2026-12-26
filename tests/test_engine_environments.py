@@ -142,3 +142,75 @@ def test_isolated_install_and_repair_never_replace_active_copy_on_failure(deskto
     monkeypatch.setattr(env.portable_files, "mkdir_private", lambda *a, **kw: None)
     with pytest.raises(ConfigError, match="private"):
         action("install")
+
+
+def test_macos_preparation_links_only_the_application_python(desktop, monkeypatch):
+    """The engine runs by its environment path. No copied executable starts, including pip."""
+    from chemrefine import portable_files
+
+    monkeypatch.setattr(env.sys, "platform", "darwin")
+    monkeypatch.setattr(env.sys, "prefix", sys.base_prefix)
+    monkeypatch.setattr(env.sys, "executable", getattr(sys, "_base_executable", sys.executable))
+    target = desktop / "test home with spaces" / "base"
+    portable_files.mkdir_private(target, parents=True)
+    calls: list[str] = []
+    commands = Mock()
+    with monkeypatch.context() as m:
+        m.setattr(env, "_run", commands)
+        env.prepare_macos(target, calls.append)
+    assert len(calls) == 3
+    linked = target / "bin" / "python"
+    assert linked.is_symlink() and linked.samefile(env.sys.executable)
+    prefix, pip = [call.args[0] for call in commands.call_args_list]
+    assert prefix[0] == pip[0] == str(linked)
+    assert "--copies" not in prefix and pip[3:5] == ["-m", "ensurepip"]
+    assert pip[-1] == "--default-pip"
+    env._run(prefix, target, 60, "prefix verification failed")
+    with pytest.raises(ConfigError, match="prefix verification failed"):
+        env._run(
+            [*prefix[:-2], str(desktop), sys.base_prefix], target, 60, "prefix verification failed"
+        )
+    linked.unlink()
+    linked.touch()
+    with pytest.raises(ConfigError, match="must link"):
+        env._bundle_link(target)
+    linked.unlink()
+    linked.symlink_to(target / "another-program")
+    with pytest.raises(ConfigError, match="must link"):
+        env._bundle_link(target)
+
+
+def test_mac_folder_creation_and_signal_errors_are_distinct(desktop, monkeypatch):
+    import errno
+
+    monkeypatch.setattr(env.sys, "platform", "darwin")
+    for code, message in [(errno.EACCES, "access"), (errno.ENOSPC, "quota")]:
+        with monkeypatch.context() as m:
+            m.setattr(env.venv, "EnvBuilder", Mock(side_effect=OSError(code, "private")))
+            with pytest.raises(ConfigError, match=message):
+                env.prepare_macos(desktop, lambda _: None)
+    run = Mock(return_value=SimpleNamespace(returncode=-9))
+    monkeypatch.setattr(env.subprocess, "run", run)
+    with pytest.raises(ConfigError, match="signal 9") as failure:
+        env._run(["synthetic"], desktop, 120, "unrelated message")
+    assert "unrelated message" not in str(failure.value)
+
+
+def test_mac_install_refuses_a_copied_interpreter_before_selection(desktop, monkeypatch):
+    monkeypatch.setattr(env.sys, "platform", "darwin")
+    calls = []
+
+    def build(location, progress):
+        target = runtime.env_python(location)
+        target.parent.mkdir()
+        target.symlink_to(env.sys.executable)
+        calls.append(target)
+
+    monkeypatch.setattr(env, "prepare_macos", build)
+    monkeypatch.setattr(env, "_run", Mock())
+    env.manage("install", "pyscf", "", lambda _: None)
+    assert len(calls) == 1 and env.selected(desktop, "pyscf") == calls[0].parent.parent
+    calls[0].unlink()
+    calls[0].touch()
+    with pytest.raises(ConfigError, match="must link"):
+        env.selected(desktop, "pyscf")

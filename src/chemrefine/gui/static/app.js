@@ -5149,6 +5149,10 @@ function builder() {
     // The browser sends only local selectors. Changes require a separate signed review.
     team: {
       listed: false,
+      reader: null,
+      submitted: "",
+      submittedKind: "",
+      lookup: "",
       remote: false,
       projects: [],
       project: "",
@@ -5249,10 +5253,61 @@ function builder() {
       };
     },
     // A late network reply must not repopulate a switched workspace or approve a new draft.
-    async teamCall(action, fields = {}) {
+    stopProjectRead(notice = "") {
+      const t = this.team;
+      if (!t.reader) return;
+      t.generation++;
+      const pending = t.reader;
+      t.reader = null;
+      t.busy = false;
+      t.lookup = "";
+      t.error = notice;
+      pending.abort();
+    },
+    submitProjectSearch(form, clear = false) {
+      const t = this.team;
+      if (!form || !t.project || this.page !== "projects" || this.staticMode) return;
+      // A pasted value or the WebKit clear control can change a field before x-model.
+      // Read the submitted controls as one pair, including empty strings.
+      const query = form.elements.namedItem("query"),
+        kind = form.elements.namedItem("kind");
+      if (clear) {
+        query.value = "";
+        kind.value = "";
+      }
+      if (t.reader) {
+        if (
+          !clear &&
+          t.query === query.value &&
+          t.submittedKind === kind.value &&
+          t.submitted === query.value.trim()
+        )
+          return;
+        this.stopProjectRead();
+      }
+      if (t.busy) return;
+      t.query = query.value;
+      t.kind = kind.value;
+      return this.searchTeam();
+    },
+    async teamCall(action, fields = {}, lookup = "") {
       const t = this.team;
       if (this.staticMode || this.page !== "projects" || t.busy) return null;
       const generation = t.generation;
+      const reader = lookup ? new AbortController() : null;
+      t.reader = reader;
+      t.lookup = lookup;
+      const deadline = reader
+        ? setTimeout(
+            () => {
+              if (t.generation === generation && t.reader === reader)
+                this.stopProjectRead(
+                  "Project search timed out. Check the connection and search again.",
+                );
+            },
+            t.remote ? 90000 : 20000,
+          )
+        : null;
       t.busy = true;
       t.error = "";
       let error = "Could not reach the project. Check the GUI connection.";
@@ -5268,6 +5323,7 @@ function builder() {
               : { remote: t.remote, ...fields },
           {
             quiet: true,
+            signal: reader?.signal,
             onFailure: (e) => {
               error = e.error || error;
             },
@@ -5277,7 +5333,12 @@ function builder() {
         if (!data) t.error = error;
         return data;
       } finally {
-        if (generation === t.generation) t.busy = false;
+        if (deadline !== null) clearTimeout(deadline);
+        if (generation === t.generation) {
+          t.busy = false;
+          t.reader = null;
+          t.lookup = "";
+        }
       }
     },
     async connectTeam(remote = false, preferred = "") {
@@ -5292,6 +5353,7 @@ function builder() {
         projects: [],
         listed: false,
         project: "",
+        submitted: "",
         entry: null,
         graph: null,
         records: [],
@@ -5325,13 +5387,26 @@ function builder() {
       t.graph = null;
       t.listed = false;
       t.records = [];
-      const response = await this.teamCall("search", {
-        project: t.project,
-        query: t.query.trim(),
-        kind: t.kind || null,
-        offset,
-      });
+      t.submitted = t.query.trim();
+      t.submittedKind = t.kind;
+      t.offset = offset;
+      t.more = false;
+      const label = t.submitted ? "Searching for “" + t.submitted + "”…" : "Loading versions…";
+      const response = await this.teamCall(
+        "search",
+        {
+          project: t.project,
+          query: t.submitted,
+          kind: t.kind || null,
+          offset,
+        },
+        label,
+      );
       if (!response) return;
+      if (!Array.isArray(response.records)) {
+        t.error = "Invalid project search response. Refresh this project.";
+        return;
+      }
       Object.assign(t, {
         records: response.records,
         listed: true,
@@ -5352,7 +5427,11 @@ function builder() {
       if (["publish", "withdraw"].includes(this.draft.kind)) this.resetTeamDraft();
       t.graph = null;
       t.entry = null;
-      const record = await this.teamCall("get", { project: t.project, revision });
+      const record = await this.teamCall(
+        "get",
+        { project: t.project, revision },
+        "Loading version details…",
+      );
       if (!record) return;
       if (record.summary?.revision !== revision || record.summary.kind !== record.document?.kind) {
         t.error = "Could not verify the selected version. Refresh the project.";
@@ -5586,6 +5665,7 @@ function builder() {
       )
         return;
       this.resetCare();
+      this.stopProjectRead();
       this.team.generation++;
       this.team.busy = false;
       this.resetTeamDraft();
@@ -6112,9 +6192,10 @@ function builder() {
     // on every step change is noise. It never suppresses the null return: the caller still
     // has to cope with not getting an answer. `onFailure` hands a refused request's body to
     // a caller that needs more from it than the flash — the chat reads what is still pending.
-    async api(method, url, body, { quiet = false, onFailure } = {}) {
+    async api(method, url, body, { quiet = false, onFailure, signal } = {}) {
       if (this.staticMode) return this.staticApi(url, body);
       const options = { method, headers: { "X-ChemRefine-Token": this.token } };
+      if (signal) options.signal = signal;
       if (body !== undefined) {
         options.headers["Content-Type"] = "application/json";
         options.body = JSON.stringify(body);

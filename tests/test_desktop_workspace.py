@@ -201,3 +201,51 @@ def test_project_empty_state_requires_a_completed_search_and_no_visible_revision
       send({states});
     """)
     assert out["states"] == [False, False, True, False, False, False]
+
+
+def test_project_search_submits_visible_text_and_supersedes_only_outstanding_reads():
+    result = _run("""
+      const q={value:"missing"},kind={value:"workflow"};
+      const form={elements:{namedItem:name=>name==="query"?q:kind}};
+      b.page="projects";Object.assign(b.team,{project:"saved",query:"old",kind:"result"});
+      const late=deferred(),seen=[];
+      b.api=async(method,path,body,options)=>{
+        calls.push([body.query,body.kind]);
+        seen.push(options.signal);
+        if(body.query==="missing")return await late.promise;
+        return {records:[],more:false,limit:25};
+      };
+      const first=b.submitProjectSearch(form);
+      const reading=[b.team.busy,b.team.lookup,!!b.team.reader];
+      await b.submitProjectSearch(form);
+      await b.submitProjectSearch(form,true);
+      late.resolve({records:[{revision:"old"}],more:false,limit:25});await first;
+      const cleared=[q.value,kind.value,b.team.submitted,seen[0].aborted,b.noTeamRecords()];
+      b.team.busy=true;
+      await b.submitProjectSearch(form);
+      b.stopProjectRead();
+      send({calls,reading,cleared,busy:b.team.busy});
+    """)
+    assert result["calls"] == [["missing", "workflow"], ["", None]]
+    assert result["reading"][0] and result["reading"][2] and "missing" in result["reading"][1]
+    assert result["cleared"] == ["", "", "", True, True] and result["busy"]
+
+
+def test_project_read_timeout_cannot_repopulate_a_switched_view():
+    result = _run("""
+      const saved=setTimeout;
+      let timeout;
+      global.setTimeout=(callback,ms)=>{timeout=callback;return 123;};
+      try {
+        b.page="projects";b.team.project="study";
+        const late=deferred();let signal;
+        b.api=async(method,url,body,flags)=>{signal=flags.signal;return late.promise;};
+        const pending=b.searchTeam();timeout();
+        late.resolve({records:[{revision:"late"}],limit:25});await pending;
+        const before=[signal.aborted,b.team.error,b.team.busy,b.team.records.length];
+        b.api=async()=>({});await b.searchTeam();
+        send({before,error:b.team.error});
+      }finally{global.setTimeout=saved;}
+    """)
+    assert result["before"][0] and "timed out" in result["before"][1]
+    assert result["before"][2:] == [False, 0] and "Invalid" in result["error"]

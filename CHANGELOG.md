@@ -31,6 +31,11 @@ for those and the full map.
 
 ### Added
 
+- Desktop refresh 7 verifies linked Mac engine environments before installing
+  packages and exercises CPU calculations on a copy of each Mac preview.
+  Project search reads the submitted controls, clears previous rows and
+  lets the user stop waiting for a read.
+
 - Desktop refresh 6 keeps restored project records and empty results
   mutually exclusive. One reviewed action can prepare missing local CPU
   packages and run all three scientific suites with separate reports.

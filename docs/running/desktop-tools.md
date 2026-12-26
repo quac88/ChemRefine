@@ -57,6 +57,21 @@ Local environments live outside the app, keyed by the installed wheel and
 location. Moving the app or switching builds can require another local setup.
 Existing folders stay intact.
 
+### Engine setup on macOS
+
+Refresh 7 uses Python's [linked environment support](https://docs.python.org/3.12/library/venv.html)
+for local desktop engines. Each folder gets its own packages and links to
+the interpreter shipped inside the app. ChemRefine rejects copied or
+mismatched interpreters and checks the private package location before
+initializing pip. Existing engine folders remain separate. Install the app
+in a stable location and keep its bundle intact.
+
+If a security prompt blocks Python, stop setup. Record which stage the app
+reported and check the release source and system policy with the owner.
+Avoid approving a series of newly generated executables. A signal number
+alone does not identify the cause. Preview builds lack Apple notarization.
+See [Apple's application security guidance](https://support.apple.com/en-us/102445).
+
 ## Remote environments
 
 Use **Compute → Set up worker** on the intended target. A new installation

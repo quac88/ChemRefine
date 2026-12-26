@@ -190,7 +190,17 @@ jobs:
           ./packaging/desktop/windows/build.ps1 -Payload "$env:RUNNER_TEMP/app" -Output "$env:RUNNER_TEMP/installers" -Stem $env:STEM -Edition $env:EDITION -Version $env:VERSION
       - name: Build and test the mounted disk image
         if: runner.os == 'macOS' && env.CHEMREFINE_CHANNEL == 'preview'
+        env:
+          CHEMREFINE_MAC_VALIDATION: ${{ runner.temp }}/mac-validation
         run: bash packaging/desktop/macos/build.sh "$RUNNER_TEMP/app" "$RUNNER_TEMP/installers" "$STEM" "$EDITION" "$VERSION"
+      - name: Preserve the mounted Mac CPU reference reports
+        if: runner.os == 'macOS' && env.CHEMREFINE_CHANNEL == 'preview'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: validation-${{ matrix.target }}
+          path: ${{ runner.temp }}/mac-validation/*.json
+          if-no-files-found: error
+          retention-days: 7
       - name: Build and test the Debian package and portable installation
         if: runner.os == 'Linux'
         run: bash packaging/desktop/linux/build.sh "$RUNNER_TEMP/app" "$RUNNER_TEMP/installers" "$STEM" "$EDITION" "$VERSION"
@@ -251,6 +261,8 @@ jobs:
           No separate Python installation or Docker is required.
 
           **Home** starts with the scientific goal. Use **Molecules** to prepare coordinates, **Builder** to review role connections and **Results** to compare structures and energy series. **Projects** adds storage limits, verified backups and revision recovery. **Cloud** adds cost controls and worker reconciliation.
+
+          Mac engine environments link to the application’s bundled runtime. This preview also tests CPU packages in a relocated app after ejecting the DMG. Local project search reads submitted controls directly and can stop waiting for an outstanding read.
 
           In **Tools → Validation**, choose **Set up and run all checks** to review missing local CPU packages before installing them. Earlier builds keep their own environments. Project searches show an empty state only after a completed search returns no versions.
 

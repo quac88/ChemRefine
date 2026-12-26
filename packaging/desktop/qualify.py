@@ -17,7 +17,7 @@ def main() -> None:
     parser.add_argument("--engine", action="append", choices=["pyscf", "qiskit"], default=[])
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="desktop-quality-") as temp:
-        root = Path(temp)
+        root = Path(temp).resolve()
         for key in ("CONFIG", "DATA", "STATE", "CACHE"):
             os.environ[f"XDG_{key}_HOME"] = str(root / key)
         os.environ.update(
