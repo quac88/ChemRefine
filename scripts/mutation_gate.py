@@ -1119,6 +1119,7 @@ _INPUTS = (
     "src",
     "tests",
     "examples",
+    "packaging/desktop/sign_release.py",  # Verify the real signer against synthetic assets.
     "docs",
     "README.md",
     "pyproject.toml",
@@ -1136,6 +1137,7 @@ def _copy_tree(dest: Path) -> None:
         if source.is_dir():
             shutil.copytree(source, dest / name, ignore=shutil.ignore_patterns("__pycache__"))
         else:
+            (dest / name).parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(source, dest / name)
 
 
