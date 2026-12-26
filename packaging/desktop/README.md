@@ -55,7 +55,11 @@ duplicate protection, recovery and optional transfer to a saved workstation.
 
 ## Desktop refreshes
 
-The **2.0.0.dev4-r3** desktop includes the complete Slurm workflow.
+The **2.0.0.dev4-r4** desktop adds **Jobs** and **Tools**. Open Jobs to
+inspect local evidence and reconnect to existing receipts. Open Tools to
+install or repair local engines, run CPU reference checks and configure
+updates. The [desktop guide](../../docs/running/desktop-tools.md) covers
+recovery, environment selection and rollback.
 The build is displayed in Compute and Host details. Keep the existing 2.0.0.dev4 worker. The Mac may still display
 2.0.0 in Finder. In the installation manifest, `desktop_build` identifies the
 desktop revision and `version` identifies the compatible package version.
@@ -108,3 +112,12 @@ checkout, the same pinned wheel builder as the workflow and
 Both build steps reject a hash mismatch. The manifest records the controller
 and worker revisions separately. Bump the package version for a new worker
 or a protocol change.
+
+
+## Signed distribution
+
+The [publisher runbook](SIGNED-RELEASES.md) describes the protected signing
+environments, channel keys, five-asset signature and numerical checks.
+Preview automation has no signing credentials. The app checks only when
+requested unless the user opts in to startup checks or downloads. It checks
+the exact edition, OS, CPU and installer format before staging a file.

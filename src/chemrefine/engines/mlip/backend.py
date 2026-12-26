@@ -22,7 +22,11 @@ from collections.abc import Mapping
 from typing import Any
 
 from chemrefine.engines.api import BackendRequirement
-from chemrefine.engines.mlip.registry import registered_extras, requirement_from_options
+from chemrefine.engines.mlip.registry import (
+    registered_extras,
+    registered_probes,
+    requirement_from_options,
+)
 
 
 class MlipBackend:
@@ -42,6 +46,8 @@ class MlipBackend:
         library does not release.
         """
         return requirement_from_options(options)
+
+    backend_probes = staticmethod(registered_probes)
 
     def backend_extras(self) -> frozenset[str]:
         """Every extra a registered MLIP library declares."""

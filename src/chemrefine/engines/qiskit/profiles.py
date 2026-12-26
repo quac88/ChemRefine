@@ -35,6 +35,21 @@ class BackendProfileRegistry:
             raise ValueError(f"quantum backend profile {requirement.extra!r} is already registered")
         self._profiles[requirement.extra] = BackendProfile(requirement, includes)
 
+    def probes(self) -> dict[str, tuple[str, ...]]:
+        """Check each included component when verifying a combined desktop environment."""
+        return {
+            name: tuple(
+                sorted(
+                    {
+                        self._profiles[p].requirement.import_name
+                        for p in self.provided_extras(name)
+                        if p in self._profiles
+                    }
+                )
+            )
+            for name in self.names()
+        }
+
     def names(self) -> frozenset[str]:
         """Return the installable profile extras, including combined environments."""
         return frozenset(self._profiles)

@@ -356,3 +356,32 @@ def test_uncertain_driver_journal_stops_further_assignments(source, link, eviden
     link.finish(evidence=[evidence])
     assert remote.recover(key)["state"] == "unknown"
     assert not (link.started[0] / "work/000001/run.log").exists()
+
+
+def test_environment_switch_invalidates_approval_but_not_saved_recovery(source, monkeypatch):
+    from chemrefine import worker_registry
+
+    target = compute.get_target("lab")
+    env = worker_registry.Runtime(wheel="a" * 64, extra="core")
+    first = remote.preview("lab", source)
+    worker_registry.remember(target, env)
+    assert env.key in remote._worker(env) and "python=python3" not in remote._worker(env)
+    with pytest.raises(ConfigError, match="approval"):
+        remote.launch("lab", source, first["approval"])
+    calls = []
+
+    def reply(host, request, response, worker):
+        batch = wire.read(request, wire.Request)
+        calls.append((batch, worker))
+        receipt = wire.Receipt(ticket=calls[0][0].start, state="running")
+        response.write(wire.line(receipt))
+
+    monkeypatch.setattr(remote, "_ssh", reply)
+    plan = remote.preview("lab", source)
+    row = remote.launch("lab", source, plan["approval"])
+    worker_registry.remember(target, worker_registry.Runtime(wheel="b" * 64))
+    monkeypatch.setattr(remote, "__version__", "2.1.0")
+    remote.recover(row["run_id"])
+    assert len(calls) == 2
+    assert calls[1][1] == env and calls[1][0].start is None
+    assert calls[1][0].version == env.version and calls[1][0].protocol == "chemrefine.remote/1"

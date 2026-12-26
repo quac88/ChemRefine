@@ -80,7 +80,7 @@ try {
     & $compiler /target:exe /define:CLI "/out:$work\ChemRefine-CLI.exe" @common
     $flags = @(
         '/Q', "/O$work", "/F$Stem", "/DBuildDir=$work", "/DBundle=$Payload",
-        "/DLabel=$label", "/DPackageVersion=$Version", "/DRegistration=$registration",
+        "/DLabel=$label", "/DPackageVersion=$($manifest.desktop_build)", "/DRegistration=$registration",
         "/DGeneration=$generation"
     )
     if ($SigningThumbprint) {

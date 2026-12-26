@@ -46,8 +46,10 @@ def host(tmp_path, monkeypatch):
     def process(args, **kwargs):
         state.commands.append((args, kwargs["env"].get("PIP_CONFIG_FILE")))
         if "venv" in args:
-            (root / "bin").mkdir()
-            (root / "bin/python").touch()
+            location = Path(args[-1])
+            assert location.parent == root.parent
+            (location / "bin").mkdir()
+            (location / "bin/python").touch()
         code = state.reply if "install" in args else "pass"
         return popen([sys.executable, "-I", "-B", "-c", code], **kwargs)
 
@@ -62,6 +64,8 @@ def host(tmp_path, monkeypatch):
         runtime=(3, 12),
         header=None,
         broken_digest=False,
+        layout=(),
+        package=__version__,
     ):
         """Model the remote interpreter independently of the controller CI Python."""
         version = namedtuple("RemotePython", "major minor")(*runtime)
@@ -78,7 +82,17 @@ def host(tmp_path, monkeypatch):
         monkeypatch.setattr(
             sys,
             "argv",
-            [str(SCRIPT), __version__, digest(APP), extra, "10", attempt, str(len(APP)), proof],
+            [
+                str(SCRIPT),
+                package,
+                digest(APP),
+                extra,
+                "10",
+                attempt,
+                str(len(APP)),
+                proof,
+                *layout,
+            ],
         )
         original = os.umask(0o077)
         try:
@@ -298,3 +312,31 @@ def test_eof_before_timeout_handles_a_child_disappearing_during_termination(host
     with pytest.raises(SystemExit) as error:
         host.launch()
     assert error.value.code == 48 and not host.root.exists()
+
+
+@pytest.mark.parametrize("layout", [("other",), ("repair", "isolated"), ("../x",)])
+def test_unknown_layout_is_rejected_before_any_writes(host, layout):
+    with pytest.raises(SystemExit) as exc:
+        host.launch(layout=layout)
+    assert exc.value.code == 40 and not host.commands and not host.root.parent.exists()
+
+
+def test_controller_and_installer_agree_on_immutable_qualified_paths(host):
+    from chemrefine.worker_registry import Runtime
+
+    host.launch()
+    original = (host.root / ".ready").read_bytes()
+    package = "2.0.0rc1"
+    selected = Runtime(version=package, extra="pyscf", wheel=digest(APP))
+    host.launch(layout=("isolated",), package=package)
+    hosted = host.root.parent / selected.key
+    assert (hosted / ".ready").read_text() == "pyscf"
+    host.launch(layout=("isolated",), package=package)
+    assert "reusing" in host.journal.read_text()
+    host.launch(layout=("repair",), package=package)
+    replaced = selected.model_copy(update={"generation": f"{host.token:024x}"})
+    assert (host.root.parent / replaced.key / ".ready").read_text() == "pyscf"
+    assert selected.key != replaced.key
+    assert (hosted / ".ready").read_text() == "pyscf"
+    assert (host.root / ".ready").read_bytes() == original
+    assert sum("venv" in args for args, _ in host.commands) == 3

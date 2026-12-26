@@ -16,7 +16,17 @@ import time
 from pathlib import Path
 from typing import Any, BinaryIO, Literal
 
-from chemrefine import __version__, cloud_plan, compute, io, portable_files, runtime
+from pydantic import Field
+
+from chemrefine import (
+    __version__,
+    cloud_plan,
+    compute,
+    io,
+    portable_files,
+    runtime,
+    worker_registry,
+)
 from chemrefine import remote_wire as wire
 from chemrefine.errors import ChemRefineError, ConfigError
 from chemrefine.resources import ComputeResource, ResourceName
@@ -48,6 +58,7 @@ class _Run(wire.Record):
     created: int
     state: _State = "pending"
     checksum: wire.Digest | None = None
+    worker: worker_registry.Runtime | None = Field(default=None, exclude=True)
 
 
 def _target(name: str) -> tuple[compute.Target, ComputeResource]:
@@ -77,8 +88,15 @@ def preview(name: str, directory: str) -> dict[str, Any]:
     target, resource = _target(name)
     source = io.expand_user_path(directory)
     plan = cloud_plan.transport_plan(resource, source)
-    code = _approval(secrets.token_hex(10), _binding(target), source, plan["digest"])
-    return {**plan, "profile": name, "approval": code, "run_id": code[:20]}
+    worker = worker_registry.current(target)
+    code = _approval(secrets.token_hex(10), _binding(target) + worker.key, source, plan["digest"])
+    return {
+        **plan,
+        "profile": name,
+        "worker_python": worker.python,
+        "approval": code,
+        "run_id": code[:20],
+    }
 
 
 def _read(path: Path) -> _Run:
@@ -86,7 +104,7 @@ def _read(path: Path) -> _Run:
     run = wire.load(path / "run.json", _Run)
     if run.ticket.run_id != path.name or run.ticket.workflows != len(run.sources):
         raise ConfigError("Inconsistent SSH run record.")
-    return run
+    return run.model_copy(update={"worker": worker_registry.bound(path, run.ticket)})
 
 
 def status(run_id: str) -> dict[str, Any]:
@@ -97,6 +115,7 @@ def status(run_id: str) -> dict[str, Any]:
         "run_id": run_id,
         "state": run.state,
         "profile": run.profile,
+        "worker_version": (run.worker or worker_registry.legacy()).version,
         "created": run.created,
         "digest": run.ticket.digest,
         "workflows": run.ticket.workflows,
@@ -106,8 +125,8 @@ def status(run_id: str) -> dict[str, Any]:
     }
 
 
-def recent() -> list[dict[str, Any]]:
-    """Show up to twenty recent local run receipts without contacting any worker."""
+def recent(*, limit: int | None = 20) -> list[dict[str, Any]]:
+    """Show the newest local run receipts without contacting any worker."""
     if io.absent(wire.home("client")):
         return []
     entries = io.tree_entries(wire.directory("client"))
@@ -116,7 +135,7 @@ def recent() -> list[dict[str, Any]]:
         for path, folder in entries
         if folder and re.fullmatch("[0-9a-f]{20}", path.name) and io.file_there(path / "run.json")
     ]
-    return sorted(runs, key=lambda run: run["created"], reverse=True)[:20]
+    return sorted(runs, key=lambda run: run["created"], reverse=True)[:limit]
 
 
 def aliases() -> list[str]:
@@ -224,10 +243,13 @@ def ssh_error(stderr: bytes) -> str:
     return "SSH login failed. Check the host alias, network, verified host key and SSH agent."
 
 
-def _worker() -> str:
+def _worker(selected: worker_registry.Runtime | None = None) -> str:
     """Use the versioned private worker first, retaining standard python3 installations."""
+    choice = selected or worker_registry.Runtime()
+    if choice.wheel:
+        return f'exec "$HOME/.local/share/chemrefine/workers/{choice.key}/bin/python"'
     return (
-        f'python="$HOME/.local/share/chemrefine/workers/{__version__}/bin/python"; '
+        f'python="$HOME/.local/share/chemrefine/workers/{choice.version}/bin/python"; '
         '[ -x "$python" ] || python=python3; exec "$python"'
     )
 
@@ -237,7 +259,8 @@ def check_connection(name: str) -> dict[str, str]:
     target, _ = _target(name)
     command = ssh_command(
         str(target.host),
-        _worker() + " -I -B -c 'import os,chemrefine,chemrefine.remote_worker; "
+        _worker(worker_registry.current(target))
+        + " -I -B -c 'import os,chemrefine,chemrefine.remote_worker; "
         "print(os.name,chemrefine.__version__)'",
     )
     try:
@@ -246,7 +269,7 @@ def check_connection(name: str) -> dict[str, str]:
             stdin=subprocess.DEVNULL,
             capture_output=True,
             env=ssh_environment(),
-            timeout=25,
+            timeout=150,
             check=False,
         )
     except (OSError, subprocess.TimeoutExpired):
@@ -263,10 +286,15 @@ def check_connection(name: str) -> dict[str, str]:
     return {"name": name, "version": __version__}
 
 
-def _ssh(host: str, request: BinaryIO, response: BinaryIO) -> None:
+def _ssh(
+    host: str,
+    request: BinaryIO,
+    response: BinaryIO,
+    selected: worker_registry.Runtime | None = None,
+) -> None:
     """Use a fixed remote command. All workflow material travels through standard input."""
     result = subprocess.run(  # noqa: S603 - validated SSH alias, constant remote command
-        ssh_command(host, _worker() + " -I -B -m chemrefine.remote_worker"),
+        ssh_command(host, _worker(selected) + " -I -B -m chemrefine.remote_worker"),
         stdin=request,
         stdout=response,
         stderr=subprocess.DEVNULL,
@@ -316,11 +344,16 @@ def _exchange(path: Path, run: _Run, host: str, upload: Path | None = None) -> _
             tempfile.TemporaryFile(dir=path) as outgoing,
             tempfile.TemporaryFile(dir=path) as incoming,
         ):
-            outgoing.write(wire.line(wire.request(key, run.ticket if upload else None)))
+            selected = run.worker or worker_registry.legacy()
+            request = wire.request(key, run.ticket if upload else None)
+            outgoing.write(wire.line(request.model_copy(update={"version": selected.version})))
             if upload and wire.pack(upload, outgoing) != run.ticket.payload:
                 raise ValueError("Staging changed.")
             outgoing.seek(0)
-            _ssh(host, outgoing, incoming)
+            if selected.wheel or selected.version != __version__:
+                _ssh(host, outgoing, incoming, selected)
+            else:
+                _ssh(host, outgoing, incoming)
             incoming.seek(0)
             receipt = wire.read(incoming, wire.Receipt)
             if receipt.ticket != run.ticket or (run.checksum and receipt.checksum != run.checksum):
@@ -341,9 +374,10 @@ def launch(name: str, directory: str, approve: str) -> dict[str, Any]:
     binding = _binding(target)
     source = io.expand_user_path(directory)
     plan = cloud_plan.transport_plan(resource, source)
+    selected = worker_registry.current(target)
     key = approve[:20]
     if not re.fullmatch("[0-9a-f]{64}", approve) or not secrets.compare_digest(
-        approve, _approval(key, binding, source, plan["digest"])
+        approve, _approval(key, binding + selected.key, source, plan["digest"])
     ):
         raise ConfigError("Review a fresh remote plan. The approval does not match.")
     path = wire.directory("client", key, create=True)
@@ -361,11 +395,13 @@ def launch(name: str, directory: str, approve: str) -> dict[str, Any]:
         )
         run = _Run(
             profile=name,
+            worker=selected,
             binding=binding,
             sources=plan["sources"],
             ticket=ticket,
             created=int(time.time()),
         )
+        worker_registry.bind(path, ticket, selected)
         wire.save(path / "run.json", run)
         wire.save(path / "run.json", _exchange(path, run, str(target.host), staged))
     return status(key)

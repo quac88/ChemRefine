@@ -59,6 +59,11 @@ def _home() -> Path:
     return paths.state_home() / "cloud"
 
 
+def receipt_root() -> Path:
+    """Expose the saved deployment directory for offline discovery."""
+    return _home()
+
+
 def _private(path: Path) -> None:
     """Only accept user-owned private directories, including during recovery."""
     if not portable_files.is_private(path, directory=True):

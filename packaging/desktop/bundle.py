@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import platform
 import re
 import runpy
@@ -163,7 +164,21 @@ def stage(args: argparse.Namespace) -> None:
     if "sha256" in release and digest(worker) != release["sha256"]:
         raise ValueError("Supply the approved portable worker with --worker-wheels")
     shutil.copyfile(worker, python / "worker-wheel" / worker.name)
+    channel = os.environ.get("CHEMREFINE_CHANNEL", "preview")
+    public = os.environ.get("CHEMREFINE_UPDATE_PUBLIC_KEY", "")
+    if channel not in {"preview", "beta", "stable", "nightly"} or (
+        channel != "preview"
+        and (
+            not re.fullmatch("[0-9a-f]{64}", public)
+            or (channel == "stable" and not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", VERSION))
+        )
+    ):
+        raise ValueError(
+            "Signed channels require a trusted update key. Stable requires a final version."
+        )
     manifest = {
+        "channel": channel,
+        "update_public_key": public if channel != "preview" else None,
         "desktop_build": release["build"],
         "worker_revision": release.get("revision", args.revision),
         "worker_sha256": digest(worker),

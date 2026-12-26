@@ -17,6 +17,9 @@ Check the release notes for OS requirements and signing status. See
 [supported platforms](#supported-platforms) for execution options and storage. The Python installation steps
 below are for developers and CLI users.
 
+Use [Jobs and Tools](../running/desktop-tools.md) to inspect saved work, install
+local engines and check scientific results directly in the desktop.
+
 ## Requirements
 
 --8<-- "README.md:requirements"

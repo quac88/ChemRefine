@@ -61,6 +61,7 @@ def self_test(exe: Path, workspace: Path) -> None:
     check(Path(chemrefine.__file__).is_relative_to(Path(sys.prefix)), "Wrong package")
     for name in (
         "webview",
+        "nacl.signing",
         "scipy.linalg",
         "pandas",
         "numpy",
@@ -110,6 +111,11 @@ def self_test(exe: Path, workspace: Path) -> None:
         "Engine source is not relocatable",
     )
     check(Path(runtime.python()).samefile(exe), "Wrong worker")
+    from chemrefine import desktop_updates, qualification
+
+    identity = desktop_updates.identity()
+    check(identity.build == info["desktop_build"], "Wrong updater identity")
+    check(qualification.run("core", lambda _: None)["passed"], "Scientific contract check failed")
     child = subprocess.run(  # noqa: S603 - bundled executable, fixed offline probe
         [exe, "-I", "-B", "-X", "utf8", "-m", "chemrefine", "engines", "--json"],
         check=True,

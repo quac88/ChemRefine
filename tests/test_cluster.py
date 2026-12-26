@@ -596,3 +596,21 @@ def test_partition_probe_failure_is_independent_of_worker_import(monkeypatch, er
         exec(cluster._PROBE, {})
     assert exc.value.code == code
     command.assert_called_once()
+
+
+@pytest.mark.parametrize("pre_registry", [True, False])
+def test_upgraded_controller_recovers_original_worker_without_relaunch(
+    folder, link, monkeypatch, pre_registry
+):
+    row = _submit(folder)
+    file = wire.directory("cluster-client", row["run_id"]) / "run.json"
+    assert "runtime" not in json.loads(file.read_bytes())
+    if pre_registry:
+        file.with_name("worker.json").unlink()
+    monkeypatch.setattr(cluster, "__version__", "2.1.0")
+    received = cluster.recover(row["run_id"])
+    assert received["worker_version"] == __version__
+    assert received["job_id"] == row["job_id"]
+    assert [request.action for request in link.sent] == ["launch", "recover"]
+    assert all(request.version == __version__ for request in link.sent)
+    assert sum(call[0] == "sbatch" for call in link.calls) == 1

@@ -14,10 +14,12 @@ from pydantic import Field, ValidationError, model_validator
 from chemrefine import (
     __version__,
     cluster,
+    compute,
     io,
     paths,
     portable_files,
     remote,
+    worker_registry,
     worker_setup,
     worker_wheels,
     workflows,
@@ -39,12 +41,19 @@ class Selection(wire.Record):
         """Use a fixed allocation for reproducibility of the CPU acceptance test."""
         if self.water:
             job = self.job
-            if self.directory or (job.cpus, job.gpus, job.memory_gb, job.minutes, job.python) != (
-                4,
-                0,
-                8,
-                15,
-                cluster.DEFAULT_PYTHON,
+            if (
+                self.directory
+                or (job.cpus, job.gpus, job.memory_gb, job.minutes)
+                != (
+                    4,
+                    0,
+                    8,
+                    15,
+                )
+                or (
+                    job.python != cluster.DEFAULT_PYTHON
+                    and job.python != worker_registry.current(compute.get_target(job.name)).python
+                )
             ):
                 raise ValueError("Choose the reference allocation.")
         elif not self.directory.strip() or not self.directory.isprintable():

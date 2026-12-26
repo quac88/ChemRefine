@@ -50,6 +50,14 @@ class PyscfBackend:
         """
         return _PYSCF_GPU if PyscfOptions.from_raw_lenient(options or {}).gpu else _PYSCF
 
+    @staticmethod
+    def backend_probes() -> dict[str, tuple[str, ...]]:
+        """Require both the base package and the accelerator for the GPU stack."""
+        return {
+            _PYSCF.extra: (_PYSCF.import_name,),
+            _PYSCF_GPU.extra: (_PYSCF.import_name, _PYSCF_GPU.import_name),
+        }
+
     def backend_extras(self) -> frozenset[str]:
         """Both stacks — either is installable, and they share one env."""
         return frozenset({_PYSCF.extra, _PYSCF_GPU.extra})

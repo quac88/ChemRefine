@@ -39,8 +39,10 @@
     <button type="button" @click="showPage('compute')" :aria-pressed="page === 'compute'">Compute</button>
     <button type="button" @click="showPage('cloud')" :aria-pressed="page === 'cloud'">Cloud</button>
     <button type="button" @click="showPage('pools')" :aria-pressed="page === 'pools'">Pools</button>
+    <button type="button" x-show="desktopMode" @click="showPage('jobs')" :aria-pressed="page==='jobs'">Jobs</button>
     <button type="button" @click="showPage('results')" :aria-pressed="page === 'results'">Results</button>
     <button type="button" @click="showPage('projects')" :aria-pressed="page === 'projects'">Projects</button>
+    <button type="button" x-show="desktopMode" @click="showPage('tools')" :aria-pressed="page==='tools'">Tools<span x-show="tools.releases.some(item=>item.action==='upgrade')" class="tool-update"> · Update</span></button>
   </div>
   <button type="button" class="host-toggle" style="display:none" x-show="ready && !staticMode && capabilities"
           :aria-expanded="hostDetails" aria-controls="host-details" @click="hostDetails = !hostDetails"
@@ -91,6 +93,235 @@
 <p id="fatal" x-show="fatal" style="display:none" x-text="fatal"></p>
 
 <div id="workspace" class="workspace" x-show="ready && !fatal && !staticMode && page !== 'builder'" style="display:none">
+  <section x-show="page==='jobs' && desktopMode" aria-label="Jobs">
+    <div class="workspace-title">
+      <div><h2>Jobs</h2><p>Saved execution records on this computer. Refresh reads local files only.</p></div>
+      <div class="desk-controls">
+        <span class="desk-muted" x-show="jobs.readAt" x-text="'Updated '+jobs.readAt"></span>
+        <button type="button" class="secondary" :disabled="jobs.busy" @click="readJobs()">Refresh jobs</button>
+      </div>
+    </div>
+    <div class="jc-filters">
+      <fieldset class="desk-controls" aria-label="Filter jobs">
+        <template x-for="tab in [{id:'all',label:'All'},{id:'active',label:'Active'},{id:'attention',label:'Needs attention'},{id:'done',label:'Complete'}]" :key="tab.id">
+          <button type="button" class="secondary" :aria-pressed="jobs.filter===tab.id" @click="jobs.filter=tab.id" x-text="tab.label+' · '+jobRows(tab.id).length"></button>
+        </template>
+      </fieldset>
+      <select aria-label="Job destination" x-model="jobs.kind">
+        <option value="">All destinations</option>
+        <template x-for="k in Object.keys(jobLabels)" :key="k"><option :value="k" :selected="jobs.kind===k" x-text="jobLabels[k]"></option></template>
+      </select>
+      <input type="search" x-model="jobs.search" placeholder="Search jobs or IDs" aria-label="Find jobs">
+    </div>
+    <p class="desk-message" role="status" x-show="jobs.message" x-text="jobs.message"></p>
+    <template x-for="warning in jobs.warnings">
+      <p class="desk-message caution" role="alert" x-text="warning"></p>
+    </template>
+    <div class="desk-layout">
+      <div class="desk-card jc-list">
+        <div class="desk-blank" x-show="!jobRows().length">
+          <h3 x-text="jobs.busy ? 'Reading receipts…' : jobs.rows.length ? 'No matching jobs' : 'No saved jobs yet'"></h3>
+          <p>Desktop runs appear here automatically. You can also link an existing workflow or provider journal below.</p>
+          <button type="button" class="secondary" @click="showPage('library')">Explore workflows</button>
+        </div>
+        <template x-for="row in jobRows()" :key="row.key">
+          <button type="button" class="jc-item" @click="jobs.key=row.key" :aria-pressed="row.key===jobChoice()?.key">
+            <span class="jc-summary">
+              <span class="desk-muted" x-text="jobLabels[row.kind]+' · '+jobDate(row)"></span>
+              <b x-text="row.title+(row.job_id?' · Job '+row.job_id:'')"></b>
+              <code x-text="row.run_id"></code>
+            </span>
+            <span class="desk-state" :class="jobTone(row)" x-text="row.state.replaceAll('_',' ')"></span>
+          </button>
+        </template>
+      </div>
+      <div class="desk-card desk-detail">
+        <template x-if="!jobChoice()">
+          <div><h3>Job details</h3><p>Choose a run to inspect its receipt. Reconnection always uses the original job.</p></div>
+        </template>
+        <template x-for="row in (jobChoice()?[jobChoice()]:[])" :key="row.key">
+          <div>
+            <div class="desk-controls"><b class="desk-overline" x-text="jobLabels[row.kind]"></b>
+              <span class="desk-state" :class="jobTone(row)" x-text="row.state.replaceAll('_',' ')"></span></div>
+            <h3 x-text="row.title"></h3>
+            <p class="desk-message caution" x-show="row.attention">Inspect the original job and its evidence before starting any more work.</p>
+            <dl class="desk-info">
+              <dt>Run ID</dt><dd><code x-text="row.run_id"></code></dd>
+              <dt x-show="row.job_id">Job ID</dt><dd x-show="row.job_id" x-text="row.job_id"></dd>
+              <dt x-show="row.partition">Partition</dt><dd x-show="row.partition" x-text="row.partition"></dd>
+              <dt x-show="row.worker">Worker</dt><dd x-show="row.worker" x-text="row.worker"></dd>
+              <dt x-show="row.resources">Workers</dt><dd x-show="row.resources" x-text="row.resources"></dd>
+              <dt x-show="row.estimate!=null">Estimate</dt><dd x-show="row.estimate!=null" x-text="'$'+row.estimate"></dd>
+              <dt x-show="row.action">Action</dt><dd x-show="row.action" x-text="row.action"></dd>
+            </dl>
+            <p class="desk-muted" x-show="row.kind==='quantum'">Provider journal only. Verify ambiguous requests in IBM Quantum before submitting again.</p>
+            <p class="desk-muted" x-show="row.kind==='cloud' && row.active">Provider charges can continue until termination is confirmed.</p>
+            <p class="desk-muted" x-show="row.kind==='local'">Shows execution history. The workflow on disk may have changed since this run.</p>
+            <div class="desk-controls">
+              <button type="button" class="secondary" x-show="row.kind==='local'" @click="openConfigFrom(row.path)">Open in Builder</button>
+              <button type="button" class="secondary" x-show="row.kind==='slurm'" :disabled="batch.busy || slurm.busy" @click="viewSlurmReceipt(row)">View Slurm job</button>
+              <button type="button" x-show="row.kind==='slurm' && row.active" :disabled="batch.busy || slurm.busy" @click="viewSlurmReceipt(row,true)">Check and collect</button>
+              <button type="button" x-show="row.active && ['pool','cloud','ssh'].includes(row.kind) && !row.stopping" :disabled="jobs.busy" @click="jobAction(row)">Reconnect</button>
+              <button type="button" class="secondary" x-show="row.active && ['cloud','pool'].includes(row.kind)" :disabled="jobs.busy" @click="jobAction(row,true)" x-text="row.kind==='cloud'?'Release workers':'Stop new work'"></button>
+            </div>
+            <details x-show="row.results"><summary>Local location</summary><code x-text="row.results"></code>
+              <p x-show="row.digest">Result SHA-256</p><code x-text="row.digest"></code></details>
+          </div>
+        </template>
+      </div>
+    </div>
+    <div class="desk-card desk-detail jc-sources">
+      <div class="desk-controls"><h3>Linked journals</h3>
+        <button type="button" class="secondary" @click="linkJournal('workflow')" :disabled="jobs.busy">Link workflow…</button>
+        <button type="button" class="secondary" @click="linkJournal('provider')" :disabled="jobs.busy">Link IBM journal…</button>
+      </div>
+      <p class="desk-muted">Keep up to 100 recent local runs per workflow in view, plus unresolved submissions. Unlinking keeps all original files.</p>
+      <template x-for="source in jobs.sources" :key="source.source"><div class="desk-controls"><code x-text="source.path"></code>
+        <button type="button" class="text-action" :disabled="jobs.busy" @click="forgetJournal(source)">Unlink</button>
+      </div></template>
+    </div>
+  </section>
+
+  <section x-show="desktopMode && page==='tools'" aria-label="Desktop tools">
+    <div class="workspace-title">
+      <div><h2>Desktop tools</h2><p x-text="'ChemRefine '+desktopBuild+(tools.identity?' · '+tools.identity.edition+' · '+tools.identity.target:'')"></p></div>
+      <div class="desk-controls"><button type="button" class="secondary" @click="toolTask()" :disabled="tools.busy">Refresh tools</button></div>
+    </div>
+    <div class="desk-controls desk-tabs">
+      <button type="button" class="secondary" :aria-pressed="tools.tab==='engines'" @click="tools.tab='engines'">Engines</button>
+      <button type="button" class="secondary" :aria-pressed="tools.tab==='validate'" @click="tools.tab='validate'">Validation</button>
+      <button type="button" class="secondary" :aria-pressed="tools.tab==='updates'" @click="tools.tab='updates'">Updates</button>
+    </div>
+    <div class="desk-message" role="status" x-show="tools.busy || tools.message || tools.error" :class="{caution:tools.error}">
+      <progress x-show="tools.busy" aria-label="Desktop task in progress"></progress>
+      <span x-text="tools.error || tools.message || 'Reading desktop settings…'"></span>
+    </div>
+    <div class="desk-layout" x-show="tools.tab==='engines'">
+      <div class="desk-card desk-detail">
+        <div class="desk-controls"><h3>Local engines</h3><input type="search" x-model="tools.search" placeholder="Find a package" aria-label="Find a package"></div>
+        <p class="desk-muted" x-show="tools.inventory?.local">Install in a new folder, verify the imports and keep previous environments. An import check does not verify a license, GPU or model.</p>
+        <p class="desk-muted" x-show="tools.inventory && !tools.inventory.local">Windows can manage workflows here. Run calculations with an existing POSIX worker or WSL2.</p>
+        <div class="tool-packages">
+          <template x-for="row in engineChoices()" :key="row.extra">
+            <div class="tool-line">
+              <div class="tool-name">
+                <b x-text="row.extra"></b>
+                <small x-text="row.state+(row.pinned?' · locked CPU wheels':' · PyPI')"></small>
+                <small x-show="row.current" x-text="'Active copy · '+row.current.slice(0,8)"></small>
+              </div>
+              <div class="desk-controls" x-show="tools.inventory?.local">
+                <button type="button" class="secondary" :disabled="tools.busy" x-show="row.state==='Installed'" @click="engineAction(row,'verify')">Verify</button>
+                <button type="button" :disabled="tools.busy" @click="engineAction(row,'install')" x-text="row.state==='Available'?'Install':'Repair'"></button>
+              </div>
+              <details x-show="row.previous.length" class="tool-older">
+                <summary>Previous copies</summary>
+                <template x-for="generation in row.previous" :key="generation"><button type="button" class="text-action" :disabled="tools.busy" @click="engineAction(row,'restore',generation)" x-text="'Verify and use '+generation.slice(0,8)"></button></template>
+              </details>
+            </div>
+          </template>
+        </div>
+      </div>
+      <div>
+        <div class="desk-card desk-detail tool-hero">
+          <b class="desk-overline">First calculation</b>
+          <h3>Check a water molecule</h3>
+          <p x-show="tools.inventory?.local">Install the <b x-text="waterReference?.extra"></b> CPU engine here. Open Validation to compare water and hydrogen with known results.</p>
+          <p>To use a remote workstation or Slurm cluster, select the saved profile in Compute. Its environment is separate.</p>
+          <div class="desk-controls">
+            <button type="button" @click="tools.tab='validate'">View checks</button>
+            <button type="button" class="secondary" @click="showPage('compute')">Manage workers</button>
+          </div>
+        </div>
+        <div class="desk-card desk-detail jc-sources">
+          <h3>External programs</h3>
+          <p class="desk-muted">Detected on this computer’s PATH. Set licensed software paths in Builder.</p>
+          <template x-for="row in (tools.inventory?.executables||[])" :key="row.name">
+            <div class="tool-line"><b x-text="row.name"></b><code x-text="row.path||'Not detected'"></code></div>
+          </template>
+        </div>
+      </div>
+    </div>
+    <div x-show="tools.tab==='validate'" class="desk-layout ref-layout">
+      <div class="desk-card desk-detail">
+        <b class="desk-overline">Scientific validation</b>
+        <h3>Reference calculations</h3>
+        <p>These checks use fixed inputs. They never contact a cluster, cloud provider or quantum device.</p>
+        <template x-for="suite in tools.suites" :key="suite.id">
+          <div class="tool-line">
+            <div class="tool-name"><b x-text="suite.title"></b><small x-text="suite.count+' checks · '+(suite.ready?'local CPU':'needs '+suite.id)"></small></div>
+            <div class="desk-controls">
+              <button type="button" :disabled="tools.busy" x-show="suite.ready" @click="runQualification(suite)">Run checks</button>
+              <button type="button" class="secondary" x-show="!suite.ready" @click="tools.tab='engines';tools.search=suite.id">View engine</button>
+            </div>
+          </div>
+        </template>
+      </div>
+      <div class="desk-card desk-detail">
+        <template x-if="!tools.report">
+          <div class="desk-blank"><h3>Validation report</h3><p>Start with Scientific contracts to check units, populations, role evidence and workflow links.</p></div>
+        </template>
+        <template x-if="tools.report">
+          <div>
+            <div class="desk-controls"><b class="desk-overline" x-text="tools.report.suite+' · '+tools.report.version"></b>
+              <span class="desk-state" :class="tools.report.passed?'ok':'problem'" x-text="tools.report.passed?'Passed':'Review required'"></span></div>
+            <h3 x-text="validationPasses()+' of '+tools.report.cases.length+' checks passed'"></h3>
+            <template x-for="check in tools.report.cases" :key="check.id">
+              <div class="tool-line">
+                <div class="tool-name"><b x-text="check.title"></b>
+                  <small x-text="check.observed+' '+check.unit"></small>
+                  <small x-text="'Reference '+check.reference+' ± '+check.tolerance+' · difference '+check.absolute_error.toExponential(3)"></small>
+                </div>
+                <span class="desk-state" :class="check.passed?'ok':'problem'" x-text="check.passed?'Pass':'Outside tolerance'"></span>
+              </div>
+            </template>
+            <details><summary>Saved report and provenance</summary>
+              <code x-text="tools.report.path"></code><p>Reference SHA-256</p><code x-text="tools.report.reference_sha256"></code>
+              <p>Application revision</p><code x-text="tools.report.revision"></code>
+            </details>
+          </div>
+        </template>
+      </div>
+    </div>
+    <div x-show="tools.tab==='updates'" class="desk-layout ref-layout">
+      <div class="desk-card desk-detail">
+        <b class="desk-overline" x-text="tools.identity?.channel+' edition'"></b>
+        <h3 x-text="'ChemRefine '+desktopBuild"></h3>
+        <p>Match this edition and processor. Automatic checks contact GitHub at startup at most once a day. Project files stay on your computer.</p>
+        <label>Release channel
+          <select x-model="tools.channel" :disabled="tools.busy || tools.identity?.channel==='preview'">
+            <template x-for="channel in preferenceChannels()" :key="channel"><option :value="channel" :selected="tools.channel===channel" x-text="channel"></option></template>
+          </select>
+        </label>
+        <label>Automatic updates
+          <select x-model="tools.mode" :disabled="tools.busy">
+            <option value="manual">Check manually</option>
+            <option value="notify">Check and notify</option>
+            <option value="download">Check and download in the background</option>
+          </select>
+        </label>
+        <div class="desk-controls">
+          <button type="button" class="secondary" @click="setUpdateMode()" :disabled="tools.busy || (tools.mode===tools.preferences?.mode && tools.channel===tools.preferences?.channel)">Save preferences</button>
+          <button type="button" @click="toolTask({action:'check'})" :disabled="tools.busy || !tools.identity || tools.channel!==tools.preferences?.channel || tools.mode!==tools.preferences?.mode">Check for updates</button>
+        </div>
+        <p class="desk-muted" x-text="tools.preferences?.checked?'Last check · '+new Date(tools.preferences.checked*1000).toLocaleString():'No successful check recorded yet.'"></p>
+        <details><summary>Installed revision</summary><code x-text="tools.identity?.revision"></code></details>
+      </div>
+      <div class="desk-card desk-detail">
+        <h3>Installers and rollback</h3>
+        <p>A new build is downloaded alongside a copy of your current installer. Finish active work and back up projects before replacing the app.</p>
+        <p class="desk-message caution" x-show="tools.identity?.channel==='preview'">Previews use GitHub checksums. Verify the publisher before installing. ChemRefine only opens the folder.</p>
+        <template x-for="release in tools.releases" :key="release.revision">
+          <div class="tool-release">
+            <div class="desk-controls"><strong x-text="release.build"></strong><span class="desk-state" :class="release.action==='upgrade'?'ok':'quiet'" x-text="release.action"></span></div>
+            <p class="desk-muted" x-text="release.name+' · '+Math.ceil(release.size/1048576)+' MiB'"></p>
+            <code x-text="'SHA-256 · '+release.sha256"></code>
+            <div class="desk-controls"><button type="button" class="secondary" :disabled="tools.busy" @click="updateAction(release)" x-text="release.downloaded?(tools.identity?.channel==='preview' || tools.identity?.portable?'Show verified download':'Open signed installer'):'Download and verify'"></button></div>
+          </div>
+        </template>
+      </div>
+    </div>
+  </section>
+
   <section x-show="page === 'library'" aria-label="Workflow library">
     <div class="workspace-title">
       <div><h2>Workflow library</h2>
@@ -474,7 +705,15 @@
                 <span x-show="machine.host" x-text="machine.kind === 'cluster' ? 'Slurm allocation via SSH' : schedulerHost(machine.host) ? 'Use a Remote Slurm profile for this host.' : 'SSH transfer · review in SSH runs below'"></span>
                 <details class="file-details worker-settings" x-show="desktopMode && machine.host">
                   <summary>Set up worker</summary>
-                  <p class="help">Use a private Python environment on this host. Existing workers are preserved. Choose the engine before installing.</p>
+                  <label x-show="machine.environments?.length>1">Environment for new jobs
+                    <select :disabled="setupWorker.busy || slurm.busy || batch.busy" @change="selectEnvironment(machine,$event.target)">
+                      <template x-for="env in (machine.environments || [])" :key="env.key">
+                        <option :value="env.key" :selected="machine.worker_key===env.key" x-text="env.label"></option>
+                      </template>
+                    </select>
+                  </label>
+                  <p class="help" x-show="machine.worker_python">Selected path <code x-text="machine.worker_python"></code></p>
+                  <p class="help">Installed environments are kept separately by package, worker checksum and engine. Existing jobs retain their original worker. Check the connection before running.</p>
                   <label>Optional engine dependencies
                     <select x-model="setupWorker.extra" :disabled="setupWorker.busy">
                       <option value="core">Core only</option>
@@ -498,6 +737,7 @@
                   </label>
                   <p class="help" x-text="workerLimitOK() ? 'Starts after upload. Keep the app open during setup.' : 'Use a whole number from 1 to 180.'"></p>
                   <button type="button" class="secondary" @click="installWorker(machine)" :disabled="!supports('remote') || setupWorker.busy || !workerLimitOK() || (workerMode(machine) === 'offline' && !workerOfflineSupported())">Install private worker</button>
+                  <button type="button" class="text-action" @click="installWorker(machine,true)" :disabled="!supports('remote') || setupWorker.busy || !workerLimitOK() || (workerMode(machine) === 'offline' && !workerOfflineSupported())">Repair in a new folder</button>
                 </details>
                 <div class="worker-report" x-show="desktopMode && setupWorker.name === machine.name && setupWorker.message">
                   <strong x-text="setupWorker.disconnected ? 'Check setup status' : setupWorker.busy ? 'Setting up worker' : setupWorker.current?.state === 'complete' ? 'Worker ready' : 'Setup stopped'"></strong>

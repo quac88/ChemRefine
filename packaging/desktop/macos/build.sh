@@ -20,6 +20,8 @@ case "$4" in
 esac
 [[ $5 =~ ^([0-9]+\.[0-9]+\.[0-9]+)[0-9A-Za-z.+-]*$ ]] || die 'Invalid version.'
 version=${BASH_REMATCH[1]}
+serial=${GITHUB_RUN_NUMBER:-1}.${GITHUB_RUN_ATTEMPT:-1}
+[[ $serial =~ ^[0-9]+[.][0-9]+$ ]] || die 'Invalid build number.'
 [[ -f "$payload/launch.py" && -x "$payload/python/bin/python3" ]] || die 'Missing desktop payload.'
 arch=$(uname -m)
 case "$arch" in
@@ -77,7 +79,7 @@ cat > "$app/Contents/Info.plist" <<PLIST
     <key>CFBundleExecutable</key><string>ChemRefine</string>
     <key>CFBundleIconFile</key><string>ChemRefine.icns</string>
     <key>CFBundleShortVersionString</key><string>$version</string>
-    <key>CFBundleVersion</key><string>$version</string>
+    <key>CFBundleVersion</key><string>$serial</string>
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
     <key>NSHighResolutionCapable</key><true/>

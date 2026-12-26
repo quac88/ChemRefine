@@ -15,7 +15,7 @@ from typing import Annotated, Any, BinaryIO, Literal, Self, TypeVar
 
 from pydantic import Field, ValidationError, field_validator, model_validator
 
-from chemrefine import __version__, cloud_plan, compute, io, portable_files, remote
+from chemrefine import __version__, cloud_plan, compute, io, portable_files, remote, worker_registry
 from chemrefine import remote_wire as wire
 from chemrefine.errors import ChemRefineError, ConfigError
 from chemrefine.resources import ComputeResource, ResourceName
@@ -123,6 +123,12 @@ class _Run(wire.Record):
     checksum: wire.Digest | None = None
     message: str = ""
     workspace: Workspace | None = None
+    runtime: worker_registry.Runtime | None = Field(default=None, exclude=True)
+
+    @property
+    def package(self) -> str:
+        """A recovery request speaks the protocol that created the job."""
+        return (self.runtime or worker_registry.legacy(self.allocation.python)).version
 
 
 # A read-only login probe written for stock Python 3. The selected interpreter
@@ -381,7 +387,7 @@ def _read(root: Path) -> _Run:
     run = wire.load(root / "run.json", _Run)
     if run.ticket.run_id != root.name or run.ticket.workflows != len(run.sources):
         raise ConfigError("Invalid local Slurm receipt.")
-    return run
+    return run.model_copy(update={"runtime": worker_registry.bound(root, run.ticket)})
 
 
 def status(run_id: str) -> dict[str, Any]:
@@ -390,6 +396,7 @@ def status(run_id: str) -> dict[str, Any]:
     run = _read(path)
     return {
         **run.allocation.model_dump(),
+        "worker_version": run.package,
         "run_id": run_id,
         "state": run.state,
         "profile": run.allocation.name,
@@ -469,7 +476,7 @@ def _receive(root: Path, source: BinaryIO, run: _Run) -> _Run:
 def _exchange(root: Path, host: str, run: _Run, action: Action) -> None:
     """Persist an uncertain outcome if a response is lost. Never replay a launch."""
     request = Request(
-        action=action, version=__version__, ticket=run.ticket, allocation=run.allocation
+        action=action, version=run.package, ticket=run.ticket, allocation=run.allocation
     )
     message = "No verified response. Check this run again before submitting any new work."
     result = None
@@ -492,7 +499,7 @@ def _exchange(root: Path, host: str, run: _Run, action: Action) -> None:
                             "scratch": run.workspace.scratch,
                             "water": run.workspace.water,
                             "key": run.ticket.payload,
-                            "version": __version__,
+                            "version": run.package,
                             "wheel": run.workspace.worker_sha256,
                             "cursor": run.workspace.cursor,
                             "run_id": run.ticket.run_id,
@@ -536,14 +543,17 @@ def launch(
         )
         if workspace and workspace.payload != ticket.payload:
             raise ConfigError("Staged data changed after the desktop review.")
+        selected = worker_registry.Runtime()
         run = _Run(
             ticket=ticket,
             workspace=workspace,
             allocation=job,
+            runtime=selected,
             sources=review["sources"],
             binding=_binding(target),
             created=int(time.time()),
         )
+        worker_registry.bind(root, ticket, selected)
         wire.save(root / "run.json", run)
         _exchange(root, str(target.host), run, "launch")
     return status(run_id)

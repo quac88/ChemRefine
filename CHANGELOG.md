@@ -31,6 +31,16 @@ for those and the full map.
 
 ### Added
 
+- Desktop Jobs combines saved local histories, SSH and Slurm receipts,
+  cloud deployments, pools and linked provider journals. Selecting a worker
+  for a new job leaves the existing run's environment intact.
+- Desktop Tools installs and tests local engines, supports repair and switching
+  back to verified environments, and records scientific validation reports.
+  The 27 checks span core and optional CPU suites.
+- Desktop updates support opt-in notification and downloads, installer rollback
+  copies and authenticated channels. Previews expose verified downloads for
+  manual installation. The release workflow adds protected signing stages.
+
 - Scientific plans now connect 61 catalog roles through 40 record families.
   Builder, workflow library, results and project records share the same role
   vocabulary. Local evidence actions include contact review, mapped endpoint
