@@ -75,6 +75,23 @@ See [Remote Slurm](remote.md#desktop-slurm-runs).
 
 ## Check scientific results
 
+In refresh 6, **Set up and run all checks** lists the missing CPU packages
+and their download sources. Review the list and available disk space before
+confirming. Existing installations remain untouched. The desktop installs
+only the missing base packages in private folders, then runs the three
+local suites. If all packages are ready, the button reads **Run all local
+checks**. Select any completed suite to inspect the results and saved report.
+No cloud or hardware account is needed. Windows users can run the core
+contracts independently.
+
+After a desktop upgrade the previous app’s environments stay separate.
+This prevents running an older ChemRefine library with new inputs. If the
+package list changes, refresh Tools before confirming again. A failed
+check stops the sequence. Inspect completed reports and the installation
+status before trying again. Reopening Tools checks progress without
+repeating the request.
+
+
 Open **Tools → Validation**. Start with **Scientific contracts**. Additional
 suites require the indicated local engine. A calculation runs in temporary
 storage on the local CPU. The tests use fixed inputs, never a selected

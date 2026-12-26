@@ -252,6 +252,8 @@ jobs:
 
           **Home** starts with the scientific goal. Use **Molecules** to prepare coordinates, **Builder** to review role connections and **Results** to compare structures and energy series. **Projects** adds storage limits, verified backups and revision recovery. **Cloud** adds cost controls and worker reconciliation.
 
+          In **Tools → Validation**, choose **Set up and run all checks** to review missing local CPU packages before installing them. Earlier builds keep their own environments. Project searches show an empty state only after a completed search returns no versions.
+
           Open **Jobs** for saved receipts and recovery. **Tools** includes isolated engine setup, numerical validation and optional update checks. Preview downloads remain manual to install. Existing workers are preserved and new ones install beside them.
 
           Open **Compute → Remote Slurm** to prepare a water reference or your own workflow. Check scratch storage, software and matching jobs before approval. Monitor, collect, compare energies and export a report and CSV in the app. The existing verified 2.0.0.dev4 worker stays in place.

@@ -31,6 +31,10 @@ for those and the full map.
 
 ### Added
 
+- Desktop refresh 6 keeps restored project records and empty results
+  mutually exclusive. One reviewed action can prepare missing local CPU
+  packages and run all three scientific suites with separate reports.
+
 - Desktop refresh 5 opens with scientific goals, a molecular editor, a
   workflow map and energy comparisons for archived structures.
 - Projects add credential-store linking, membership review, storage

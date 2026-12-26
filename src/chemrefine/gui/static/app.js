@@ -1106,6 +1106,7 @@ function desktopTools() {
       error: "",
       message: "",
       report: null,
+      reports: [],
       inventory: null,
       suites: [],
       releases: [],
@@ -1183,7 +1184,10 @@ function desktopTools() {
       d.busy = true;
       d.error = "";
       d.message = "";
-      if (body.action === "validate") d.report = null;
+      if (body.action === "validate" || body.action === "check-local") {
+        d.report = null;
+        d.reports = [];
+      }
       try {
         let value = await this.privateRequest("tools", body);
         while (value?.busy) {
@@ -1223,6 +1227,48 @@ function desktopTools() {
             : "Check installed packages and import " + row.extra + " on this computer?";
       if (window.confirm(detail))
         return this.toolTask({ action, extra: row.extra, generation, confirm: true });
+    },
+    localCheckCount() {
+      return this.tools.suites.reduce((count, group) => count + group.count, 0);
+    },
+    localPassed(report) {
+      return report.cases.filter((check) => check.passed).length;
+    },
+    checkedTotal() {
+      return this.tools.reports.reduce((count, report) => count + this.localPassed(report), 0);
+    },
+    pendingLocal() {
+      return this.tools.suites.filter((group) => !group.ready).map((group) => group.id);
+    },
+    cpuSources() {
+      const packages = this.tools.inventory?.packages || [];
+      return this.pendingLocal().map((name) => {
+        const source = packages.find((item) => item.extra === name)?.pinned
+          ? "verified wheel cache or download"
+          : "binary packages from PyPI";
+        return name + " · " + source;
+      });
+    },
+    runLocalChecks() {
+      const d = this.tools;
+      if (this.page !== "tools" || d.busy || !d.inventory?.local || !d.suites.length) return;
+      const install = this.pendingLocal(),
+        suites = d.suites.map((group) => group.id);
+      const prompt = install.length
+        ? "Set up these missing packages in new private folders for this build?\n" +
+          this.cpuSources().join("\n") +
+          "\nDownloads may use several gigabytes. Existing installations are kept.\n"
+        : "";
+      if (
+        !window.confirm(
+          prompt +
+            "Run " +
+            this.localCheckCount() +
+            " checks on this CPU? The checks use temporary studies only. No scheduler, cloud or hardware jobs.",
+        )
+      )
+        return;
+      return this.toolTask({ action: "check-local", suites, install, confirm: true });
     },
     runQualification(suite) {
       if (this.page !== "tools" || !suite.ready || this.tools.busy) return;
@@ -5102,6 +5148,7 @@ function builder() {
 
     // The browser sends only local selectors. Changes require a separate signed review.
     team: {
+      listed: false,
       remote: false,
       projects: [],
       project: "",
@@ -5243,6 +5290,7 @@ function builder() {
       Object.assign(t, {
         remote,
         projects: [],
+        listed: false,
         project: "",
         entry: null,
         graph: null,
@@ -5275,6 +5323,7 @@ function builder() {
       if (!t.project || t.busy || this.staticMode || this.page !== "projects") return;
       t.entry = null;
       t.graph = null;
+      t.listed = false;
       t.records = [];
       const response = await this.teamCall("search", {
         project: t.project,
@@ -5285,12 +5334,17 @@ function builder() {
       if (!response) return;
       Object.assign(t, {
         records: response.records,
+        listed: true,
         offset,
         more: response.more,
         limit: response.limit,
       });
       const first = revision || t.records[0]?.revision;
       if (first) await this.showTeamRecord(first);
+    },
+    noTeamRecords() {
+      const t = this.team;
+      return !!t.project && t.listed && !t.records.length && !t.entry && !t.busy && !t.error;
     },
     async showTeamRecord(revision) {
       const t = this.team;
