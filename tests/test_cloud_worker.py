@@ -182,12 +182,28 @@ def test_missing_software_fails_every_assignment_without_a_success_marker(worker
 def test_shared_timeout_applies_to_all_assigned_jobs(worker):
     _write(worker, image_id="ami-1234")
     script = worker / "chemrefine-worker.sh"
-    script.write_text(script.read_text().replace("limit=600", "limit=1"))
-    _install_stub(worker, "chemrefine", 'echo started >> "$HOME/calls"\nexec /bin/sleep 5\n')
+    # SECONDS has whole-second resolution. Give the first command time to
+    # start even when setup crosses a tick on a loaded CI runner.
+    script.write_text(script.read_text().replace("limit=600", "limit=3"))
+    _install_stub(worker, "chemrefine", 'echo started >> "$HOME/calls"\nexec /bin/sleep 7\n')
     assert _run(worker).returncode == 1
     assert (worker.parent / "calls").read_text().splitlines() == ["started"]
     for job in worker.glob("0*"):
         assert (job / "status").read_text() == "124\n"
+        assert not (job / "success").exists()
+
+
+def test_deadline_exhausted_before_first_assignment_starts(worker):
+    """Setup can consume the entire allowance. No invocation is permitted at that point."""
+    _write(worker, image_id="ami-1234")
+    script = worker / "chemrefine-worker.sh"
+    script.write_text(script.read_text().replace("SECONDS=0", "SECONDS=600"))
+    _install_stub(worker, "chemrefine", 'echo started >> "$HOME/calls"\n')
+    assert _run(worker).returncode == 1
+    assert not (worker.parent / "calls").exists()
+    for job in worker.glob("0*"):
+        assert (job / "status").read_text() == "124\n"
+        assert "Worker time limit reached" in (job / "run.log").read_text()
         assert not (job / "success").exists()
 
 
