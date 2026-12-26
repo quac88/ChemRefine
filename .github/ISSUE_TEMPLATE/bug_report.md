@@ -1,34 +1,30 @@
 ---
 name: Bug report
-about: Report something that isn't working as expected
+about: Describe a reproducible ChemRefine problem with public or synthetic data
 title: "[bug] "
 labels: bug
 ---
 
-**Describe the bug**
-A clear description of what went wrong.
+If this involves security or private research data, use the private process
+in SECURITY.md. Do not post credentials, connection strings, account details,
+absolute paths, raw logs, structures or unpublished results.
 
-**To reproduce**
-The command and the relevant `input.yaml` (trimmed):
+**Build and system**
 
-```bash
-chemrefine run input.yaml -v
-```
+Give the desktop build, edition, OS and processor family shown in Host
+details and Tools. For the CLI, include the package and Python versions.
 
-```yaml
-# input.yaml (trimmed to the failing step)
-```
+**What did you do?**
 
-**Expected behaviour**
-What you expected to happen.
+List the controls or commands in order. Identify a bundled example that
+demonstrates the issue or describe the smallest synthetic input.
 
-**Environment**
-- ChemRefine version (`chemrefine --version`):
-- Python version:
-- OS / cluster:
-- Engine (and backend/model, if any):
-- Running under SLURM or locally (`dispatch:`)?
+**What happened and what did you expect?**
 
-**Logs / output**
-Paste the error and relevant log lines (re-run with `-v` for debug logging).
-`chemrefine run input.yaml --dry-run` output is often useful too.
+Include the first safe error message. If a launch was interrupted, report
+the last state you saw. Avoid repeating a paid or queued action for a report.
+
+**Optional diagnostics**
+
+Tools → Diagnostics shows the full local report before saving. Share only
+fields you inspected and are allowed to disclose.

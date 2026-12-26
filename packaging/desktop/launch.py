@@ -178,6 +178,52 @@ def self_test(exe: Path, workspace: Path) -> None:
         == workflow.model_dump(mode="json"),
         "Project data changed",
     )
+    # The native installer must exercise the desktop-only controls in an empty home.
+    from chemrefine import cloud_controls, project_backup
+    from chemrefine.gui import diagnostics, molecules, trust
+
+    parsed = molecules.handle(
+        {"action": "read", "format": "xyz", "text": workflows.water_inputs()["step1.xyz"]}
+    )["frames"][0]
+    study = molecules.handle(
+        {
+            "action": "study",
+            "goal": "energy",
+            "folder": str(workspace / "New molecule"),
+            "frames": [{"symbols": parsed["symbols"], "positions": parsed["positions"]}],
+            "charge": 0,
+            "multiplicity": 1,
+            "confirm": True,
+        }
+    )
+    decision = trust.Reviews()
+    request = {"config_path": study["path"], "compute_profile": None, "action": "run"}
+    review = decision.preview(request)
+    check(review["steps"] == 1 and review["dispatch"] == "local", "Invalid guided study")
+    decision.consume(request, review["ticket"])
+    check(not cloud_controls.assess()["active"], "Unexpected cloud activity")
+    snapshot = project_backup.backup(
+        project_backup.operator(False), "lab", "local", workspace / "snapshot"
+    )
+    restored = project_backup.restore(
+        project_backup.operator(False),
+        workspace / "snapshot",
+        "restored",
+        "local",
+        snapshot["digest"],
+    )
+    check(
+        restored["records"] == 1
+        and project.call("get", project="restored", revision=workflow.revision)["document"]
+        == workflow.model_dump(mode="json"),
+        "Restored workflow did not match",
+    )
+    report = diagnostics.Session().handle({"action": "preview"})["preview"]
+    check(
+        json.loads(report)["desktop"]["revision"] == info["revision"]
+        and str(workspace) not in report,
+        "Unexpected diagnostic fields",
+    )
     with serve.desktop_session(browser=False) as (address, _):
         link = urlsplit(address)
         connection = http.client.HTTPConnection("127.0.0.1", link.port, timeout=10)

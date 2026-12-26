@@ -16,7 +16,7 @@ DEFAULT_ENGINES = frozenset({"pyscf"})
 DEFAULT_SOFTWARE = "ChemRefine with PySCF"
 _SCRIPT = "chemrefine-worker.sh"
 _ARCHIVE = (
-    "https://github.com/quac88/ChemRefine/archive/63685b7d2593167b4930edfed55f64b51747822c.zip"
+    "https://github.com/quac88/ChemRefine/archive/2dffdfdcc22f41217579adaad6d0e7d69be23bcd.zip"
 )
 
 # Keep installation inside the timed job. A failure in SkyPilot's setup phase can

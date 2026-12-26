@@ -141,3 +141,27 @@ def test_two_coordinators_commit_and_distribute_one_release(isolated_postgres, t
         with pytest.raises(ConfigError):
             teams[1].call("bob", "get", project=project, revision=result.revision)
         assert len(owner("search")["records"]) == 4
+
+        # A storage operator can move a coherent snapshot to a fresh namespace.
+        from chemrefine import project_backup
+
+        backup_root = tmp_path / "roundtrip"
+        stats = owner("usage")
+        assert stats["bytes"] > trajectory.stat().st_size
+        owner("limit", size=stats["bytes"])
+        row = project_backup.backup(teams[0], project, "alice", backup_root)
+        assert row["records"] == 4
+        project_backup.restore(
+            teams[1], backup_root, "recovered", "alice", row["digest"], preserve_access=True
+        )
+        saved = teams[0].call("alice", "get", project="recovered", revision=artifact.revision)
+        assert saved["document"] == artifact.model_dump(mode="json")
+        assert teams[1].call("alice", "usage", project="recovered")["bytes"] == stats["bytes"]
+        assert (
+            teams[0].call("alice", "audit", project="recovered")["events"][0]["action"] == "restore"
+        )
+        with pytest.raises(ConfigError):
+            teams[1].call("bob", "get", project="recovered", revision=result.revision)
+        rebuilt = tmp_path / "roundtrip.npy"
+        team_objects.download(payload, lambda key: objects.get("recovered", key), rebuilt)
+        assert rebuilt.read_bytes() == trajectory.read_bytes()

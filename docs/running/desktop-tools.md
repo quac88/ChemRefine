@@ -127,3 +127,21 @@ projects, databases and workers are separate from the installation.
 The desktop does not silently replace a running application. Restoring an
 installer does not reverse changes to scientific data or independently
 administered databases.
+
+## Prepare a support report
+
+Choose **Tools → Diagnostics → Preview report**. Review the entire JSON, then
+choose an existing destination and **Save private JSON**. A preview is good for
+one export within 15 minutes. The desktop writes a new file with restricted
+permissions and displays its location. No support request or upload occurs.
+
+The report uses a fixed set of build identifiers, runtime and library versions,
+capability flags, CPU count, a free-space range and aggregate counts for
+connections, engines, local job states and worker setup stages. It excludes
+raw command output, paths, machine and user names, connection labels, tokens,
+journal text, structures and results. A damaged inventory is marked unavailable.
+The GPU utility flag means a command was found. It does not test a device.
+
+Tell the distributor which view and controls you used and the first safe error.
+Only share fields you have reviewed. Keep private data and security reports
+out of public issues. Never rerun a paid job solely to generate a report.

@@ -7,7 +7,7 @@ import secrets
 from typing import TYPE_CHECKING, Annotated, Any, Literal, Self
 
 from flask import Blueprint, Response, current_app, request
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 from chemrefine import compute
 from chemrefine.catalog import Catalog, default_root
@@ -56,6 +56,10 @@ class _Connection(_Fields):
         """Connect only when the user visits Projects or explicitly selects the team service."""
         from chemrefine.team_client import connect
 
+        if self.remote and current_app.config["CHEMREFINE_DESKTOP"]:
+            from chemrefine.team_connection import desktop_client
+
+            return desktop_client()
         return connect(remote=self.remote)
 
 
@@ -136,12 +140,34 @@ class _Visibility(_Fields):
     revision: Digest
 
 
+class _Member(_Fields):
+    """Only an owner can change membership."""
+
+    kind: Literal["grant", "revoke"]
+    user: _Slug
+    role: Literal["maintainer", "contributor", "viewer"] | None = None
+
+    @model_validator(mode="after")
+    def assignment(self) -> Self:
+        """Reject incomplete grants before any connection."""
+        if (self.kind == "grant") != (self.role is not None):
+            raise ValueError("Use a role only to grant access.")
+        return self
+
+
+class _Quota(_Fields):
+    """An explicit total reservation limit in bytes, or zero for unlimited."""
+
+    kind: Literal["limit"]
+    size: int = Field(ge=0, le=2**53 - 1)
+
+
 class _Proposal(_Project):
     """A closed set of selectors. Documents and service approvals stay server-side."""
 
-    change: _Create | _Workflow | _SavedWorkflow | _Result | _Dataset | _Visibility = Field(
-        discriminator="kind"
-    )
+    change: (
+        _Create | _Workflow | _SavedWorkflow | _Result | _Dataset | _Visibility | _Member | _Quota
+    ) = Field(discriminator="kind")
 
 
 class _Confirmation(_Proposal):
@@ -218,6 +244,28 @@ def _prepare(args: _Proposal, client: Client) -> tuple[dict[str, Any], str, dict
     if role not in ("owner", "maintainer", "contributor"):
         raise ConfigError("This project requires write access.")
     review["role"] = role
+    if isinstance(change, (_Member, _Quota)):
+        if role != "owner":
+            raise ConfigError("Only the project owner can change this policy.")
+        if isinstance(change, _Quota):
+            usage = client.call("usage", project=args.project)
+            if change.size and change.size < usage["bytes"]:
+                raise ConfigError("The limit is smaller than the reserved storage.")
+            review.update(usage=usage, size=change.size)
+            return review, "limit", {"size": change.size}
+        previous = {
+            r["user"]: r["role"] for r in client.call("members", project=args.project)["members"]
+        }
+        if previous.get(change.user) == "owner" or (
+            change.kind == "revoke" and change.user not in previous
+        ):
+            raise ConfigError("Review this project member and role.")
+        review.update(user=change.user, prior=previous.get(change.user), authority=change.role)
+        return (
+            review,
+            change.kind,
+            {"user": change.user, **({"role": change.role} if change.role else {})},
+        )
     if isinstance(change, _Visibility):
         if role == "contributor":
             raise ConfigError("Only a maintainer or owner can change project visibility.")
@@ -296,3 +344,20 @@ def review_change() -> dict[str, Any]:
 def confirm_change() -> dict[str, Any]:
     """Perform exactly one explicitly approved project operation."""
     return _action(_Confirmation.read())
+
+
+@routes.post("/management")
+def management() -> dict[str, Any]:
+    """Read permissions, recent events, storage and backup controls on explicit request."""
+    args = _Project.read()
+    client = args.client()
+    data = {
+        **client.call("members", project=args.project),
+        **client.call("usage", project=args.project),
+        **client.call("audit", project=args.project, limit=25),
+    }
+    if not args.remote and current_app.config["CHEMREFINE_DESKTOP"]:
+        from chemrefine.project_backup import operator, policy
+
+        data["backups"] = policy(operator(False), args.project)
+    return data

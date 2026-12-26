@@ -8,6 +8,7 @@ recovery remain independent of this module.
 from __future__ import annotations
 
 import base64
+import hashlib
 import json
 import re
 import time
@@ -20,7 +21,7 @@ from typing import Annotated, Any, Literal, Self
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, model_validator
 
 from chemrefine.catalog_models import Producer, canonical, digest
-from chemrefine.errors import CacheError, ConfigError
+from chemrefine.errors import CacheError, ChemRefineError, ConfigError
 from chemrefine.team_objects import CHUNK_BYTES, LocalObjects, Objects, Payload, verify
 from chemrefine.team_records import Dataset, Edge, Member, Result, Workflow
 from chemrefine.team_store import Database, Session
@@ -274,6 +275,41 @@ class _Project:
         return {"approval": digest(policy), "records": graph["nodes"], "audience": audience}
 
 
+def index_record(
+    db: Session, project: str, doc: Document, creator: str, created: float, parts: list[str]
+) -> None:
+    """Build the relational index from immutable verified content, including during recovery."""
+    revision = doc.revision
+    terms = " ".join((revision, doc.key, doc.version, doc.title, doc.keywords())).casefold()
+    db.execute(
+        "INSERT INTO cr_records VALUES(?,?,?,?,?,?,?,?,?,?)",
+        project,
+        revision,
+        doc.kind,
+        doc.key,
+        doc.version,
+        doc.title,
+        creator,
+        created,
+        terms,
+        json.dumps(parts),
+    )
+
+
+def index_edges(db: Session, project: str, doc: Document) -> None:
+    """Install only relationships and chunk references declared in the verified record."""
+    revision = doc.revision
+    db.many(
+        "INSERT INTO cr_edges VALUES(?,?,?,?,?,?)",
+        [(project, revision, e.target, e.role, e.ordinal, e.coefficient) for e in doc.edges()],
+    )
+    if isinstance(doc, Artifact):
+        db.many(
+            "INSERT INTO cr_chunks VALUES(?,?,?,?)",
+            [(project, revision, i, key) for i, key in enumerate(doc.payload.chunks)],
+        )
+
+
 class Team:
     """Trusted API for a single workstation or authenticated service process."""
 
@@ -298,6 +334,20 @@ class Team:
             yield _Project(db, project, actor, role, generation)
 
     def call(self, actor: str, action: str, **fields: Any) -> _Row:
+        """A backup error after commit is never reported as a failed submission."""
+        from chemrefine.project_backup import checkpoint
+
+        response = self._dispatch(actor, action, **fields)
+        if action in ("put", "grant", "revoke", "publish", "withdraw", "limit"):
+            try:
+                checkpoint(self, fields["project"])
+            except (OSError, ChemRefineError, ValueError, TypeError):
+                response["backup_warning"] = (
+                    "Change saved. Last backup could not be verified. Check project storage."
+                )
+        return response
+
+    def _dispatch(self, actor: str, action: str, **fields: Any) -> _Row:
         """Dispatch only listed operations. Actor comes from the trusted transport."""
         try:
             _name(actor)
@@ -326,6 +376,8 @@ class Team:
                     db.execute("INSERT INTO cr_members VALUES(?,?,'owner')", project, actor)
                     _Project(db, project, actor, "owner", 0).event("create", project)
                 return {"project": project, "role": "owner"}
+            if action in ("usage", "limit"):
+                return self._capacity(project, actor, action, **fields)
             if action == "put":
                 return self._put(project, actor, **fields)
             if action == "stage":
@@ -338,6 +390,49 @@ class Team:
                 return self._control(scope, action, **fields)
         except (ValueError, TypeError, KeyError, OverflowError, RecursionError):
             raise ConfigError("Invalid project operation or arguments.") from None
+
+    def _capacity(self, project: str, actor: str, action: str, *, size: int | None = None) -> _Row:
+        """Backfill legacy object sizes without holding a database lock during object I/O."""
+        with self._project(project, actor) as s:
+            s.manage()
+            if action == "limit":
+                _require(
+                    s.role == "owner" and type(size) is int and 0 <= size <= 2**53 - 1,
+                    "Only the owner can set a nonnegative storage limit.",
+                )
+            known = {
+                row[0]
+                for row in s.db.execute("SELECT digest FROM cr_storage WHERE project=?", project)
+            }
+            refs = {
+                row[0]
+                for row in s.db.execute(
+                    "SELECT digest FROM cr_chunks WHERE project=? UNION "
+                    "SELECT digest FROM cr_receipts WHERE project=?",
+                    project,
+                    project,
+                )
+            }
+            for row in s.db.execute("SELECT blocks FROM cr_records WHERE project=?", project):
+                refs.update(json.loads(row[0]))
+        missing = {ref: len(self.objects.get(project, ref)) for ref in refs - known}
+        with self._project(project, actor, s.generation) as current:
+            if missing:
+                current.db.reserve(project, missing)
+            result = current.db.capacity(project)
+            if action == "limit":
+                _require(
+                    not size or size >= result["bytes"], "Limit is below the reserved storage."
+                )
+                current.db.execute(
+                    "INSERT INTO cr_limits VALUES(?,?) ON CONFLICT(project) "
+                    "DO UPDATE SET bytes_limit=excluded.bytes_limit",
+                    project,
+                    size,
+                )
+                current.event("limit", project, str(size), policy=True)
+                result = current.db.capacity(project)
+            return dict(result)
 
     def _control(
         self,
@@ -476,9 +571,12 @@ class Team:
 
     def _stage(self, project: str, actor: str, data: str) -> _Row:
         """Issue proof of upload only after a verified write in the caller's project."""
+        body = base64.b64decode(data, validate=True)
+        _require(0 < len(body) <= CHUNK_BYTES, "Invalid block size.")
         with self._project(project, actor) as s:
             s.edit()
-        key = self.objects.put(project, base64.b64decode(data, validate=True))
+            s.db.reserve(project, {hashlib.sha256(body).hexdigest(): len(body)})
+        key = self.objects.put(project, body)
         with self._project(project, actor, s.generation) as current:
             current.db.execute(
                 "INSERT INTO cr_receipts VALUES(?,?,?) ON CONFLICT DO NOTHING", project, actor, key
@@ -536,6 +634,15 @@ class Team:
         if isinstance(doc, Artifact):
             verify(doc.payload, lambda key: self.objects.get(project, key))
         data = canonical(doc.model_dump(mode="json"))
+        with self._project(project, actor, s.generation) as storage:
+            storage.db.reserve(
+                project,
+                {
+                    hashlib.sha256(block).hexdigest(): len(block)
+                    for i in range(0, len(data), CHUNK_BYTES)
+                    for block in [data[i : i + CHUNK_BYTES]]
+                },
+            )
         parts = [
             self.objects.put(project, data[i : i + CHUNK_BYTES])
             for i in range(0, len(data), CHUNK_BYTES)
@@ -554,28 +661,7 @@ class Team:
                 _require(existing[0] == revision, "Record version conflict. Choose a new version.")
                 current.lookup(revision)
                 return {"created": False, "revision": revision}
-            terms = " ".join((revision, doc.key, doc.version, doc.title, doc.keywords())).casefold()
-            db.execute(
-                "INSERT INTO cr_records VALUES(?,?,?,?,?,?,?,?,?,?)",
-                project,
-                revision,
-                doc.kind,
-                doc.key,
-                doc.version,
-                doc.title,
-                actor,
-                time.time(),
-                terms,
-                json.dumps(parts),
-            )
-            db.many(
-                "INSERT INTO cr_edges VALUES(?,?,?,?,?,?)",
-                [(project, revision, e.target, e.role, e.ordinal, e.coefficient) for e in edges],
-            )
-            if isinstance(doc, Artifact):
-                db.many(
-                    "INSERT INTO cr_chunks VALUES(?,?,?,?)",
-                    [(project, revision, i, key) for i, key in enumerate(doc.payload.chunks)],
-                )
+            index_record(db, project, doc, actor, time.time(), parts)
+            index_edges(db, project, doc)
             current.event("put", revision, doc.kind)
         return {"created": True, "revision": revision}

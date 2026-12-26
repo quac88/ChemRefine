@@ -186,6 +186,7 @@ nav:
       - Installing engines & backends: engines/installing.md
   - Running a workflow:
       - Command line: running/cli.md
+      - Prepare a desktop study: running/studies.md
       - Desktop jobs and tools: running/desktop-tools.md
       - Compute profiles: running/compute.md
       - SSH workstations and VMs: running/remote.md

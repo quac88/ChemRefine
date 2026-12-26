@@ -66,6 +66,32 @@ CREATE TABLE IF NOT EXISTS cr_events (
 """
 
 
+_CAPACITY = """
+CREATE TABLE IF NOT EXISTS cr_limits (
+ project TEXT PRIMARY KEY REFERENCES cr_projects, bytes_limit BIGINT NOT NULL CHECK(bytes_limit>=0)
+);
+CREATE TABLE IF NOT EXISTS cr_storage (
+ project TEXT NOT NULL REFERENCES cr_projects, digest TEXT NOT NULL,
+ size_bytes BIGINT NOT NULL CHECK(size_bytes>0), PRIMARY KEY(project,digest)
+);
+INSERT INTO cr_extensions VALUES('capacity',1) ON CONFLICT DO NOTHING
+"""
+
+
+def _migrate(session: Session) -> None:
+    """Install additive storage accounting in the same transaction as the base schema."""
+    session.execute(
+        "CREATE TABLE IF NOT EXISTS cr_extensions (feature TEXT PRIMARY "
+        "KEY, version INTEGER NOT NULL)"
+    )
+    current = list(session.execute("SELECT version FROM cr_extensions WHERE feature='capacity'"))
+    if not current:
+        for statement in _CAPACITY.strip().split(";"):
+            session.execute(statement)
+    elif current[0][0] != 1:
+        raise ConfigError("Unsupported storage accounting version.")
+
+
 class Session:
     """Bind parameters in the driver's native format. Never format a supplied value into SQL."""
 
@@ -82,6 +108,26 @@ class Session:
         """Insert large ordered edge lists and payload chunk maps efficiently."""
         with closing(self.db.cursor()) as cursor:
             cursor.executemany(sql.replace("?", "%s") if self.postgres else sql, args)
+
+    def capacity(self, project: str) -> dict[str, int]:
+        """Count unique stored or reserved bytes, including staged transfers."""
+        size, count = self.execute(
+            "SELECT COALESCE(SUM(size_bytes),0), COUNT(*) FROM cr_storage WHERE project=?", project
+        ).fetchone()
+        limit = self.execute(
+            "SELECT bytes_limit FROM cr_limits WHERE project=?", project
+        ).fetchone()
+        return {"bytes": int(size), "objects": count, "limit": int(limit[0]) if limit else 0}
+
+    def reserve(self, project: str, items: dict[str, int]) -> None:
+        """Reserve only new blocks under the project lock, rolling back on quota failure."""
+        self.many(
+            "INSERT INTO cr_storage VALUES(?,?,?) ON CONFLICT DO NOTHING",
+            [(project, key, size) for key, size in items.items()],
+        )
+        result = self.capacity(project)
+        if result["limit"] and result["bytes"] > result["limit"]:
+            raise ConfigError("Project storage limit exceeded. Ask the owner to review usage.")
 
     def member(self, project: str, actor: str) -> tuple[str, int]:
         """Serialize access checks with grants and withdrawals, including after transfers."""
@@ -118,6 +164,7 @@ class Database:
                 1,
             ):
                 raise ConfigError("Unsupported project database version.")
+            _migrate(session)
 
     @staticmethod
     def _initialize_directory(root: Path) -> None:

@@ -52,10 +52,18 @@ def main() -> None:
                 def select(label: str) -> None:
                     """Activate only visible, named controls in the isolated test window."""
                     stage[0] = label
-                    window.evaluate_js(
-                        "Array.from(document.querySelectorAll('button'))"
-                        f".find(b=>b.offsetWidth && b.innerText.trim()==='{label}').click();true"
-                    )
+                    # A tab can change before Alpine has made its controls visible.
+                    # Poll for readiness and click at most once in the same UI task.
+                    for _ in range(150):
+                        if window.evaluate_js(
+                            "(()=>{const item=Array.from(document.querySelectorAll('button'))"
+                            ".find(b=>b.offsetWidth && !b.disabled && "
+                            f"b.innerText.trim()==='{label}');"
+                            "if(!item)return false;item.click();return true;})()"
+                        ):
+                            return
+                        time.sleep(0.1)
+                    raise RuntimeError(f"Missing enabled control {label}.")
 
                 def wait_for(label: str) -> None:
                     """Allow the desktop's authenticated API to respond."""
@@ -75,6 +83,14 @@ def main() -> None:
                             "document.body.innerText.includes('Projects') && "
                             "location.search === '' && location.hash === ''"
                         ):
+                            wait_for("Start a study")
+                            select("Prepare molecule")
+                            select("Load water")
+                            wait_for("parity consistent")
+                            select("Builder")
+                            select("Workflow map")
+                            wait_for("Choose a role")
+                            select("Done")
                             window.evaluate_js(
                                 """Array.from(document.querySelectorAll('.workspace-nav button'))
                                 .find(b=>b.textContent.trim()==='Compute').click();true"""
@@ -96,6 +112,14 @@ def main() -> None:
                                         wait_for("8 of 8 checks passed")
                                         select("Updates")
                                         wait_for("Check for updates")
+                                        select("Diagnostics")
+                                        select("Preview report")
+                                        wait_for("chemrefine.support/1")
+                                        select("Cloud")
+                                        select("Review limits")
+                                        wait_for("Open estimates")
+                                        select("Projects")
+                                        wait_for("Restore a snapshot")
                                     ready.append(True)
                                     break
                                 time.sleep(0.1)

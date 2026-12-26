@@ -10,7 +10,7 @@ executing the workflow, launching a worker or submitting a hardware job.
   GUI. It uses the same local identity as the team CLI. This is the default
   every time you enter Projects.
 - **Team service** contacts the configured service as the identity shown
-  beside the project selector. The administrator sets `CHEMREFINE_TEAM_URL`
+  beside the project selector. An administrator can set `CHEMREFINE_TEAM_URL`
   and `CHEMREFINE_TEAM_TOKEN_FILE` in the GUI process's environment. The latter
   names a private file by absolute path. Keep its contents out of the browser
   and workflow files. If the service is unavailable, the request fails.
@@ -43,8 +43,9 @@ the GUI, review the action again.
 
 Registering a record is separate from publishing it. The creator, owners and
 maintainers can inspect drafts. See [Project records](team-records.md) for
-version rules. Use the CLI for custom workflow files, membership changes,
-individual grants and [large artifacts](team-objects.md).
+version rules. Use **Register saved plan** for a working directory.
+The desktop also offers membership changes. The CLI supports individual
+publication grants and [large artifacts](team-objects.md).
 
 ## Build a dataset in a particular order
 
@@ -80,3 +81,50 @@ readers**.
 Use **Review withdrawal** on the directly published version to remove that
 publication. Other publications and individual grants can still provide
 access to the same records. Previously copied data remains with its recipients.
+
+## Connect a lab from the desktop
+
+Open **Projects → Team connection**. Use the HTTPS service origin supplied
+by your lab and its project token. Confirm the host before choosing **Verify
+and link**. Loopback development services can use HTTP. A forwarded browser
+cannot add a token. The desktop verifies the identity and stores the token
+in the operating system credential store. The configuration file contains
+the origin. Administrator settings take precedence.
+
+Choose **Team service** and check the displayed identity. **Forget connection**
+removes the local credential. Revoke access at the service if needed. An
+unavailable team service does not affect execution records in Jobs.
+
+## Manage and reproduce a version
+
+In **Access & storage**, owners can review grants, role changes and revocations
+for a member ID. Owners and maintainers can inspect members, recent audit events
+and unique bytes reserved. A zero byte limit means unlimited. Confirm the target
+project, member and access level before applying a change.
+
+Use **Pin for comparison** and choose another record of the same kind.
+**Compare versions** lists changed fields and, for workflows, files with
+different contents. **Reproduce in Builder…** copies a specific workflow,
+or the workflow pinned to a result, into a new `study-` folder under the
+chosen parent. The app verifies the revision again before writing.
+Check any linked external data, engine versions, executable paths and
+templates before running. Opening a copy neither executes a workflow nor
+proves that a past result can be reproduced with the installed software.
+
+## Restore a private copy
+
+1. In **Local projects**, select the project and **Back up project…**.
+   Choose a parent folder for a new private snapshot. Keep the snapshot
+   and a separate record of its digest on trusted storage.
+2. For managed restore points, choose **Access & storage** and keep
+   between 1 and 30 copies. Zero pauses creation and preserves existing
+   restore points. A backup warning after a change means the change was
+   saved. Inspect it before retrying.
+3. Select **Restore a snapshot…**, choose the folder containing
+   `project.json` and compare the verified digest with your own record.
+   Enter a different, unused project ID. **Restore private copy** keeps
+   the original project intact and grants access only to the local owner.
+4. Compare revision IDs and inspect an important workflow. A restore
+   does not recreate live scheduler jobs, provider credentials or engine
+   installations. See [storage administration](team.md#storage-and-recovery)
+   for backups on the coordinator.

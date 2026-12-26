@@ -210,7 +210,7 @@ def runs() -> dict[str, Any]:
     return {"runs": cloud_run.recent()}
 
 
-def _private_body() -> dict[str, Any]:
+def _private_body(limit: int = 16384) -> dict[str, Any]:
     """Only an authenticated, same-origin desktop session can send provider keys."""
     if (
         not current_app.config["CHEMREFINE_DESKTOP"]
@@ -218,7 +218,7 @@ def _private_body() -> dict[str, Any]:
         or not request.host.startswith("127.0.0.1:")
         or request.origin != f"http://{request.host}"
         or request.mimetype != "application/json"
-        or not 0 < (request.content_length or 0) <= 16384
+        or not 0 < (request.content_length or 0) <= limit
     ):
         raise ConfigError("Use the local ChemRefine desktop to connect an account.")
     return compute.decode_object(request.get_data(cache=False))
@@ -342,3 +342,42 @@ def desktop_tools() -> dict[str, Any]:
     body = _private_body()
     result: dict[str, Any] = current_app.extensions["desktop_tools"].request(body)
     return result
+
+
+@routes.post("/team-link")
+def team_link() -> dict[str, Any]:
+    """Keep account linking on the native, same-origin loopback session."""
+    from chemrefine.team_connection import configure
+
+    return configure(_private_body())
+
+
+@routes.post("/project-tools")
+def project_tools() -> dict[str, Any]:
+    """Never permit a coordinator client to select a path on the service."""
+    from chemrefine.gui.project_tools import handle
+
+    return handle(_private_body())
+
+
+@routes.post("/cloud-controls")
+def cloud_controls() -> dict[str, Any]:
+    """Expose resource reconciliation only on the native loopback session."""
+    from chemrefine.cloud_controls import control
+
+    return control(_private_body())
+
+
+@routes.post("/diagnostics")
+def diagnostics() -> dict[str, Any]:
+    """Preview and write only an allowlisted report from this local desktop."""
+    result: dict[str, Any] = current_app.extensions["diagnostics"].handle(_private_body())
+    return result
+
+
+@routes.post("/molecules")
+def molecules() -> dict[str, Any]:
+    """Only accept bounded uploads through the authenticated desktop session."""
+    from chemrefine.gui.molecules import handle
+
+    return handle(_private_body(6 * 1024 * 1024))
