@@ -17,6 +17,7 @@ from typing import Any
 SOURCE = "sterling-group/ChemRefine"
 BRANCH = "feat/quac-desktop"
 FORK = "quac88/ChemRefine"
+BUILD_PATTERN = r"[0-9]+\.[0-9]+\.[0-9]+(?:(?:\.dev|a|b|rc|\.post)[0-9]+)?-r[0-9]+"
 TARGETS = {
     "windows-x86_64": ("exe",),
     "macos-arm64": ("dmg",),
@@ -67,6 +68,9 @@ def select(root: Path, requested: str, number: str) -> dict[str, str]:
     helper = git(root, "show", sha + ":packaging/desktop/portable_worker.py")
     if "QUAC_DESKTOP_BUILD_NUMBER" not in helper:
         raise ValueError("This commit predates the QUAC fork build format")
+    bundle = git(root, "show", sha + ":packaging/desktop/bundle.py")
+    if "QUAC_PREVIEW_PUBLIC_KEY" not in bundle:
+        raise ValueError("Choose a revision that embeds the QUAC preview update key.")
     n = checked(number, r"[1-9][0-9]{0,8}", "workflow run number")
     return {
         "revision": sha,
@@ -81,6 +85,9 @@ def select(root: Path, requested: str, number: str) -> dict[str, str]:
 
 def resolve() -> None:
     """Resolve the fixed branch once, using a bare repository without a worktree."""
+    public_key = checked(
+        os.environ.get("QUAC_PREVIEW_PUBLIC_KEY", ""), "[a-f0-9]{64}", "preview public key"
+    )
     requested = os.environ["REQUESTED_REVISION"]
     if requested:
         revision(requested)
@@ -91,6 +98,8 @@ def resolve() -> None:
         ref = "refs/heads/" + BRANCH
         git(root, "fetch", "--no-tags", "--filter=blob:none", "sterling", f"{ref}:{ref}")
         values = select(root, requested, os.environ["GITHUB_RUN_NUMBER"])
+    # Pin a single verification key across all platforms and any publish-only rerun.
+    values["preview_public_key"] = public_key
     if os.environ["PUBLISH"] == "true" and git(
         Path.cwd(), "ls-remote", "--refs", "origin", "refs/tags/" + values["tag"]
     ):
@@ -136,9 +145,7 @@ def artifact(folder: Path, name: str, limit: int) -> Path:
 def prepare(root: Path, output: Path, env: dict[str, str]) -> None:
     """Rebuild the allowlist from trusted outputs and hash the exact payload."""
     sha = revision(env["SOURCE_SHA"])
-    version = checked(
-        env["BUILD"], r"[0-9]+\.[0-9]+\.[0-9]+(?:(?:\.dev|a|b|rc|\.post)[0-9]+)?-r[0-9]+", "build"
-    )
+    version = checked(env["BUILD"], BUILD_PATTERN, "build")
     controller = revision(env["GITHUB_SHA"])
     run = checked(env["GITHUB_RUN_ID"], "[1-9][0-9]*", "run ID")
     attempt = checked(env["GITHUB_RUN_ATTEMPT"], "[1-9][0-9]*", "attempt")
@@ -183,10 +190,80 @@ def prepare(root: Path, output: Path, env: dict[str, str]) -> None:
     )
 
 
+def sign_preview(
+    folder: Path, *, source_sha: str, build: str, checksums: str, public_key: str, seed: str
+) -> None:
+    """Sign only the five verified installers with the key embedded in this run's apps."""
+    from nacl.signing import SigningKey
+
+    sha = revision(source_sha)
+    checked(build, BUILD_PATTERN, "build")
+    checked(checksums, "[a-f0-9]{64}", "checksum inventory digest")
+    checked(public_key, "[a-f0-9]{64}", "preview public key")
+    checked(seed, "[a-f0-9]{64}", "protected preview signing seed")
+    signer = SigningKey(bytes.fromhex(seed))
+    if signer.verify_key.encode().hex() != public_key:
+        raise ValueError("The protected signing key does not match the packaged public key.")
+
+    installers = {
+        f"ChemRefine-{build}-main-{target}.{ext}"
+        for target, extensions in TARGETS.items()
+        for ext in extensions
+    }
+    marker = f"sterling-source-{sha}.json"
+    files = installers | {marker, "desktop-dependencies.json"}
+    if folder.is_symlink() or {p.name for p in folder.iterdir()} != files | {"SHA256SUMS"}:
+        raise ValueError("Unexpected preview asset set.")
+    sums = artifact(folder, "SHA256SUMS", 8192)
+    if digest(sums) != checksums:
+        raise ValueError("The verified checksum inventory changed.")
+
+    # Recompute from immutable inputs, never from fields supplied by the build jobs.
+    entries = {}
+    lines = []
+    for name in sorted(files):
+        path = artifact(folder, name, (1536 if name in installers else 32) * 1024**2)
+        checksum = digest(path)
+        lines.append(f"{checksum}  {name}\n")
+        if name in installers:
+            entries[name] = {"size": path.stat().st_size, "sha256": checksum}
+    if "".join(lines).encode("ascii") != sums.read_bytes():
+        raise ValueError("Preview assets differ from the verified checksum inventory.")
+
+    metadata = {
+        "schema": "chemrefine.desktop/1",
+        "channel": "preview",
+        "edition": "main",
+        "build": build,
+        "revision": sha,
+        "files": entries,
+    }
+    proof = json.dumps(metadata, sort_keys=True, separators=(",", ":")).encode("ascii")
+    signature = signer.sign(proof).signature
+    signer.verify_key.verify(proof, signature)
+    envelope = folder / "desktop-update.json"
+    with envelope.open("x", encoding="ascii") as output:
+        json.dump(
+            {"proof": proof.decode("ascii"), "signature": signature.hex()}, output, sort_keys=True
+        )
+        output.write("\n")
+    lines.append(f"{digest(envelope)}  {envelope.name}\n")
+    sums.write_text("".join(lines), encoding="ascii")
+
+
 if __name__ == "__main__":
     if sys.argv[1:] == ["resolve"]:
         resolve()
     elif sys.argv[1:] == ["prepare"]:
         prepare(Path("received"), Path("preview"), dict(os.environ))
+    elif sys.argv[1:] == ["sign"]:
+        sign_preview(
+            Path("preview"),
+            seed=os.environ.pop("QUAC_PREVIEW_SIGNING_SEED", ""),
+            public_key=os.environ["QUAC_PREVIEW_PUBLIC_KEY"],
+            source_sha=os.environ["SOURCE_SHA"],
+            build=os.environ["BUILD"],
+            checksums=os.environ["CHECKSUMS"],
+        )
     else:
-        raise SystemExit("Expected resolve or prepare")
+        raise SystemExit("Expected resolve, prepare or sign")

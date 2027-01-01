@@ -41,6 +41,7 @@ jobs:
       tag: ${{ steps.resolve.outputs.tag }}
       worker_revision: ${{ steps.resolve.outputs.worker_revision }}
       worker_sha256: ${{ steps.resolve.outputs.worker_sha256 }}
+      preview_public_key: ${{ steps.resolve.outputs.preview_public_key }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -52,6 +53,7 @@ jobs:
         env:
           REQUESTED_REVISION: ${{ inputs.revision }}
           PUBLISH: ${{ inputs.publish }}
+          QUAC_PREVIEW_PUBLIC_KEY: ${{ vars.QUAC_PREVIEW_PUBLIC_KEY }}
         run: python3 -I .github/quac/desktop.py resolve
 
   audit:
@@ -138,6 +140,7 @@ jobs:
       SOURCE_SHA: ${{ needs.source.outputs.revision }}
       BUILD: ${{ needs.source.outputs.build }}
       VERSION: ${{ needs.source.outputs.version }}
+      QUAC_PREVIEW_PUBLIC_KEY: ${{ needs.source.outputs.preview_public_key }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -175,7 +178,7 @@ jobs:
       - name: Verify interpreter and dependency hashes, install offline, run self-test
         shell: python
         run: |
-          import os, pathlib, runpy, subprocess, sys, tomllib
+          import json, os, pathlib, runpy, subprocess, sys, tomllib
           args = os.environ
           root = pathlib.Path(args["RUNNER_TEMP"])
           version = tomllib.loads(pathlib.Path("pyproject.toml").read_text("utf-8"))["project"]["version"]
@@ -190,6 +193,10 @@ jobs:
               "--revision", args["SOURCE_SHA"], "--wheels", "wheels", "--worker-wheels", "worker-wheels",
               "--payload", str(root / "app"), "--cache", str(root / "inputs"),
           ], check=True)
+          identity = json.loads((root / "app" / "manifest.json").read_bytes())
+          if (identity["revision"] != args["SOURCE_SHA"] or
+              identity["update_public_key"] != args["QUAC_PREVIEW_PUBLIC_KEY"]):
+              raise ValueError("The package must embed the selected revision and preview public key")
       - name: Open the private WebKit window and verify the workflow library
         if: runner.os == 'Linux'
         run: timeout 90 xvfb-run -a "$RUNNER_TEMP/app/python/bin/python3" -I -B scripts/desktop_smoke.py --bundled
@@ -283,6 +290,7 @@ jobs:
     if: inputs.publish && github.repository == 'quac88/ChemRefine' && github.ref == 'refs/heads/main'
     needs: [source, verify]
     runs-on: ubuntu-24.04
+    environment: quac-desktop-updates
     timeout-minutes: 15
     concurrency:
       group: quac-release-${{ needs.source.outputs.tag }}
@@ -293,7 +301,29 @@ jobs:
       id-token: write
       attestations: write
     steps:
-      # No source checkout, downloaded executable or source-controlled script runs here.
+      # Only the fork controller and its signing lock enter this checkout.
+      # Never execute Sterling code, installers or scripts from build artifacts.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: quac88/ChemRefine
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          path: controller
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /.github/quac/
+            /packaging/desktop/locks/linux-x86_64.txt
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Verify the fork controller and install the locked signer
+        run: |
+          set -euo pipefail
+          test "$(git -C controller rev-parse HEAD)" = "$GITHUB_SHA"
+          grep -Ei '/(pynacl|cffi|pycparser)-' controller/packaging/desktop/locks/linux-x86_64.txt > "$RUNNER_TEMP/signing.txt"
+          test "$(wc -l < "$RUNNER_TEMP/signing.txt")" -eq 3
+          python -I -m pip --isolated install --no-index --only-binary=:all: --no-deps --require-hashes -r "$RUNNER_TEMP/signing.txt"
+          python -I controller/.github/quac/test_signing.py
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           artifact-ids: ${{ needs.verify.outputs.artifact_id }}
@@ -308,6 +338,21 @@ jobs:
           printf '%s  SHA256SUMS\n' "$CHECKSUMS" | sha256sum --check -
           sha256sum --strict --check SHA256SUMS
           test "$(find . -mindepth 1 | wc -l)" -eq 8
+      - name: Sign the verified update metadata
+        env:
+          QUAC_PREVIEW_SIGNING_SEED: ${{ secrets.QUAC_PREVIEW_SIGNING_SEED }}
+          QUAC_PREVIEW_PUBLIC_KEY: ${{ needs.source.outputs.preview_public_key }}
+          SOURCE_SHA: ${{ needs.source.outputs.revision }}
+          BUILD: ${{ needs.source.outputs.build }}
+          CHECKSUMS: ${{ needs.verify.outputs.checksums }}
+        run: python -I controller/.github/quac/desktop.py sign
+      - name: Check the final installer and signature inventory
+        working-directory: preview
+        run: |
+          set -euo pipefail
+          test -s desktop-update.json
+          test "$(find . -mindepth 1 | wc -l)" -eq 9
+          sha256sum --strict --check SHA256SUMS
       - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
           subject-path: preview/*
@@ -338,7 +383,7 @@ jobs:
           * **Windows x64** — run the EXE and open ChemRefine from the Start menu.
           * **Ubuntu 24.04 x64** — install the DEB or unpack the tar.gz and run ChemRefine.
 
-          These are unsigned previews. macOS builds use ad-hoc signing without Apple notarization. Windows builds lack Authenticode. Your operating system may block them.
+          The app verifies the QUAC update signature in desktop-update.json. macOS builds use ad-hoc signing without Apple notarization. Windows builds lack Authenticode. Your operating system may block installation.
 
           The fork tag and GitHub-generated source archives identify the workflow controller. Use the Sterling source link above for the application code. The sterling-source-$SOURCE_SHA.json file records both revisions, the worker and installer digests. See SHA256SUMS, GitHub attestations and desktop-dependencies.json for verification and any advisory findings.
           EOF

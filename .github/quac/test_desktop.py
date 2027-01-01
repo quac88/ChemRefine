@@ -34,6 +34,7 @@ class Source(unittest.TestCase):
 
     def setUp(self):
         self.helper = "QUAC_DESKTOP_BUILD_NUMBER"
+        self.bundle = "QUAC_PREVIEW_PUBLIC_KEY"
         self.pin = {"revision": WORKER, "sha256": "6" * 64}
         self.existing = ""
         self.fake = patch.object(controller, "git", side_effect=self.git)
@@ -62,6 +63,7 @@ class Source(unittest.TestCase):
                 "pyproject.toml": f'[project]\nversion="{VERSION}"',
                 "packaging/desktop/worker-releases.json": json.dumps({VERSION: {"main": self.pin}}),
                 "packaging/desktop/portable_worker.py": self.helper,
+                "packaging/desktop/bundle.py": self.bundle,
             }[file]
         return self.fail(args)
 
@@ -82,6 +84,11 @@ class Source(unittest.TestCase):
         with self.assertRaises(subprocess.CalledProcessError):
             controller.select(HERE, TIP, "12")
 
+    def test_reject_legacy_build_without_update_key_support(self):
+        self.bundle = ""
+        with self.assertRaisesRegex(ValueError, "preview update key"):
+            controller.select(HERE, TIP, "1")
+
     def test_bad_metadata(self):
         with self.assertRaises(ValueError):
             controller.select(HERE, TIP, "0")
@@ -101,6 +108,7 @@ class Source(unittest.TestCase):
                 "GITHUB_OUTPUT": str(out),
                 "GITHUB_STEP_SUMMARY": str(Path(temp) / "summary"),
                 "GITHUB_RUN_NUMBER": "12",
+                "QUAC_PREVIEW_PUBLIC_KEY": "6" * 64,
                 "PUBLISH": "true",
                 "REQUESTED_REVISION": EARLIER,
             }
@@ -112,6 +120,16 @@ class Source(unittest.TestCase):
                 controller.resolve()
                 self.assertIn("revision=" + EARLIER, out.read_text().splitlines())
                 self.assertIn("build=" + BUILD, out.read_text().splitlines())
+                self.assertIn("preview_public_key=" + "6" * 64, out.read_text().splitlines())
+
+    def test_even_build_only_requires_a_well_formed_key(self):
+        for value in ("", "2" * 63, "g" * 64, "a" * 64 + "\nx=y"):
+            with (
+                self.subTest(value=value),
+                patch.dict(os.environ, QUAC_PREVIEW_PUBLIC_KEY=value, PUBLISH="false"),
+                self.assertRaisesRegex(ValueError, "preview public key"),
+            ):
+                controller.resolve()
 
 
 class Payload(unittest.TestCase):
@@ -204,8 +222,8 @@ class Policy(unittest.TestCase):
         self.assertIn("type: boolean\n        default: false", FLOW)
         self.assertIn("if: inputs.publish && github.repository == 'quac88/ChemRefine'", FLOW)
         self.assertEqual(FLOW.count("github.ref == 'refs/heads/main'"), 2)
-        self.assertNotIn("secrets.", FLOW)
-        self.assertNotIn("environment:", FLOW)
+        self.assertEqual(FLOW.count("environment:"), 1)
+        self.assertIn("environment: quac-desktop-updates", FLOW)
         self.assertNotIn("pypi-publish", FLOW)
 
     def test_pinned_actions_and_isolation(self):
@@ -215,16 +233,43 @@ class Policy(unittest.TestCase):
         self.assertIn("permissions:\n  contents: read", source)
         self.assertNotIn(": write", source)
         self.assertNotIn("GH_TOKEN:", source)
+        self.assertNotIn("secrets.", source)
+        self.assertNotIn("environment:", source)
         self.assertEqual(
             source.count("actions/checkout@"), source.count("persist-credentials: false")
         )
         self.assertEqual(source.count("repository: sterling-group/ChemRefine"), 3)
         self.assertEqual(source.count("ref: ${{ needs.source.outputs.revision }}"), 3)
         self.assertIn("contents: write", publisher)
-        self.assertNotIn("actions/checkout@", publisher)
+        self.assertEqual(publisher.count("actions/checkout@"), 1)
+        self.assertEqual(publisher.count("persist-credentials: false"), 1)
+        self.assertIn("repository: quac88/ChemRefine\n          ref: ${{ github.sha }}", publisher)
+        self.assertNotIn("repository: sterling-group/ChemRefine", publisher)
         self.assertIn("artifact-ids: ${{ needs.verify.outputs.artifact_id }}", publisher)
         self.assertIn('--target "$GITHUB_SHA" --prerelease --latest=false', publisher)
         self.assertEqual(publisher.count("gh release create"), 1)
+
+    def test_signing_secret_scope_and_order(self):
+        package = FLOW.split("\n  package:\n")[1].split("\n  verify:\n")[0]
+        publisher = FLOW.split("\n  publish:\n")[1]
+        public = "QUAC_PREVIEW_PUBLIC_KEY: ${{ needs.source.outputs.preview_public_key }}"
+        self.assertIn("QUAC_PREVIEW_PUBLIC_KEY: ${{ vars.QUAC_PREVIEW_PUBLIC_KEY }}", FLOW)
+        self.assertIn(public, package)
+        self.assertIn('identity["update_public_key"] != args["QUAC_PREVIEW_PUBLIC_KEY"]', package)
+        self.assertIn("environment: quac-desktop-updates", publisher)
+        self.assertEqual(FLOW.count("secrets."), 1)
+        key = "QUAC_PREVIEW_SIGNING_SEED: ${{ secrets.QUAC_PREVIEW_SIGNING_SEED }}"
+        step = next(block for block in publisher.split("\n      - ") if key in block)
+        self.assertIn(public, step)
+        self.assertEqual(
+            step.split("run: ")[1].strip(), "python -I controller/.github/quac/desktop.py sign"
+        )
+        self.assertIn("--no-deps --require-hashes", publisher)
+        self.assertEqual(publisher.count("sha256sum --strict --check SHA256SUMS"), 2)
+        self.assertLess(publisher.index("sha256sum --strict"), publisher.index(key))
+        self.assertLess(publisher.index(key), publisher.rindex("sha256sum --strict"))
+        self.assertLess(publisher.rindex("sha256sum --strict"), publisher.index("actions/attest@"))
+        self.assertLess(publisher.index("actions/attest@"), publisher.index("gh release create"))
 
 
 if __name__ == "__main__":
