@@ -1,0 +1,347 @@
+name: QUAC Desktop
+run-name: QUAC Desktop • ${{ inputs.publish && 'Publish preview' || 'Build only' }} • ${{ inputs.revision || 'branch tip' }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      revision:
+        description: "Full SHA from sterling-group/ChemRefine feat/quac-desktop (blank uses the latest)"
+        required: false
+        default: ""
+        type: string
+      publish:
+        description: Publish tested installers as a prerelease on quac88/ChemRefine
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+env:
+  EDITION: main
+  QUAC_STERLING_SOURCE: "1"
+  QUAC_DESKTOP_BUILD_NUMBER: ${{ github.run_number }}
+  CHEMREFINE_CHANNEL: preview
+  PYTHONUTF8: "1"
+  OPENBLAS_NUM_THREADS: "1"
+  OMP_NUM_THREADS: "1"
+  MKL_NUM_THREADS: "1"
+
+jobs:
+  source:
+    name: Pin the Sterling desktop revision
+    if: github.repository == 'quac88/ChemRefine' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      revision: ${{ steps.resolve.outputs.revision }}
+      branch_tip: ${{ steps.resolve.outputs.branch_tip }}
+      version: ${{ steps.resolve.outputs.version }}
+      build: ${{ steps.resolve.outputs.build }}
+      tag: ${{ steps.resolve.outputs.tag }}
+      worker_revision: ${{ steps.resolve.outputs.worker_revision }}
+      worker_sha256: ${{ steps.resolve.outputs.worker_sha256 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check the release controller offline
+        run: python3 -I .github/quac/test_desktop.py
+      - name: Validate first-parent history and worker release
+        id: resolve
+        env:
+          REQUESTED_REVISION: ${{ inputs.revision }}
+          PUBLISH: ${{ inputs.publish }}
+        run: python3 -I .github/quac/desktop.py resolve
+
+  audit:
+    name: Audit dependencies for this revision
+    needs: source
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: sterling-group/ChemRefine
+          ref: ${{ needs.source.outputs.revision }}
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Check all declared desktop and worker versions
+        env:
+          SOURCE_SHA: ${{ needs.source.outputs.revision }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          python -I -m pip install pip-audit==2.10.1
+          GITHUB_SHA="$SOURCE_SHA" python -I packaging/desktop/audit.py --preview
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: quac-audit
+          path: desktop-dependencies.json
+          if-no-files-found: error
+          retention-days: 14
+
+  worker:
+    name: Reproduce the pinned portable worker
+    needs: source
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: sterling-group/ChemRefine
+          ref: ${{ needs.source.outputs.revision }}
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Rebuild and verify the worker wheel
+        env:
+          SOURCE_SHA: ${{ needs.source.outputs.revision }}
+          WORKER_SHA256: ${{ needs.source.outputs.worker_sha256 }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          python -I -m pip install build==1.6.1 hatchling==1.33.0
+          python -I packaging/desktop/portable_worker.py --edition "$EDITION" --output worker-wheels
+          printf '%s  %s\n' "$WORKER_SHA256" worker-wheels/*.whl | sha256sum --check -
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: quac-worker
+          path: worker-wheels/*.whl
+          if-no-files-found: error
+          retention-days: 7
+
+  package:
+    needs: [source, worker]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-2025
+            target: windows-x86_64
+          - os: macos-15
+            target: macos-arm64
+          - os: macos-15-intel
+            target: macos-x86_64
+          - os: ubuntu-24.04
+            target: linux-x86_64
+    name: Package and install ${{ matrix.target }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    env:
+      TARGET: ${{ matrix.target }}
+      SOURCE_SHA: ${{ needs.source.outputs.revision }}
+      BUILD: ${{ needs.source.outputs.build }}
+      VERSION: ${{ needs.source.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: sterling-group/ChemRefine
+          ref: ${{ needs.source.outputs.revision }}
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: quac-worker
+          path: worker-wheels
+      - name: Install host tools for the GTK build and display test
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb xauth desktop-file-utils python3-gi python3-gi-cairo gir1.2-webkit2-4.1
+      - name: Build the application's wheel from this checkout
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          python -I -m pip install build==1.6.1 hatchling==1.33.0
+          if [[ "$TARGET" == linux-x86_64 && "$EDITION" == main ]]; then
+            export RUSTUP_TOOLCHAIN=1.87.0
+            rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+            python -I -m pip install wheel==0.48.0 maturin==1.17.0
+            python -I rust/packaging/build_candidate.py packages
+            mkdir wheels
+            cp packages/candidate/*.whl packages/pure/*.whl wheels/
+          else
+            python -I -m build --no-isolation --wheel --outdir wheels
+          fi
+      - name: Verify interpreter and dependency hashes, install offline, run self-test
+        shell: python
+        run: |
+          import os, pathlib, runpy, subprocess, sys, tomllib
+          args = os.environ
+          root = pathlib.Path(args["RUNNER_TEMP"])
+          version = tomllib.loads(pathlib.Path("pyproject.toml").read_text("utf-8"))["project"]["version"]
+          build = runpy.run_path("packaging/desktop/portable_worker.py")["release"](args["EDITION"])["build"]
+          with open(args["GITHUB_ENV"], "a", encoding="utf-8") as out:
+              if version != args["VERSION"] or build != args["BUILD"]:
+                  raise ValueError("Unexpected install version or build number")
+              print(f"STEM=ChemRefine-{build}-{args['EDITION']}-{args['TARGET']}", file=out)
+          subprocess.run([
+              sys.executable, "-I", "packaging/desktop/bundle.py",
+              "--target", args["TARGET"], "--edition", args["EDITION"],
+              "--revision", args["SOURCE_SHA"], "--wheels", "wheels", "--worker-wheels", "worker-wheels",
+              "--payload", str(root / "app"), "--cache", str(root / "inputs"),
+          ], check=True)
+      - name: Open the private WebKit window and verify the workflow library
+        if: runner.os == 'Linux'
+        run: timeout 90 xvfb-run -a "$RUNNER_TEMP/app/python/bin/python3" -I -B scripts/desktop_smoke.py --bundled
+      - name: Run the packaged scientific qualification suite (local CPU only)
+        if: runner.os == 'Linux'
+        run: |
+          "$RUNNER_TEMP/app/python/bin/python3" -I -B packaging/desktop/qualify.py \
+            --output "$RUNNER_TEMP/validation" --engine pyscf --engine qiskit
+      - name: Preserve scientific reports
+        if: runner.os == 'Linux'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: scientific-validation
+          path: ${{ runner.temp }}/validation/*.json
+          if-no-files-found: error
+          retention-days: 30
+      - name: Build, install, launch and remove the Windows application
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          ./packaging/desktop/windows/build.ps1 -Payload "$env:RUNNER_TEMP/app" -Output "$env:RUNNER_TEMP/installers" -Stem $env:STEM -Edition $env:EDITION -Version $env:VERSION
+      - name: Build and test the mounted disk image
+        if: runner.os == 'macOS'
+        env:
+          CHEMREFINE_MAC_VALIDATION: ${{ runner.temp }}/mac-validation
+        run: bash packaging/desktop/macos/build.sh "$RUNNER_TEMP/app" "$RUNNER_TEMP/installers" "$STEM" "$EDITION" "$VERSION"
+      - name: Preserve the mounted Mac CPU reference reports
+        if: runner.os == 'macOS'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: validation-${{ matrix.target }}
+          path: ${{ runner.temp }}/mac-validation/*.json
+          if-no-files-found: error
+          retention-days: 7
+      - name: Build and test the Debian package and portable installation
+        if: runner.os == 'Linux'
+        run: bash packaging/desktop/linux/build.sh "$RUNNER_TEMP/app" "$RUNNER_TEMP/installers" "$STEM" "$EDITION" "$VERSION"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: quac-installer-${{ matrix.target }}
+          path: ${{ runner.temp }}/installers/*
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+  verify:
+    name: Verify the installer set and record source provenance
+    needs: [source, audit, package]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    outputs:
+      artifact_id: ${{ steps.upload.outputs.artifact-id }}
+      checksums: ${{ steps.verify.outputs.checksums }}
+    steps:
+      # Only trusted code from the workflow commit runs in this job.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: quac-installer-*
+          path: received
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: quac-audit
+          path: received/quac-audit
+      - name: Check filenames, review the audit identity and create a checksum inventory
+        id: verify
+        env:
+          SOURCE_SHA: ${{ needs.source.outputs.revision }}
+          BRANCH_TIP: ${{ needs.source.outputs.branch_tip }}
+          BUILD: ${{ needs.source.outputs.build }}
+          WORKER_REVISION: ${{ needs.source.outputs.worker_revision }}
+          WORKER_SHA256: ${{ needs.source.outputs.worker_sha256 }}
+        run: |
+          set -euo pipefail
+          python3 -I .github/quac/desktop.py prepare
+          checksum=$(sha256sum preview/SHA256SUMS | cut -d' ' -f1)
+          echo "checksums=$checksum" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        id: upload
+        with:
+          name: QUAC-${{ needs.source.outputs.tag }}-run-${{ github.run_id }}-${{ github.run_attempt }}
+          path: preview/*
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 14
+
+  publish:
+    name: Publish a preview on the fork
+    if: inputs.publish && github.repository == 'quac88/ChemRefine' && github.ref == 'refs/heads/main'
+    needs: [source, verify]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    concurrency:
+      group: quac-release-${{ needs.source.outputs.tag }}
+      cancel-in-progress: false
+    permissions:
+      contents: write
+      actions: read
+      id-token: write
+      attestations: write
+    steps:
+      # No source checkout, downloaded executable or source-controlled script runs here.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.verify.outputs.artifact_id }}
+          path: preview
+          merge-multiple: true
+      - name: Verify the exact artifact from the read-only job
+        working-directory: preview
+        env:
+          CHECKSUMS: ${{ needs.verify.outputs.checksums }}
+        run: |
+          set -euo pipefail
+          printf '%s  SHA256SUMS\n' "$CHECKSUMS" | sha256sum --check -
+          sha256sum --strict --check SHA256SUMS
+          test "$(find . -mindepth 1 | wc -l)" -eq 8
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: preview/*
+      - name: Create a new prerelease without overwriting existing tags
+        working-directory: preview
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_SHA: ${{ needs.source.outputs.revision }}
+          TAG: ${{ needs.source.outputs.tag }}
+          BUILD: ${{ needs.source.outputs.build }}
+        run: |
+          set -euo pipefail
+          existing=$(git ls-remote --refs "https://github.com/$GITHUB_REPOSITORY.git" "refs/tags/$TAG")
+          if [[ -n "$existing" ]]; then
+            echo "The release tag already exists." >&2
+            exit 1
+          fi
+          cat > "$RUNNER_TEMP/notes.md" <<EOF
+          QUAC Desktop preview **$BUILD** built from [Sterling feat/quac-desktop](https://github.com/sterling-group/ChemRefine/tree/$SOURCE_SHA).
+
+          **Sterling source** — $SOURCE_SHA
+          **Build controller** — $GITHUB_SHA
+          **Run** — $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID
+
+          Download the installer matching your platform. Python is bundled. Compute engines are separate.
+
+          * **Apple silicon or Intel Mac** — open the arm64 or x86_64 DMG on macOS 14+ and drag the app to Applications.
+          * **Windows x64** — run the EXE and open ChemRefine from the Start menu.
+          * **Ubuntu 24.04 x64** — install the DEB or unpack the tar.gz and run ChemRefine.
+
+          These are unsigned previews. macOS builds use ad-hoc signing without Apple notarization. Windows builds lack Authenticode. Your operating system may block them.
+
+          The fork tag and GitHub-generated source archives identify the workflow controller. Use the Sterling source link above for the application code. The sterling-source-$SOURCE_SHA.json file records both revisions, the worker and installer digests. See SHA256SUMS, GitHub attestations and desktop-dependencies.json for verification and any advisory findings.
+          EOF
+          gh release create "$TAG" ./* --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" --prerelease --latest=false \
+            --title "QUAC Desktop $BUILD · ${SOURCE_SHA:0:12}" --notes-file "$RUNNER_TEMP/notes.md"
